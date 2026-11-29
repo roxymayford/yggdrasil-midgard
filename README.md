@@ -1,202 +1,423 @@
-# Yggdrasil & Midgard
+<div align="center">
 
-**Version:** `1.3.0` (`versionCode 6`) | **Platform:** Android 10+ (`minSdk 29`, `targetSdk 35`, `arm64-v8a`) | **License:** MIT
+<img src="assets/yggdrasil_logo.png" alt="Yggdrasil & Midgard Logo" width="168" />
 
-Yggdrasil & Midgard is an open source Android application built with Kotlin and Jetpack Compose that combines two dedicated developer workspaces behind a single entry portal, **Bifrost Gate**:
+<h1>Yggdrasil &amp; Midgard</h1>
 
-1. **Yggdrasil:** A remote SSH client and interactive 2D pixel art control hub for monitoring and operating persistent `tmux` sessions, browsing remote Git repositories, forwarding `localhost` ports, and transferring files over SFTP.
-2. **Midgard:** A 100% offline Python `3.10` notebook environment inspired by Jupyter and Colab, executing scientific and machine learning workloads directly on your phone (`arm64-v8a`) in an isolated kernel process (`:midgard_kernel`).
+<p>
+  <strong>Two developer worlds inside one Android app:</strong>
+  a 2D pixel art SSH companion for persistent <code>tmux</code> sessions alongside a 100% offline Python scientific notebook.
+</p>
 
-## Core Architecture: Two Realms, One Active Runtime
+<p>
+  <a href="https://github.com/roxymayford/yggdrasil-midgard/releases/latest">
+    <img src="https://img.shields.io/github/v/release/roxymayford/yggdrasil-midgard?style=for-the-badge&label=Release&color=2E7D32" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/roxymayford/yggdrasil-midgard/actions/workflows/android-ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/roxymayford/yggdrasil-midgard/android-ci.yml?branch=main&style=for-the-badge&label=CI" alt="Android CI Status" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT License" />
+  </a>
+</p>
 
-Mobile hardware balances battery life, thermal limits, and RAM closely. To keep resource usage predictable on mid range phones, Yggdrasil and Midgard operate under **single realm mutual exclusion** coordinated by `RealmExclusivityCoordinator`:
+<p>
+  <img src="https://img.shields.io/badge/Android-10%2B_(arm64)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+ arm64" />
+  <img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" />
+  <img src="https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Python-3.10_Offline-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10 Offline" />
+  <img src="https://img.shields.io/badge/Package_Version-v1.3.0-1F2937?style=flat-square" alt="Version 1.3.0" />
+</p>
 
-* Entering **Yggdrasil** (or initiating an active SSH session) automatically stops the `:midgard_kernel` process and clears background Python execution.
-* Entering **Midgard** (or binding `:midgard_kernel`) automatically disconnects active SSH tunnels and defers background SFTP worker scheduling.
-* Returning to **Bifrost Gate** lets you switch cleanly between remote server work and local offline notebooks at any time, with an optional preference to remember your preferred workspace on launch.
+<p>
+  <a href="#overview"><strong>Overview</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#architecture"><strong>Architecture</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#yggdrasil"><strong>Yggdrasil</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#midgard"><strong>Midgard</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#install"><strong>Install</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#build"><strong>Build</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#license"><strong>License</strong></a>
+</p>
 
-For remote work, **Yggdrasil works strictly as a thin window**: your actual shells, compilers, long running scripts, and tools live inside persistent `tmux` sessions on your Linux host. Closing the Android app, locking the screen, or losing mobile connectivity never interrupts active `tmux` processes on the server.
+</div>
 
-## Yggdrasil: Remote SSH & `tmux` Session Workspace
+<a id="overview"></a>
+
+## Two Realms, One Active Runtime
+
+**Yggdrasil &amp; Midgard** opens at **Bifrost Gate**, an animated pixel art portal hub where you choose which realm to enter on launch (with an optional toggle to remember your last choice). Both realms share strict **single realm mutual exclusion** so mid range Android hardware never runs heavy SSH background services and a full CPython runtime at the same time.
+
+<table>
+  <thead>
+    <tr>
+      <th>Dimension</th>
+      <th>Yggdrasil Realm</th>
+      <th>Midgard Realm</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Primary Role</strong></td>
+      <td>Remote SSH client &amp; 2D pixel art <code>tmux</code> control room</td>
+      <td>100% offline Python <code>3.10</code> Jupyter style notebook</td>
+    </tr>
+    <tr>
+      <td><strong>Where Code Runs</strong></td>
+      <td>Your remote Linux server inside persistent <code>tmux</code> sessions</td>
+      <td>Locally on device inside isolated process <code>:midgard_kernel</code></td>
+    </tr>
+    <tr>
+      <td><strong>Network Requirement</strong></td>
+      <td>SSH over direct IP or Tailscale</td>
+      <td>Zero internet required</td>
+    </tr>
+    <tr>
+      <td><strong>Mutual Exclusion</strong></td>
+      <td>Activating SSH automatically shuts down <code>:midgard_kernel</code></td>
+      <td>Starting Midgard automatically disconnects active SSH tunnels</td>
+    </tr>
+  </tbody>
+</table>
+
+> **Thin Window Design for Remote Work:** Yggdrasil never keeps remote shell state solely inside the phone UI. Long running builds, watchers, and shells live inside persistent `tmux` sessions on your Linux host, staying alive even if you lock your screen, drop mobile signal, or swipe the Android app away.
+
+<a id="architecture"></a>
+
+## Architecture Overview
+
+```mermaid
+flowchart TD
+    Gate["Bifrost Gate Launcher"] ==> Coord["RealmExclusivityCoordinator"]
+    Coord ==>|Enter Remote Realm| Ygg["Yggdrasil Workspace"]
+    Coord ==>|Enter Offline Realm| Mid["Midgard Workspace"]
+    Ygg ==> Ssh["SSHJ Transport and tmux PTY"]
+    Ygg ==>|Stops Runtime| StopK["Shutdown :midgard_kernel"]
+    Mid ==> Kernel["Chaquopy :midgard_kernel"]
+    Mid ==>|Drops Tunnels| StopS["Disconnect SSH Service"]
+```
+
+<a id="yggdrasil"></a>
+
+## Yggdrasil: Remote SSH &amp; `tmux` Control Room
 
 ### Interactive 2D Pixel Art `tmux` World
+* **Three Realms 60 FPS Platformer:** Explore Hell, Earth, and Heaven zones rendered from deterministic `32x32` tile maps and pixel art sprite sheets.
+* **Arcade &amp; Direct Touch Controls:** Move with customizable multitouch controls (directional pad, `JUMP`, `ACT`, and left handed mode toggle) or tap portals and characters directly on canvas.
+* **Live `tmux` Session Monitoring:** Each booth reflects a live `tmux` session on your host server, surfacing ANSI stripped pane output inside white comic speech bubbles, real time status shapes (`IDLE`, `WORKING`, `WAITING_APPROVAL`, `ERROR`, `OFFLINE`), quick command replies, and instant portal transitions into the attached shell.
 
-* **Three Realms 60 FPS Platformer:** Navigate an interactive 2D side view world (`Hell`, `Earth`, and `Heaven` zones) built on deterministic `32x32` tile maps and sprite sheets.
-* **Multitouch & Direct Interaction:** Move using responsive arcade controls (`directional pad`, `JUMP`, `ACT`, with optional left handed layout) or tap portals and session avatars directly on canvas.
-* **Live `tmux` Session Stations:** Each booth maps to a `tmux` session on your server, displaying ANSI stripped recent pane output inside a speech bubble, live state badges (`IDLE`, `WORKING`, `WAITING_APPROVAL`, `ERROR`, `OFFLINE`), quick command replies, and direct portal transitions into the interactive shell.
+### Full Termux Terminal (`tmux attach`)
+* Integrates Termux `terminal-view` and `terminal-emulator` (`v0.118.3`) wired directly to an interactive SSH PTY channel.
+* Ships with a customizable Extra Keys toolbar (`Esc`, `Ctrl`, `Alt`, `Tab`, arrows, common symbols), pinch to zoom typography, scrollback history, and clipboard copy and paste.
 
-### Full Terminal Emulator (`tmux attach`)
+### World Tree &amp; Nine Realms Git Explorer
+* **Nine Realms Overview:** Inspect Git repositories across your server alongside current branch, dirty file count, and ahead/behind indicators.
+* **World Tree Visualization:** Render branches visually as an organic tree rooted at `main` with active branches extending upward.
+* **Remote Git Actions:** Trigger `Fetch`, `Pull`, `Push`, and `Clone` operations safely over your existing authenticated SSH channel.
 
-* Powered by Termux `terminal-view` and `terminal-emulator` (`v0.118.3`) bridged directly to an SSH PTY channel.
-* Includes an Extra Keys bar (`Esc`, `Ctrl`, `Alt`, `Tab`, arrow keys, and common shell symbols), pinch to zoom font sizing, full scrollback history, and clipboard copy and paste support.
+### Port Forwarding, File Transfers &amp; Security
+* **Localhost SSH Tunnels &amp; In App Browser:** Forward multiple remote loopback services to Android and preview web interfaces without leaving the app.
+* **SFTP Upload Queue &amp; Verified Outbox Export:** Share files directly from Android into organized remote `tmux` directories via `WorkManager`, and pull server exports back with `sha256sum` verification, archive safety guards, and optional host helpers in `scripts/server/`.
+* **Task &amp; Reminder Organizer:** Maintain local Room checklists, scheduled reminders, and daily briefing notifications anchored to your `tmux` workflows.
+* **Strong Cryptography &amp; Keepalive:** Supports Ed25519 and RSA keys stored in Android Keystore + Google Tink (`1.24.0`), Trust On First Use (TOFU) host key pinning, configurable 20 second keepalive heartbeats inside a persistent `specialUse` foreground service, optional WakeLock control, and seamless Tailscale support.
 
-### World Tree & Nine Realms Git Explorer
-
-* Browse Git repositories hosted on your remote server in the **Nine Realms** overview, showing current branch, dirty status, and ahead/behind counts.
-* Open **World Tree** to render an interactive visual branch tree with `main` as the trunk and feature branches extending outward.
-* Trigger remote `Fetch`, `Pull`, `Push`, and `Clone` operations directly from the app over your authenticated SSH session.
-
-### Localhost SSH Port Forwarding & In App Browser
-
-* Create and manage multiple local SSH port forwards to remote `127.0.0.1` web servers, dashboards, or notebook instances.
-* Preview forwarded services directly inside the built in web viewer without leaving the app.
-
-### SFTP File Upload, Outbox Export & Butler Task Board
-
-* **Upload Queue:** Share files from Android intents or pick files locally to upload over SFTP into organized remote `tmux` session directories, backed by `WorkManager` and notification progress updates.
-* **Verified Server Export (`Outbox`):** Pull files generated on the server back to Android Downloads with `sha256sum` integrity checks, archive and image bomb validation, and optional server helper scripts in `scripts/server/`.
-* **Task & Reminder Organizer:** Manage local Room database checklists, scheduled reminders, and daily summary notifications linked to specific `tmux` sessions.
-
-### Connection Security & Keepalive
-
-* **Encrypted Key Storage:** Supports Ed25519 and RSA SSH keys secured with Android Keystore and Google Tink (`1.24.0`).
-* **Trust On First Use (TOFU):** Pins and verifies remote SSH host key fingerprints and warns immediately if a server key changes.
-* **Persistent Background Service:** Runs a `specialUse` foreground service with configurable 20 second keepalive heartbeats, automatic reconnection, optional wake lock toggle, and compatibility with both direct SSH and Tailscale virtual networks.
+<a id="midgard"></a>
 
 ## Midgard: 100% Offline Python Notebook
 
-Midgard embeds a complete CPython `3.10` runtime on device via Chaquopy (`17.2.0`), requiring zero internet connection or remote server to execute code, analyze CSV data, train classical ML models, and plot graphs.
+Midgard bundles an on device CPython `3.10` environment powered by Chaquopy (`17.2.0`) so you can run data science scripts, explore CSV tables, train classical ML models, and inspect charts completely offline.
 
-### Bundled Offline Scientific Stack (`arm64-v8a`)
+### Bundled Scientific Python Stack (`arm64-v8a`)
 
-| Package | Pinned Version | Role |
-|---|---|---|
-| Python Runtime | `3.10` | Embedded interpreter via Chaquopy `17.2.0` |
-| `numpy` | `1.23.3` | Numerical arrays and linear algebra |
-| `pandas` | `2.1.3` | DataFrames, aggregation, and CSV inspection |
-| `scipy` | `1.8.1` | Scientific computing and statistics |
-| `scikit-learn` | `1.3.2` | Preprocessing, regression, classification, and clustering |
-| `matplotlib` | `3.6.0` | Chart rendering saved cleanly as inline PNG images |
-| `seaborn` | `0.13.2` | Statistical visualization (patched to resolve bundled offline datasets) |
+<table>
+  <thead>
+    <tr>
+      <th>Component</th>
+      <th>Pinned Version</th>
+      <th>Purpose</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Python Runtime</td>
+      <td><code>3.10</code></td>
+      <td>Embedded CPython interpreter via Chaquopy <code>17.2.0</code></td>
+    </tr>
+    <tr>
+      <td><code>numpy</code></td>
+      <td><code>1.23.3</code></td>
+      <td>Dense arrays, vectorized operations, and linear algebra</td>
+    </tr>
+    <tr>
+      <td><code>pandas</code></td>
+      <td><code>2.1.3</code></td>
+      <td>DataFrames, grouping, CSV parsing, and HTML table rendering</td>
+    </tr>
+    <tr>
+      <td><code>scipy</code></td>
+      <td><code>1.8.1</code></td>
+      <td>Numerical optimization, distributions, and scientific routines</td>
+    </tr>
+    <tr>
+      <td><code>scikit-learn</code></td>
+      <td><code>1.3.2</code></td>
+      <td>Preprocessing, regression, classification, clustering, and pipelines</td>
+    </tr>
+    <tr>
+      <td><code>matplotlib</code></td>
+      <td><code>3.6.0</code></td>
+      <td>Publication style charts exported inline as crisp PNG outputs</td>
+    </tr>
+    <tr>
+      <td><code>seaborn</code></td>
+      <td><code>0.13.2</code></td>
+      <td>Statistical plots with offline dataset loading patched to local assets</td>
+    </tr>
+  </tbody>
+</table>
 
-Bundled sample datasets (`iris.csv`, `tips.csv`, `penguins.csv`) under `app/src/main/assets/midgard/datasets/` are copied into app local storage so `midgard.load_dataset("name")`, `seaborn.load_dataset("name")`, and `pandas.read_csv(...)` work out of the box offline.
+### Notebook Features &amp; Process Hardening
+* **Jupyter `.ipynb` Compatible (`nbformat 4.5`):** Create, edit, run, clear, and reorder Code and Markdown cells with native Storage Access Framework (SAF) import and export.
+* **Rich Inline Cell Outputs:** Displays `stdout`/`stderr` streams, interactive HTML DataFrame previews, inline PNG charts, and clean tracebacks with internal kernel frames stripped.
+* **Bundled Offline Datasets:** Preloads `iris.csv`, `tips.csv`, and `penguins.csv` into local app storage so `midgard.load_dataset("iris")`, `seaborn.load_dataset("penguins")`, and `pandas.read_csv(...)` work without network access.
+* **Offline Code Assist &amp; Parameter Guide:** Powered by `midgard_kernel/assist.py`, offering contextual completions for `from sklearn import ...`, alias attributes (`sns.`, `np.`, `pd.`), live callable signatures, and tappable `param=` keyword chips alongside a Python Extra Keys toolbar.
+* **Isolated `:midgard_kernel` Process:** Executes Python inside a dedicated OS process backed by a `specialUse` foreground service with a live notification **Stop** action, automatic 10 minute idle shutdown, `MidgardMemoryGuard` memory pressure alerts, and OEM battery optimization guidance.
 
-### Isolated Kernel Process (`:midgard_kernel`) & Memory Hardening
+<a id="install"></a>
 
-* Runs Python execution in a dedicated Android process (`android:process=":midgard_kernel"`) so memory pressure or heavy computations never disrupt the main UI process or leak SSH connections.
-* Uses a `specialUse` foreground service with a live notification **Stop** button so long running cells continue when the screen turns off, alongside an automatic 10 minute idle shutdown timer.
-* Includes `MidgardMemoryGuard` and `onTrimMemory` checks to warn before out of memory conditions and offers battery optimization whitelist guidance for aggressive OEM background limits.
+## Quick Start &amp; Installation
 
-### Jupyter `.ipynb` Compatibility & Offline Code Assist
+1. Ensure your device runs **Android 10+** (`minSdk 29`) with **`arm64-v8a`** CPU architecture.
+2. Download the latest APK and checksum manifest from GitHub Releases:
 
-* **Standard Format (`nbformat 4.5`):** Create, edit, run, clear, and reorder Code and Markdown cells with standard `.ipynb` persistence and Android Storage Access Framework (SAF) import and export.
-* **Rich Inline Outputs:** Renders stdout/stderr streams, HTML DataFrame previews, base64 PNG Matplotlib/Seaborn plots, and formatted Python tracebacks.
-* **Offline Code Assist & Parameter Guide:** Static AST/introspection assistance in `midgard_kernel/assist.py` provides contextual autocompletion for imports (`from sklearn import ...`), alias and module attributes (`sns.`, `np.`, `pd.`), live callable signatures, and tappable `param=` keyword chips while typing in any cell.
-* **Python Extra Keys Bar:** Quick toolbar symbols (`Tab`, `()`, `[]`, `=`, `:`, `.`, quotes, `#`) tailored for editing Python comfortably on touch keyboards.
+<p align="left">
+  <a href="https://github.com/roxymayford/yggdrasil-midgard/releases/latest">
+    <img src="https://img.shields.io/badge/Download_APK-v1.3.0_(arm64)-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download Yggdrasil & Midgard APK" />
+  </a>
+</p>
 
-## Technology Stack
+3. Verify the APK checksum locally (optional):
 
-* **Language & UI:** Kotlin `2.4.21`, Jetpack Compose (BOM `2026.09.00`), Material 3, Navigation Compose `2.10.2`
-* **Build System:** Android Gradle Plugin `9.5.1`, KSP `2.3.14`, Chaquopy `17.2.0`
-* **Persistence & Background Work:** Room `2.8.5`, DataStore Preferences `1.3.0`, WorkManager `2.12.0`, Kotlinx Serialization `1.8.0`
-* **Networking & Crypto:** SSHJ `0.41.2`, BouncyCastle `1.87`, EdDSA `0.3.0`, Google Tink `1.24.0`
-* **Terminal Emulation:** Termux `terminal-view` & `terminal-emulator` (`v0.118.3`)
-* **Testing:** JUnit Jupiter `5.11.4`, Kotlinx Coroutines Test `1.11.0`, Turbine `1.2.0`, AndroidX Work Testing, Python `unittest`
-
-## Repository Structure
-
-```text
-.
-├── .github/workflows/
-│   └── android-ci.yml        # Automated CI: Python tests, lint, static checks, builds, OpenSSH suite
-├── app/
-│   ├── build.gradle.kts      # Android configuration, dependencies, Chaquopy Python 3.10 + wheels
-│   └── src/
-│       ├── main/
-│       │   ├── assets/       # Runtime sprite sheets, tilesets, backgrounds, sample CSVs, server helper
-│       │   ├── kotlin/       # Android UI, 2D world engine, SSH client, Git explorer, Midgard host
-│       │   ├── python/       # Midgard kernel runner, rich display hooks, offline dataset loader, assist
-│       │   └── res/          # Fonts, raw chiptune SFX WAVs, XML configs, themes
-│       └── test/
-│           ├── kotlin/       # JVM unit & SSH integration tests
-│           └── python/       # Kernel & code assist unit tests
-├── gradle/
-│   ├── libs.versions.toml    # Pinned dependency and plugin version catalog
-│   └── wrapper/              # Gradle wrapper metadata and JAR
-├── licenses/
-│   └── PIXELIFY_SANS_OFL.txt # SIL Open Font License 1.1 for the bundled Pixelify Sans font
-├── scripts/server/           # Optional Linux host helpers for SFTP export, cleanup, and notifications
-├── build.gradle.kts          # Root plugin configuration plus ktlintCheck and detekt tasks
-├── LICENSE                   # MIT License
-└── settings.gradle.kts       # Repository repositories (Google, Maven Central, JitPack for Termux)
+```bash
+sha256sum -c SHA256SUMS.txt
 ```
+
+4. Install directly via Android (enable "Install unknown apps" when prompted) or over USB/ADB:
+
+```bash
+adb install -r yggdrasil-midgard-v1.3.0-arm64-v8a.apk
+```
+
+<a id="build"></a>
 
 ## Building from Source
 
 ### Prerequisites
-
-* **JDK 17** (Temurin or OpenJDK 17)
+* **JDK 17** (Eclipse Temurin or OpenJDK 17)
 * **Android SDK:** `compileSdk 37`, `platforms;android-37.0`, and `build-tools;37.0.0`
-* **Python 3.10:** Required by Chaquopy `buildPython` during Android compilation and for Python unit tests
+* **Python 3.10:** Required by Chaquopy `buildPython` during APK builds and for running Python tests
 
-### Local Commands
-
-1. Clone the repository:
+### Build &amp; Verification Commands
 
 ```bash
+# 1. Clone the repository
 git clone https://github.com/roxymayford/yggdrasil-midgard.git
 cd yggdrasil-midgard
-```
 
-2. Run Midgard Python unit tests:
-
-```bash
+# 2. Run Midgard Python kernel & code assist tests
 PYTHONPATH=app/src/main/python python3 -m unittest discover -s app/src/test/python -v
-```
 
-3. Run optional server helper sync check and unit tests:
-
-```bash
+# 3. Verify server helper script parity & tests
 cmp -s scripts/server/roxterm-export.py app/src/main/assets/server/roxterm-export.py
 python3 -m unittest -v scripts/server/test_roxterm_export.py
-```
 
-4. Run formatting, static checks, JVM unit tests, Android lint, and build the debug APK:
-
-```bash
+# 4. Run Kotlin formatting, static checks, JVM unit tests, Android lint, and build debug APK
 ./gradlew ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug
-```
 
-5. Build an unsigned release APK with R8 code shrinking enabled:
-
-```bash
+# 5. Build an unsigned release APK with R8 shrinking enabled
 ./gradlew assembleRelease
 ```
 
-Note that `assembleRelease` produces `app/build/outputs/apk/release/app-release-unsigned.apk` by default because no private signing keystore is bundled in this repository. Sign the release APK with your own keystore using `apksigner` (or configure your own `signingConfigs` locally without committing keystore credentials) before installing release builds on a device.
+`assembleRelease` outputs `app/build/outputs/apk/release/app-release-unsigned.apk` because no private signing keystore is committed to this repository. Sign the release APK with your own keystore via `apksigner` before installing release builds on a device.
 
-### Automated CI Pipeline
+GitHub Actions (`.github/workflows/android-ci.yml`) runs every check automatically on push and pull request targeting `main`, including `sshd-integration` which spins up an ephemeral OpenSSH server to validate SFTP outbox transfers end to end.
 
-Every push to `main` (and pull request targeting `main`) triggers `.github/workflows/android-ci.yml`, which executes:
+<details>
+<summary><strong>Technology Stack &amp; Repository Layout</strong></summary>
 
-1. `verify`: Server export script parity and Python unit tests, Midgard Python kernel unit tests, `ktlintCheck`, `detekt`, `testDebugUnitTest`, `lintDebug`, `assembleDebug`, and `assembleRelease`.
-2. `sshd-integration`: Spins up an ephemeral local OpenSSH server inside the runner to verify SFTP file transfers, symlink containment, zip safety limits, and remote `sha256sum` validation via `OutboxSshdIntegrationTest`.
+<br />
 
-## Installing on Android
+<table>
+  <thead>
+    <tr>
+      <th>Layer</th>
+      <th>Libraries &amp; Modules</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>Language &amp; UI</td>
+      <td>Kotlin <code>2.4.21</code>, Jetpack Compose BOM <code>2026.09.00</code>, Material 3, Navigation Compose <code>2.10.2</code></td>
+    </tr>
+    <tr>
+      <td>Build Tooling</td>
+      <td>Android Gradle Plugin <code>9.5.1</code>, KSP <code>2.3.14</code>, Chaquopy <code>17.2.0</code></td>
+    </tr>
+    <tr>
+      <td>Storage &amp; Jobs</td>
+      <td>Room <code>2.8.5</code>, DataStore Preferences <code>1.3.0</code>, WorkManager <code>2.12.0</code>, Kotlinx Serialization <code>1.8.0</code></td>
+    </tr>
+    <tr>
+      <td>SSH &amp; Security</td>
+      <td>SSHJ <code>0.41.2</code>, BouncyCastle <code>1.87</code>, EdDSA <code>0.3.0</code>, Google Tink <code>1.24.0</code></td>
+    </tr>
+    <tr>
+      <td>Terminal Engine</td>
+      <td>Termux <code>terminal-view</code> &amp; <code>terminal-emulator</code> (<code>v0.118.3</code>)</td>
+    </tr>
+    <tr>
+      <td>Test Tooling</td>
+      <td>JUnit Jupiter <code>5.11.4</code>, Kotlinx Coroutines Test <code>1.11.0</code>, Turbine <code>1.2.0</code>, AndroidX Work Testing, Python <code>unittest</code></td>
+    </tr>
+  </tbody>
+</table>
 
-To sideload a locally built debug APK onto an Android 10+ device with `arm64-v8a` CPU architecture:
+<table>
+  <thead>
+    <tr>
+      <th>Path</th>
+      <th>Contents</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><code>.github/workflows/android-ci.yml</code></td>
+      <td>CI workflow for Python checks, Kotlin lint, unit tests, APK builds, and OpenSSH integration suite</td>
+    </tr>
+    <tr>
+      <td><code>app/build.gradle.kts</code></td>
+      <td>Android SDK config, dependencies, R8 release settings, and Chaquopy Python <code>3.10</code> wheels</td>
+    </tr>
+    <tr>
+      <td><code>app/src/main/kotlin/</code></td>
+      <td>Bifrost Gate launcher, 2D world engine, SSH client, Git explorer, and Midgard notebook host</td>
+    </tr>
+    <tr>
+      <td><code>app/src/main/python/</code></td>
+      <td>Offline kernel loop, rich display hooks, dataset loader, and AST code assist engine</td>
+    </tr>
+    <tr>
+      <td><code>app/src/main/assets/</code></td>
+      <td>Runtime pixel art sprite sheets, tilesets, parallax backgrounds, sample CSV datasets, and server helper</td>
+    </tr>
+    <tr>
+      <td><code>gradle/libs.versions.toml</code></td>
+      <td>Centralized version catalog for plugins and dependencies</td>
+    </tr>
+    <tr>
+      <td><code>scripts/server/</code></td>
+      <td>Optional Linux host utilities for verified outbox export, cleanup timers, and push hooks</td>
+    </tr>
+    <tr>
+      <td><code>licenses/PIXELIFY_SANS_OFL.txt</code></td>
+      <td>SIL Open Font License 1.1 text for the bundled Pixelify Sans typeface</td>
+    </tr>
+  </tbody>
+</table>
 
-```bash
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-```
+</details>
 
-Alternatively, download the compiled APK from the GitHub Actions workflow artifacts or GitHub Releases page and open it directly on your Android device (enable "Install unknown apps" when prompted).
+<details>
+<summary><strong>Optional Remote Server Helpers (<code>scripts/server/</code>)</strong></summary>
 
-## Optional Remote Server Helpers (`scripts/server/`)
+<br />
 
-The `scripts/server/` directory provides lightweight utilities you can deploy optionally on your Linux SSH server (tested with low memory budgets):
+* <code>scripts/server/roxterm-export.py</code>: Computes SHA256 checksums and generates bounded safe previews for SFTP outbox exports (kept in sync with <code>app/src/main/assets/server/roxterm-export.py</code>).
+* <code>scripts/server/roxterm-inbox-cleanup.sh</code>, <code>.service</code>, and <code>.timer</code>: Periodic systemd timer managing 7 day inbox/outbox retention, 24 hour orphan <code>.part</code> removal, 5 GiB inbox quota enforcement, and bounded export preview cache pruning.
+* <code>scripts/server/roxterm-tmux-notify.sh</code>: Lightweight <code>curl</code> notification script targeting <code>ntfy</code> when a monitored <code>tmux</code> pane changes state.
 
-* `roxterm-export.py`: Validates outbox files, computes SHA256 checksums, and safely generates bounded previews for remote downloads. An identical copy is bundled in `app/src/main/assets/server/roxterm-export.py`.
-* `roxterm-inbox-cleanup.sh`, `roxterm-inbox-cleanup.service`, and `roxterm-inbox-cleanup.timer`: Periodic systemd cleanup timer handling 7 day inbox/outbox retention, 24 hour orphan `.part` removal, 5 GiB inbox quota trimming, and export preview cache pruning.
-* `roxterm-tmux-notify.sh`: Lightweight `curl` notification hook for `ntfy` when a tracked `tmux` pane finishes work, hits an error, or waits for interactive confirmation.
+</details>
 
 ## Background Note on Naming
 
-This project originated under the working name RoxTerm before expanding into the twin workspace architecture of Yggdrasil and Midgard. For compatibility with existing installs and server setups, the Android application ID (`com.roxymayford.roxterm`), notification service classes, and helper filenames in `scripts/server/` preserve that package and prefix naming.
+This codebase originated under the early project name RoxTerm prior to evolving into the twin workspace suite of Yggdrasil and Midgard. To maintain upgrade compatibility with existing Android installs and server scripts, the application ID (`com.roxymayford.roxterm`) and helper filenames inside `scripts/server/` preserve that package and prefix convention.
 
-## License & Third Party Notices
+<a id="license"></a>
 
-* **Source Code:** Licensed under the **MIT License**. See [LICENSE](LICENSE) for full terms.
-* **Pixelify Sans Font:** Bundled at `app/src/main/res/font/pixelify_sans.ttf` under the **SIL Open Font License 1.1**. See [licenses/PIXELIFY_SANS_OFL.txt](licenses/PIXELIFY_SANS_OFL.txt).
-* **Bundled CSV Datasets (`app/src/main/assets/midgard/datasets/`):** Derived from `mwaskom/seaborn-data` (BSD-3-Clause), including `iris.csv` (Public Domain / UCI Machine Learning Repository), `tips.csv` (`seaborn-data` / `reshape2`, MIT/BSD), and `penguins.csv` (CC0 1.0 Public Domain).
-* **Terminal Emulation Libraries:** Integrates Termux `terminal-view` and `terminal-emulator` (`v0.118.3`).
+## License &amp; Attributions
+
+<p>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/Code_License-MIT_License-22C55E?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT License" />
+  </a>
+  <a href="licenses/PIXELIFY_SANS_OFL.txt">
+    <img src="https://img.shields.io/badge/Font_License-SIL_OFL_1.1-3B82F6?style=for-the-badge" alt="SIL OFL 1.1" />
+  </a>
+  <a href="app/src/main/assets/midgard/datasets/README.md">
+    <img src="https://img.shields.io/badge/Sample_Datasets-BSD_3_Clause_%2F_CC0-6366F1?style=for-the-badge" alt="BSD-3-Clause / CC0" />
+  </a>
+</p>
+
+This project is open source software licensed under the **MIT License**. See [LICENSE](LICENSE) for complete legal text (`Copyright (c) 2026 RoxyMayford`).
+
+<table>
+  <thead>
+    <tr>
+      <th>&#9989; Permissions</th>
+      <th>&#8505;&#65039; Conditions</th>
+      <th>&#10060; Limitations</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        &check; Commercial use<br />
+        &check; Modification<br />
+        &check; Distribution<br />
+        &check; Private use
+      </td>
+      <td>
+        &#8505;&#65039; Include license notice<br />
+        &#8505;&#65039; Include copyright notice
+      </td>
+      <td>
+        &cross; Liability<br />
+        &cross; Warranty
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+### Third Party Notices
+
+<table>
+  <thead>
+    <tr>
+      <th>Component</th>
+      <th>License</th>
+      <th>Reference</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Pixelify Sans</strong> Font (<code>pixelify_sans.ttf</code>)</td>
+      <td>SIL Open Font License 1.1</td>
+      <td><a href="licenses/PIXELIFY_SANS_OFL.txt"><code>licenses/PIXELIFY_SANS_OFL.txt</code></a></td>
+    </tr>
+    <tr>
+      <td>Sample Datasets (<code>iris.csv</code>, <code>tips.csv</code>, <code>penguins.csv</code>)</td>
+      <td><code>BSD-3-Clause</code> / MIT / CC0 1.0 Public Domain (via <code>mwaskom/seaborn-data</code>)</td>
+      <td><a href="app/src/main/assets/midgard/datasets/README.md"><code>datasets/README.md</code></a></td>
+    </tr>
+    <tr>
+      <td>Termux Terminal Libraries (<code>terminal-view</code>, <code>terminal-emulator</code>)</td>
+      <td>Upstream Termux Open Source Licenses (<code>v0.118.3</code>)</td>
+      <td><a href="gradle/libs.versions.toml"><code>gradle/libs.versions.toml</code></a></td>
+    </tr>
+  </tbody>
+</table>
