@@ -1,0 +1,284 @@
+name: Android CI
+
+on:
+  push:
+    branches: [ main, 'redesign/**', 'feature/**' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK 37 platform & build-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [[ ! -d "${SDK_ROOT}" ]]; then
+            echo "Android SDK directory not found at ${SDK_ROOT}" >&2
+            exit 1
+          fi
+
+          SDKMANAGER=""
+          if [[ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(
+              for candidate in "${SDK_ROOT}/cmdline-tools"/*/bin/sdkmanager; do
+                if [[ -x "${candidate}" ]]; then
+                  printf '%s\n' "${candidate}"
+                fi
+              done | sort -V | tail -n 1 || true
+            )"
+          fi
+
+          if [[ -z "${SDKMANAGER}" && -x "${SDK_ROOT}/cmdline-tools/bin/sdkmanager" ]]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/bin/sdkmanager"
+          fi
+
+          if [[ -z "${SDKMANAGER}" || ! -x "${SDKMANAGER}" ]]; then
+            echo "sdkmanager not found under ${SDK_ROOT}/cmdline-tools" >&2
+            ls -la "${SDK_ROOT}/cmdline-tools" >&2 || true
+            exit 1
+          fi
+
+          export ANDROID_HOME="${SDK_ROOT}"
+          export ANDROID_SDK_ROOT="${SDK_ROOT}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "${SDK_ROOT}/platform-tools" >> "${GITHUB_PATH}"
+          echo "$(dirname "${SDKMANAGER}")" >> "${GITHUB_PATH}"
+          echo "Using sdkmanager: ${SDKMANAGER}"
+
+          set +o pipefail
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Verify server export Python script sync and unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp -s scripts/server/roxterm-export.py app/src/main/assets/server/roxterm-export.py
+          if ! python3 -c "import PIL" >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y python3-pil
+          fi
+          python3 -m unittest -v scripts/server/test_roxterm_export.py
+
+      - name: Set up Python 3.10 for Chaquopy buildPython
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Run Midgard Python kernel unit tests
+        run: PYTHONPATH=app/src/main/python python3 -m unittest discover -s app/src/test/python -v
+
+      - name: Verify formatting, static checks, unit tests, lint, and debug APK
+        run: ./gradlew ktlintCheck detekt testDebugUnitTest lintDebug assembleDebug --no-daemon
+
+      - name: Build release APK and report APK sizes
+        run: |
+          ./gradlew assembleRelease --no-daemon
+          ls -lh app/build/outputs/apk/debug/*.apk app/build/outputs/apk/release/*.apk
+
+      - name: Upload debug APK artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ygg-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+
+      - name: Upload test and lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ygg-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/lint-results-*.html
+          if-no-files-found: ignore
+          retention-days: 7
+
+  sshd-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Set up Android SDK 37 platform & build-tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=""
+          if [[ -x "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(
+              for candidate in "${SDK_ROOT}/cmdline-tools"/*/bin/sdkmanager; do
+                if [[ -x "${candidate}" ]]; then
+                  printf '%s\n' "${candidate}"
+                fi
+              done | sort -V | tail -n 1 || true
+            )"
+          fi
+          export ANDROID_HOME="${SDK_ROOT}"
+          export ANDROID_SDK_ROOT="${SDK_ROOT}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "${GITHUB_ENV}"
+          set +o pipefail
+          yes | "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          "${SDKMANAGER}" --sdk_root="${SDK_ROOT}" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+
+      - name: Start isolated OpenSSH test server and outbox fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          PKGS=""
+          if ! command -v sshd >/dev/null 2>&1; then
+            PKGS="${PKGS} openssh-server"
+          fi
+          if ! python3 -c "import PIL" >/dev/null 2>&1; then
+            PKGS="${PKGS} python3-pil"
+          fi
+          if [[ -n "${PKGS}" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y ${PKGS}
+          fi
+          sudo mkdir -p /run/sshd
+          sudo chmod 0755 /run/sshd
+          sudo usermod -p '*' "$(whoami)" || true
+
+          SSHD_DIR="${RUNNER_TEMP}/roxterm-sshd"
+          mkdir -p "${SSHD_DIR}"
+          ssh-keygen -q -t ed25519 -N "" -f "${SSHD_DIR}/ssh_host_ed25519_key"
+          ssh-keygen -q -t ed25519 -N "" -f "${SSHD_DIR}/client_ed25519"
+          cp "${SSHD_DIR}/client_ed25519.pub" "${SSHD_DIR}/authorized_keys"
+          chmod 600 "${SSHD_DIR}/ssh_host_ed25519_key" "${SSHD_DIR}/client_ed25519" "${SSHD_DIR}/authorized_keys"
+
+          cat > "${SSHD_DIR}/sshd_config" <<EOF
+          Port 2222
+          ListenAddress 127.0.0.1
+          PidFile ${SSHD_DIR}/sshd.pid
+          HostKey ${SSHD_DIR}/ssh_host_ed25519_key
+          AuthorizedKeysFile ${SSHD_DIR}/authorized_keys
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+          StrictModes no
+          UsePAM yes
+          Subsystem sftp internal-sftp
+          EOF
+
+          sudo /usr/sbin/sshd -t -f "${SSHD_DIR}/sshd_config"
+          sudo /usr/sbin/sshd -f "${SSHD_DIR}/sshd_config" -E "${SSHD_DIR}/sshd.log"
+          for _ in $(seq 1 20); do
+            if ssh-keyscan -p 2222 -T 1 127.0.0.1 >/dev/null 2>&1; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          if ! ssh -i "${SSHD_DIR}/client_ed25519" -p 2222 -o BatchMode=yes \
+            -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
+            "$(whoami)@127.0.0.1" "echo SSHD_SMOKE_OK"; then
+            cat "${SSHD_DIR}/sshd.log" || true
+            exit 1
+          fi
+
+          OUTBOX_SLOTH="${HOME}/roxterm-outbox/sloth"
+          mkdir -p "${OUTBOX_SLOTH}"
+          chmod 700 "${HOME}/roxterm-outbox" "${OUTBOX_SLOTH}"
+          python3 - <<'PY'
+          import pathlib, zipfile
+          from PIL import Image
+          outbox = pathlib.Path.home() / "roxterm-outbox" / "sloth"
+          (outbox / "report.pdf").write_bytes(bytes((i * 31 + 7) % 251 for i in range(512 * 1024)))
+          (outbox / "hostile\u202E\nname.txt").write_bytes(b"hostile-filename-payload-ok\n")
+          (outbox / "install.apk").write_bytes(b"PK\x03\x04dummy-apk")
+          (outbox / "long_notes.txt").write_bytes((b"RoxTerm-Export-Line-0123456789\n" * 2400))
+          Image.new("RGB", (2400, 1800), (40, 110, 190)).save(outbox / "chart.png", compress_level=1)
+          Image.new("L", (7000, 7000), 128).save(outbox / "bomb.png", compress_level=1)
+          (outbox / "broken.jpg").write_bytes(b"not-a-valid-jpeg-payload")
+          with zipfile.ZipFile(outbox / "many_entries.zip", "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              for idx in range(620):
+                  zf.writestr(f"items/item_{idx:03d}.txt", f"ci-entry-{idx}".encode("utf-8"))
+          with zipfile.ZipFile(outbox / "zip_bomb.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+              zf.writestr("zeros.bin", b"\x00" * (12 * 1024 * 1024))
+          (outbox / "archive.7z").write_bytes(b"7z\xbc\xaf\x27\x1c\x00\x04dummy")
+          with open(outbox / "oversize_media.mp4", "wb") as fh:
+              fh.truncate(26 * 1024 * 1024)
+          pack = outbox / "project_pack"
+          (pack / "nested").mkdir(parents=True, exist_ok=True)
+          (pack / "data.csv").write_text("id,val\n1,ok\n")
+          (pack / "nested" / "notes.txt").write_text("recursive-folder-e5-ok\n")
+          (pack / "link_escape").symlink_to("/etc/passwd")
+          (outbox / "escape_passwd").symlink_to("/etc/passwd")
+          (outbox / "escape_dir").symlink_to("/etc")
+          (outbox / "escape_img.png").symlink_to("/etc/passwd")
+          PY
+
+          echo "ROXTERM_SSHD_HOST=127.0.0.1" >> "${GITHUB_ENV}"
+          echo "ROXTERM_SSHD_PORT=2222" >> "${GITHUB_ENV}"
+          echo "ROXTERM_SSHD_USER=$(whoami)" >> "${GITHUB_ENV}"
+          echo "ROXTERM_SSHD_KEY_PATH=${SSHD_DIR}/client_ed25519" >> "${GITHUB_ENV}"
+
+      - name: Set up Python 3.10 for Chaquopy buildPython
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Run Export sshd SFTP & sha256sum integration tests
+        run: ./gradlew testDebugUnitTest --tests "com.roxymayford.roxterm.data.export.OutboxSshdIntegrationTest" --no-daemon
+
+      - name: Stop OpenSSH test server and upload reports
+        if: always()
+        shell: bash
+        run: |
+          SSHD_DIR="${RUNNER_TEMP}/roxterm-sshd"
+          if [[ -f "${SSHD_DIR}/sshd.pid" ]]; then
+            sudo kill "$(cat "${SSHD_DIR}/sshd.pid")" || true
+          fi
+          rm -rf "${HOME}/roxterm-outbox" "${HOME}/.local/lib/roxterm" "${HOME}/.cache/roxterm" "${SSHD_DIR}"
+
+      - name: Upload sshd integration test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: roxterm-sshd-integration-reports
+          path: app/build/reports/tests/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,0 +1,865 @@
+package com.roxymayford.roxterm.ui.world.render
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.CharacterSkin
+import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.ui.navigation.RoxPaletteVariants
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * Perender karakter, wearables berlapis (`zOrder`), dan prop interaktif (*Hell Gate Door*)
+ * bebas-alokasi pada 60 Hz menggunakan `FilterQuality.None` dan *horizontal flip* di sekitar `anchor.x`.
+ */
+object CharacterRenderer {
+
+    private val shadowColor = Color(0x7806070D)
+    private val doorOuterColor = Color(0xFF120D18)
+    private val doorArchColor = Color(0xFF5E3696)
+    private val doorTrimGold = Color(0xFFFFC82E)
+    private val doorPortalClosed = Color(0xFF211A2E)
+    private val doorPortalOpen = Color(0xFF54A8FF)
+    private val doorPortalMissing = Color(0xFFE6253A)
+    private val emptySlotDashColor = Color(0xFFFFC82E)
+    private val emptySlotDashFocusColor = Color(0xFFFFF394)
+    private val emptySlotFillColor = Color(0xFFFFC82E)
+    private val emptySlotOutlineColor = Color(0xFF120D18)
+    private val nameplateOuterColor = Color(0xFF120D18)
+    private val nameplateBorderColor = Color(0xFFFFC82E)
+    private val nameplateFillColor = Color(0xDE181124)
+    private val nameplateHighlightColor = Color(0xFF352C47)
+    private val nameplateTextColor = Color(0xFFF7F8FC)
+    private val nameplateCrownRubyColor = Color(0xFFE6253A)
+    private val yggdrasilAuraColor = Color(0xFF7BF08C)
+    private val yggdrasilTrunkFallbackColor = Color(0xFF966246)
+    private val yggdrasilCanopyFallbackColor = Color(0xFF499E3D)
+
+    private val commanderFilter = ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                0.96f, 0.12f, 0.16f, 0f, 6f,
+                0.06f, 0.78f, 0.12f, 0f, -4f,
+                0.18f, 0.16f, 1.14f, 0f, 14f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+
+    private val errorPulseFilter = ColorFilter.colorMatrix(
+        ColorMatrix(
+            floatArrayOf(
+                1.26f, 0.10f, 0.06f, 0f, 22f,
+                0.02f, 0.72f, 0.04f, 0f, -6f,
+                0.02f, 0.04f, 0.72f, 0f, -6f,
+                0f, 0f, 0f, 1f, 0f
+            )
+        )
+    )
+
+    /**
+     * Menggambar prop pintu gerbang bilik agen (`32 × 48`, anchor `(16, 48)`) dengan efek portal
+     * menyala saat pemain berdiri di depan pintu (`door` di Neraka atau `pearly_door` di Surga).
+     */
+    fun drawDoorProp(
+        drawScope: DrawScope,
+        tileset: LoadedTilesetAtlas?,
+        doorX: Float,
+        doorY: Float,
+        isHighlighted: Boolean,
+        isMissing: Boolean,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean,
+        doorPropKey: String = "door"
+    ) {
+        val doorEntry = tileset?.spec?.props?.get(doorPropKey) ?: tileset?.spec?.props?.get("door")
+        val isHeavenDoor = doorPropKey == "pearly_door"
+        val doorW = doorEntry?.w ?: 32
+        val doorH = doorEntry?.h ?: 48
+        val anchorX = doorEntry?.anchor?.x ?: 16
+        val anchorY = doorEntry?.anchor?.y ?: 48
+
+        val dstX = ((doorX - anchorX - cameraOriginX) * worldScale).roundToInt()
+        val dstY = ((doorY - anchorY - cameraOriginY) * worldScale).roundToInt()
+        val dstW = (doorW * worldScale).roundToInt().coerceAtLeast(1)
+        val dstH = (doorH * worldScale).roundToInt().coerceAtLeast(1)
+
+        if (tileset != null && doorEntry != null && doorEntry.frames.isNotEmpty()) {
+            val frameIndex = if (isHighlighted && doorEntry.frames.size > 1) {
+                doorEntry.frames[1]
+            } else {
+                doorEntry.frames[0]
+            }
+            drawIndexedPropFrame(
+                drawScope = drawScope,
+                tileset = tileset,
+                frameIndex = frameIndex,
+                propW = doorW,
+                propH = doorH,
+                dstX = dstX,
+                dstY = dstY,
+                dstW = dstW,
+                dstH = dstH
+            )
+        } else {
+            val sx = dstX.toFloat()
+            val sy = dstY.toFloat()
+            val sw = dstW.toFloat()
+            val sh = dstH.toFloat()
+            val frameColor = if (isHeavenDoor) Color(0xFFF7F8FC) else doorArchColor
+            val coreColor = if (isHighlighted) {
+                if (isMissing) doorPortalMissing else if (isHeavenDoor) Color(0xFF3FD8FF) else doorPortalOpen
+            } else {
+                if (isHeavenDoor) Color(0xFFFFF2CE) else doorPortalClosed
+            }
+            drawScope.drawRect(color = doorOuterColor, topLeft = Offset(sx + sw * 0.08f, sy + sh * 0.04f), size = Size(sw * 0.84f, sh * 0.96f))
+            drawScope.drawRect(color = frameColor, topLeft = Offset(sx + sw * 0.14f, sy + sh * 0.09f), size = Size(sw * 0.72f, sh * 0.89f))
+            drawScope.drawRect(
+                color = coreColor,
+                topLeft = Offset(sx + sw * 0.24f, sy + sh * 0.20f),
+                size = Size(sw * 0.52f, sh * 0.78f)
+            )
+            drawScope.drawRect(color = doorTrimGold, topLeft = Offset(sx + sw * 0.22f, sy + sh * 0.05f), size = Size(sw * 0.56f, sh * 0.06f))
+        }
+
+        if (isHighlighted) {
+            val pulseAlpha = if (reduceFlashing) {
+                0.35f
+            } else {
+                0.24f + 0.16f * sin(elapsedMs * 0.008).toFloat()
+            }
+            drawScope.drawRect(
+                color = if (isMissing) doorPortalMissing else doorTrimGold,
+                topLeft = Offset(dstX + dstW * 0.25f, dstY + dstH * 0.20f),
+                size = Size(dstW * 0.50f, dstH * 0.76f),
+                alpha = pulseAlpha.coerceIn(0.1f, 0.55f)
+            )
+        }
+    }
+
+    /**
+     * Menggambar kotak hitbox garis kuning patah-patah (`36 × 44 px`, anchor kaki `(boothX, boothY)`)
+     * dengan simbol `+` piksel di tengah pada setiap bilik kosong tempat bot baru dapat ditambahkan.
+     */
+    fun drawEmptyBoothHitbox(
+        drawScope: DrawScope,
+        boothX: Float,
+        boothY: Float,
+        isFocused: Boolean,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val boxW = EMPTY_SLOT_HITBOX_W * worldScale
+        val boxH = EMPTY_SLOT_HITBOX_H * worldScale
+        val left = ((boothX - EMPTY_SLOT_HITBOX_W * 0.5f - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val top = ((boothY - EMPTY_SLOT_HITBOX_H - cameraOriginY) * worldScale).roundToInt().toFloat()
+        val right = left + boxW
+        val bottom = top + boxH
+
+        val strokePx = maxOf(2f, worldScale.roundToInt().toFloat())
+        val dashPx = maxOf(4f, (4f * worldScale).roundToInt().toFloat())
+        val gapPx = maxOf(3f, (3f * worldScale).roundToInt().toFloat())
+        val pulseAlpha = when {
+            reduceFlashing -> if (isFocused) 0.95f else 0.78f
+            isFocused -> 0.78f + 0.22f * (0.5f + 0.5f * sin(elapsedMs * 0.007).toFloat())
+            else -> 0.68f + 0.20f * (0.5f + 0.5f * sin(elapsedMs * 0.0035).toFloat())
+        }
+        val dashColor = if (isFocused) emptySlotDashFocusColor else emptySlotDashColor
+        val fillAlpha = if (isFocused) 0.16f else 0.08f
+
+        // Latar tipis hangat agar area kotak penempatan bot mudah terbaca di atas BG_WALL gelap.
+        drawScope.drawRect(
+            color = emptySlotFillColor,
+            topLeft = Offset(left, top),
+            size = Size(boxW, boxH),
+            alpha = fillAlpha
+        )
+
+        val cornerLen = minOf(dashPx + strokePx, boxW * 0.30f, boxH * 0.30f)
+        val step = dashPx + gapPx
+
+        // Siku sudut tegas tanpa tumpang tindih alpha di keempat sudut kotak hitbox.
+        drawScope.drawRect(dashColor, Offset(left, top), Size(cornerLen, strokePx), alpha = pulseAlpha)
+        drawScope.drawRect(dashColor, Offset(right - cornerLen, top), Size(cornerLen, strokePx), alpha = pulseAlpha)
+        drawScope.drawRect(dashColor, Offset(left, bottom - strokePx), Size(cornerLen, strokePx), alpha = pulseAlpha)
+        drawScope.drawRect(dashColor, Offset(right - cornerLen, bottom - strokePx), Size(cornerLen, strokePx), alpha = pulseAlpha)
+
+        val vertStart = top + strokePx
+        val vertCornerH = (cornerLen - strokePx).coerceAtLeast(0f)
+        if (vertCornerH > 0f) {
+            drawScope.drawRect(dashColor, Offset(left, vertStart), Size(strokePx, vertCornerH), alpha = pulseAlpha)
+            drawScope.drawRect(dashColor, Offset(right - strokePx, vertStart), Size(strokePx, vertCornerH), alpha = pulseAlpha)
+            drawScope.drawRect(dashColor, Offset(left, bottom - cornerLen), Size(strokePx, vertCornerH), alpha = pulseAlpha)
+            drawScope.drawRect(dashColor, Offset(right - strokePx, bottom - cornerLen), Size(strokePx, vertCornerH), alpha = pulseAlpha)
+        }
+
+        // Garis patah-patah horizontal di antara kedua siku sudut.
+        val hStart = left + cornerLen + gapPx
+        val hLimit = right - cornerLen - gapPx
+        var x = hStart
+        while (x < hLimit) {
+            val segW = minOf(dashPx, hLimit - x)
+            if (segW > 0f) {
+                drawScope.drawRect(
+                    color = dashColor,
+                    topLeft = Offset(x, top),
+                    size = Size(segW, strokePx),
+                    alpha = pulseAlpha
+                )
+                drawScope.drawRect(
+                    color = dashColor,
+                    topLeft = Offset(x, bottom - strokePx),
+                    size = Size(segW, strokePx),
+                    alpha = pulseAlpha
+                )
+            }
+            x += step
+        }
+
+        // Garis patah-patah vertikal di antara kedua siku sudut.
+        val vStart = top + cornerLen + gapPx
+        val vLimit = bottom - cornerLen - gapPx
+        var y = vStart
+        while (y < vLimit) {
+            val segH = minOf(dashPx, vLimit - y)
+            if (segH > 0f) {
+                drawScope.drawRect(
+                    color = dashColor,
+                    topLeft = Offset(left, y),
+                    size = Size(strokePx, segH),
+                    alpha = pulseAlpha
+                )
+                drawScope.drawRect(
+                    color = dashColor,
+                    topLeft = Offset(right - strokePx, y),
+                    size = Size(strokePx, segH),
+                    alpha = pulseAlpha
+                )
+            }
+            y += step
+        }
+
+        // Simbol `+` piksel di pusat kotak hitbox sebagai penanda tambah bot.
+        val centerX = (left + boxW * 0.5f).roundToInt().toFloat()
+        val centerY = (top + boxH * 0.5f).roundToInt().toFloat()
+        val armLen = (5f * worldScale).roundToInt().coerceAtLeast(3).toFloat()
+        val thickness = maxOf(2f, worldScale.roundToInt().toFloat())
+        val pad = maxOf(1f, (worldScale * 0.5f).roundToInt().toFloat())
+
+        drawScope.drawRect(
+            color = emptySlotOutlineColor,
+            topLeft = Offset(centerX - armLen - pad, centerY - thickness * 0.5f - pad),
+            size = Size(armLen * 2f + pad * 2f, thickness + pad * 2f)
+        )
+        drawScope.drawRect(
+            color = emptySlotOutlineColor,
+            topLeft = Offset(centerX - thickness * 0.5f - pad, centerY - armLen - pad),
+            size = Size(thickness + pad * 2f, armLen * 2f + pad * 2f)
+        )
+        drawScope.drawRect(
+            color = dashColor,
+            topLeft = Offset(centerX - armLen, centerY - thickness * 0.5f),
+            size = Size(armLen * 2f, thickness),
+            alpha = pulseAlpha
+        )
+        drawScope.drawRect(
+            color = dashColor,
+            topLeft = Offset(centerX - thickness * 0.5f, centerY - armLen),
+            size = Size(thickness, armLen * 2f),
+            alpha = pulseAlpha
+        )
+    }
+
+    /**
+     * Menggambar prop *Dirt Lock* untuk layar latar masuk bergaya *Growtopia*.
+     */
+    fun drawWorldLockProp(
+        drawScope: DrawScope,
+        tileset: LoadedTilesetAtlas?,
+        lockX: Float,
+        lockY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val lockEntry = tileset?.spec?.props?.get("world_lock") ?: return
+        if (lockEntry.frames.isEmpty()) return
+        val lockW = lockEntry.w
+        val lockH = lockEntry.h
+        val dstX = ((lockX - lockEntry.anchor.x - cameraOriginX) * worldScale).roundToInt()
+        val dstY = ((lockY - lockEntry.anchor.y - cameraOriginY) * worldScale).roundToInt()
+        val dstW = (lockW * worldScale).roundToInt().coerceAtLeast(1)
+        val dstH = (lockH * worldScale).roundToInt().coerceAtLeast(1)
+        drawIndexedPropFrame(
+            drawScope = drawScope,
+            tileset = tileset,
+            frameIndex = lockEntry.frames[0],
+            propW = lockW,
+            propH = lockH,
+            dstX = dstX,
+            dstY = dstY,
+            dstW = dstW,
+            dstH = dstH
+        )
+    }
+
+    /**
+     * Menggambar prop **White Door** spawn utama di pusat zona Bumi di atas ubin Bedrock,
+     * tepat di bawah blok solid *Dirt Lock*.
+     */
+    fun drawWhiteDoorProp(
+        drawScope: DrawScope,
+        tileset: LoadedTilesetAtlas?,
+        doorX: Float,
+        doorY: Float,
+        isHighlighted: Boolean,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val doorEntry = tileset?.spec?.props?.get("white_door")
+        val doorW = doorEntry?.w ?: 32
+        val doorH = doorEntry?.h ?: 48
+        val anchorX = doorEntry?.anchor?.x ?: 16
+        val anchorY = doorEntry?.anchor?.y ?: 48
+
+        val dstX = ((doorX - anchorX - cameraOriginX) * worldScale).roundToInt()
+        val dstY = ((doorY - anchorY - cameraOriginY) * worldScale).roundToInt()
+        val dstW = (doorW * worldScale).roundToInt().coerceAtLeast(1)
+        val dstH = (doorH * worldScale).roundToInt().coerceAtLeast(1)
+
+        if (tileset != null && doorEntry != null && doorEntry.frames.isNotEmpty()) {
+            drawIndexedPropFrame(
+                drawScope = drawScope,
+                tileset = tileset,
+                frameIndex = doorEntry.frames[0],
+                propW = doorW,
+                propH = doorH,
+                dstX = dstX,
+                dstY = dstY,
+                dstW = dstW,
+                dstH = dstH
+            )
+        } else {
+            val sx = dstX.toFloat()
+            val sy = dstY + dstH * (16f / 48f)
+            val sw = dstW.toFloat()
+            val sh = dstH * (32f / 48f)
+            drawScope.drawRect(
+                color = doorOuterColor,
+                topLeft = Offset(sx + sw * 0.12f, sy + sh * 0.03f),
+                size = Size(sw * 0.76f, sh * 0.97f)
+            )
+            drawScope.drawRect(
+                color = Color(0xFFF7F8FC),
+                topLeft = Offset(sx + sw * 0.18f, sy + sh * 0.09f),
+                size = Size(sw * 0.64f, sh * 0.91f)
+            )
+            drawScope.drawRect(
+                color = Color(0xFFFFF2CE),
+                topLeft = Offset(sx + sw * 0.25f, sy + sh * 0.16f),
+                size = Size(sw * 0.50f, sh * 0.78f)
+            )
+            drawScope.drawRect(
+                color = doorTrimGold,
+                topLeft = Offset(sx + sw * 0.62f, sy + sh * 0.50f),
+                size = Size(sw * 0.10f, sh * 0.12f)
+            )
+        }
+
+        if (isHighlighted) {
+            val pulseAlpha = if (reduceFlashing) {
+                0.30f
+            } else {
+                0.20f + 0.14f * sin(elapsedMs * 0.008).toFloat()
+            }
+            drawScope.drawRect(
+                color = doorTrimGold,
+                topLeft = Offset(dstX + dstW * 0.20f, dstY + dstH * 0.38f),
+                size = Size(dstW * 0.60f, dstH * 0.60f),
+                alpha = pulseAlpha.coerceIn(0.1f, 0.45f)
+            )
+        }
+    }
+
+    private fun drawIndexedPropFrame(
+        drawScope: DrawScope,
+        tileset: LoadedTilesetAtlas,
+        frameIndex: Int,
+        propW: Int,
+        propH: Int,
+        dstX: Int,
+        dstY: Int,
+        dstW: Int,
+        dstH: Int
+    ) {
+        val propsCols = maxOf(1, tileset.propsSheet.width / propW)
+        val col = frameIndex % propsCols
+        val row = frameIndex / propsCols
+        drawScope.drawImage(
+            image = tileset.propsSheet,
+            srcOffset = IntOffset(col * propW, row * propH),
+            srcSize = IntSize(propW, propH),
+            dstOffset = IntOffset(dstX, dstY),
+            dstSize = IntSize(dstW, dstH),
+            filterQuality = FilterQuality.None
+        )
+    }
+
+    /**
+     * Menggambar prop **Pohon Yggdrasil** (`64×96`, anchor `(32, 94)`) di zona Bumi dengan
+     * animasi `idle` / `glow` saat pemain berada dalam jangkauan interaksi, serta fallback prosedural
+     * bila atlas aset belum tersedia.
+     */
+    fun drawYggdrasilTreeProp(
+        drawScope: DrawScope,
+        loaded: LoadedCharacterAtlas?,
+        worldX: Float,
+        worldY: Float,
+        isHighlighted: Boolean,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+        val shadowW = (44f * worldScale).roundToInt().toFloat()
+        val shadowH = (8f * worldScale).roundToInt().toFloat()
+        drawScope.drawOval(
+            color = shadowColor,
+            topLeft = Offset(anchorScreenX - shadowW * 0.5f, anchorScreenY - shadowH * 0.45f),
+            size = Size(shadowW, shadowH)
+        )
+
+        if (isHighlighted) {
+            val pulseAlpha = if (reduceFlashing) {
+                0.75f
+            } else {
+                0.50f + 0.38f * (0.5f + 0.5f * sin(elapsedMs * 0.006).toFloat())
+            }
+            val ringW = (52f * worldScale).roundToInt().toFloat()
+            val ringH = (12f * worldScale).roundToInt().toFloat()
+            val borderPx = maxOf(2f, worldScale.roundToInt().toFloat())
+            val ringLeft = anchorScreenX - ringW * 0.5f
+            val ringTop = anchorScreenY - ringH * 0.5f
+            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft, ringTop), Size(ringW, borderPx), alpha = pulseAlpha)
+            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft, ringTop + ringH), Size(ringW, borderPx), alpha = pulseAlpha)
+            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft, ringTop), Size(borderPx, ringH + borderPx), alpha = pulseAlpha)
+            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft + ringW - borderPx, ringTop), Size(borderPx, ringH + borderPx), alpha = pulseAlpha)
+        }
+
+        if (loaded != null) {
+            val atlas = loaded.atlas
+            val clipKey = if (isHighlighted && atlas.animations.containsKey("glow")) "glow" else "idle"
+            val clip = selectAnimation(atlas = atlas, requestedName = clipKey)
+            val frameIndex = if (clip != null) {
+                SpriteAtlasParser.resolveAnimationFrame(clip, elapsedMs)
+            } else {
+                0
+            }
+            val col = frameIndex % atlas.columns
+            val row = frameIndex / atlas.columns
+            val dstLeft = (anchorScreenX - atlas.anchor.x * worldScale).roundToInt()
+            val dstTop = (anchorScreenY - atlas.anchor.y * worldScale).roundToInt()
+            val dstW = (atlas.frameWidth * worldScale).roundToInt().coerceAtLeast(1)
+            val dstH = (atlas.frameHeight * worldScale).roundToInt().coerceAtLeast(1)
+
+            drawScope.drawImage(
+                image = loaded.bodySheet,
+                srcOffset = IntOffset(col * atlas.frameWidth, row * atlas.frameHeight),
+                srcSize = IntSize(atlas.frameWidth, atlas.frameHeight),
+                dstOffset = IntOffset(dstLeft, dstTop),
+                dstSize = IntSize(dstW, dstH),
+                filterQuality = FilterQuality.None
+            )
+            return
+        }
+
+        val w = (64f * worldScale).roundToInt().toFloat()
+        val h = (96f * worldScale).roundToInt().toFloat()
+        val left = (anchorScreenX - w * 0.5f).roundToInt().toFloat()
+        val top = (anchorScreenY - h).roundToInt().toFloat()
+        drawScope.drawRect(doorOuterColor, Offset(left + w * 0.36f, top + h * 0.42f), Size(w * 0.28f, h * 0.56f))
+        drawScope.drawRect(yggdrasilTrunkFallbackColor, Offset(left + w * 0.39f, top + h * 0.44f), Size(w * 0.22f, h * 0.52f))
+        drawScope.drawRect(doorOuterColor, Offset(left + w * 0.12f, top + h * 0.10f), Size(w * 0.76f, h * 0.36f))
+        drawScope.drawRect(yggdrasilCanopyFallbackColor, Offset(left + w * 0.15f, top + h * 0.13f), Size(w * 0.70f, h * 0.30f))
+        drawScope.drawRect(doorTrimGold, Offset(left + w * 0.47f, top + h * 0.22f), Size(w * 0.06f, h * 0.06f))
+    }
+
+    /**
+     * Menggambar karakter beserta seluruh lapisan *wearables* sesuai urutan `zOrder` (`< 0`, bodi, `>= 0`),
+     * menerapkan `ColorFilter` varian palet & status tanpa alokasi heap di fase Draw.
+     */
+    fun drawCharacter(
+        drawScope: DrawScope,
+        loaded: LoadedCharacterAtlas,
+        worldX: Float,
+        worldY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        facingRight: Boolean,
+        animName: String,
+        animElapsedMs: Long,
+        status: AgentStatus,
+        skin: CharacterSkin,
+        paletteVariant: PaletteVariant,
+        isHighlighted: Boolean,
+        squashScaleX: Float = 1f,
+        squashScaleY: Float = 1f,
+        reduceFlashing: Boolean = false,
+        enabledWearableMask: Int = ALL_WEARABLES_MASK,
+        drawShadow: Boolean = true
+    ) {
+        val atlas = loaded.atlas
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+        if (drawShadow) {
+            val shadowW = (24f * worldScale).roundToInt().toFloat()
+            val shadowH = (6f * worldScale).roundToInt().toFloat()
+            drawScope.drawOval(
+                color = shadowColor,
+                topLeft = Offset(anchorScreenX - shadowW * 0.5f, anchorScreenY - shadowH * 0.4f),
+                size = Size(shadowW, shadowH)
+            )
+        }
+
+        if (isHighlighted ||
+            status == AgentStatus.WORKING ||
+            status == AgentStatus.WAITING_APPROVAL ||
+            status == AgentStatus.ERROR
+        ) {
+            drawProximityRing(
+                drawScope = drawScope,
+                anchorScreenX = anchorScreenX,
+                anchorScreenY = anchorScreenY,
+                worldScale = worldScale,
+                status = status,
+                isHighlighted = isHighlighted,
+                elapsedMs = animElapsedMs,
+                reduceFlashing = reduceFlashing
+            )
+        }
+
+        val clip = selectAnimation(atlas = atlas, requestedName = animName)
+        val frameIndex = if (clip != null) {
+            SpriteAtlasParser.resolveAnimationFrame(clip, animElapsedMs)
+        } else {
+            0
+        }
+        val col = frameIndex % atlas.columns
+        val row = frameIndex / atlas.columns
+        val srcOffset = IntOffset(col * atlas.frameWidth, row * atlas.frameHeight)
+        val srcSize = IntSize(atlas.frameWidth, atlas.frameHeight)
+
+        val dstLeft = (anchorScreenX - atlas.anchor.x * worldScale).roundToInt()
+        val dstTop = (anchorScreenY - atlas.anchor.y * worldScale).roundToInt()
+        val dstW = (atlas.frameWidth * worldScale).roundToInt().coerceAtLeast(1)
+        val dstH = (atlas.frameHeight * worldScale).roundToInt().coerceAtLeast(1)
+
+        val errorFlashHigh = if (status == AgentStatus.ERROR && !reduceFlashing) {
+            sin(animElapsedMs * 0.0138).toFloat() > 0f
+        } else {
+            false
+        }
+        val colorFilter = resolveColorFilter(
+            skin = skin,
+            paletteVariant = paletteVariant,
+            status = status,
+            errorFlashHigh = errorFlashHigh
+        )
+
+        val flipX = if (facingRight) 1f else -1f
+        val dstOffset = IntOffset(dstLeft, dstTop)
+        val dstSize = IntSize(dstW, dstH)
+
+        drawScope.withTransform({
+            scale(
+                scaleX = flipX * squashScaleX,
+                scaleY = squashScaleY,
+                pivot = Offset(anchorScreenX, anchorScreenY)
+            )
+        }) {
+            val back = loaded.backWearables
+            for (i in back.indices) {
+                if ((enabledWearableMask and (1 shl i)) != 0) {
+                    drawImage(
+                        image = back[i].sheet,
+                        srcOffset = srcOffset,
+                        srcSize = srcSize,
+                        dstOffset = dstOffset,
+                        dstSize = dstSize,
+                        colorFilter = colorFilter,
+                        filterQuality = FilterQuality.None
+                    )
+                }
+            }
+
+            drawImage(
+                image = loaded.bodySheet,
+                srcOffset = srcOffset,
+                srcSize = srcSize,
+                dstOffset = dstOffset,
+                dstSize = dstSize,
+                colorFilter = colorFilter,
+                filterQuality = FilterQuality.None
+            )
+
+            val frontOffset = back.size
+            val front = loaded.frontWearables
+            for (i in front.indices) {
+                val maskBit = frontOffset + i
+                if ((enabledWearableMask and (1 shl maskBit)) != 0) {
+                    drawImage(
+                        image = front[i].sheet,
+                        srcOffset = srcOffset,
+                        srcSize = srcSize,
+                        dstOffset = dstOffset,
+                        dstSize = dstSize,
+                        colorFilter = colorFilter,
+                        filterQuality = FilterQuality.None
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Menggambar badge username di atas kepala player menggunakan hasil ukur [textLayout]
+     * yang sudah di-cache di luar fase Draw agar loop `60 Hz` bebas alokasi heap.
+     */
+    fun drawPlayerNameplate(
+        drawScope: DrawScope,
+        textLayout: TextLayoutResult,
+        worldX: Float,
+        worldY: Float,
+        spriteHeadHeightWorldPx: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val textW = textLayout.size.width.toFloat()
+        val textH = textLayout.size.height.toFloat()
+        if (textW <= 0f || textH <= 0f) return
+
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+        val crownUnit = (textH / 5f).roundToInt().coerceAtLeast(2).toFloat()
+        val crownW = crownUnit * 5f
+        val crownH = crownUnit * 4f
+        val innerGap = (crownUnit * 1.5f).roundToInt().toFloat()
+        val padH = (crownUnit * 2.5f).roundToInt().toFloat()
+        val padV = (crownUnit * 1.25f).roundToInt().toFloat()
+
+        val boxW = (padH * 2f + crownW + innerGap + textW).roundToInt().toFloat()
+        val boxH = (padV * 2f + maxOf(textH, crownH)).roundToInt().toFloat()
+        val maxLeft = (drawScope.size.width - boxW - 4f).coerceAtLeast(4f)
+        val boxLeft = (anchorScreenX - boxW * 0.5f).roundToInt().toFloat().coerceIn(4f, maxLeft)
+        val boxTop = (anchorScreenY - spriteHeadHeightWorldPx * worldScale - boxH)
+            .roundToInt()
+            .toFloat()
+            .coerceAtLeast(4f)
+
+        if (boxLeft > drawScope.size.width || boxLeft + boxW < 0f || boxTop > drawScope.size.height) {
+            return
+        }
+
+        val strokePx = 2f
+        drawScope.drawRect(
+            color = nameplateOuterColor,
+            topLeft = Offset(boxLeft - strokePx, boxTop - strokePx),
+            size = Size(boxW + strokePx * 2f, boxH + strokePx * 2f)
+        )
+        drawScope.drawRect(
+            color = nameplateBorderColor,
+            topLeft = Offset(boxLeft, boxTop),
+            size = Size(boxW, boxH)
+        )
+        drawScope.drawRect(
+            color = nameplateFillColor,
+            topLeft = Offset(boxLeft + strokePx, boxTop + strokePx),
+            size = Size(boxW - strokePx * 2f, boxH - strokePx * 2f)
+        )
+        drawScope.drawRect(
+            color = nameplateHighlightColor,
+            topLeft = Offset(boxLeft + strokePx, boxTop + strokePx),
+            size = Size((boxW - strokePx * 2f).coerceAtLeast(0f), strokePx)
+        )
+
+        val crownLeft = boxLeft + padH
+        val crownTop = (boxTop + (boxH - crownH) * 0.5f).roundToInt().toFloat()
+        drawScope.drawRect(
+            color = nameplateOuterColor,
+            topLeft = Offset(crownLeft, crownTop + crownUnit),
+            size = Size(crownW, crownUnit * 3f)
+        )
+        drawScope.drawRect(
+            color = nameplateBorderColor,
+            topLeft = Offset(crownLeft, crownTop + crownUnit),
+            size = Size(crownUnit, crownUnit * 2f)
+        )
+        drawScope.drawRect(
+            color = nameplateBorderColor,
+            topLeft = Offset(crownLeft + crownUnit * 2f, crownTop),
+            size = Size(crownUnit, crownUnit * 3f)
+        )
+        drawScope.drawRect(
+            color = nameplateBorderColor,
+            topLeft = Offset(crownLeft + crownUnit * 4f, crownTop + crownUnit),
+            size = Size(crownUnit, crownUnit * 2f)
+        )
+        drawScope.drawRect(
+            color = nameplateBorderColor,
+            topLeft = Offset(crownLeft, crownTop + crownUnit * 3f),
+            size = Size(crownW, crownUnit)
+        )
+        drawScope.drawRect(
+            color = nameplateCrownRubyColor,
+            topLeft = Offset(crownLeft + crownUnit * 2f, crownTop + crownUnit * 2f),
+            size = Size(crownUnit, crownUnit)
+        )
+
+        val textLeft = crownLeft + crownW + innerGap
+        val textTop = (boxTop + (boxH - textH) * 0.5f).roundToInt().toFloat()
+        drawScope.drawText(
+            textLayoutResult = textLayout,
+            color = nameplateOuterColor,
+            topLeft = Offset(textLeft + 1.5f, textTop + 1.5f)
+        )
+        drawScope.drawText(
+            textLayoutResult = textLayout,
+            color = nameplateTextColor,
+            topLeft = Offset(textLeft, textTop)
+        )
+    }
+
+    /**
+     * Memetakan status agen & nama animasi target ke klip animasi yang tersedia pada [atlas].
+     */
+    fun resolveAgentAnimationName(status: AgentStatus, isSessionMissing: Boolean): String = when {
+        isSessionMissing || status == AgentStatus.OFFLINE -> "disconnected"
+        status == AgentStatus.ERROR -> "error"
+        status == AgentStatus.WAITING_APPROVAL -> "waiting_input"
+        status == AgentStatus.WORKING -> "working"
+        else -> "idle"
+    }
+
+    private fun selectAnimation(atlas: CharacterAtlas, requestedName: String): AtlasAnimation? {
+        val anims = atlas.animations
+        anims[requestedName]?.let { return it }
+        return when (requestedName) {
+            "working" -> anims["walk"] ?: anims["idle"]
+            "waiting_input" -> anims["waiting_approval"] ?: anims["action"] ?: anims["idle"]
+            "disconnected" -> anims["offline"] ?: anims["idle"]
+            "error" -> anims["action"] ?: anims["idle"]
+            "jump_up", "fall", "land", "action" -> anims["idle"]
+            else -> anims["idle"] ?: anims.values.firstOrNull()
+        }
+    }
+
+    private fun resolveColorFilter(
+        skin: CharacterSkin,
+        paletteVariant: PaletteVariant,
+        status: AgentStatus,
+        errorFlashHigh: Boolean
+    ): ColorFilter? {
+        if (status == AgentStatus.OFFLINE) {
+            return RoxPaletteVariants.colorFilterFor(paletteVariant, AgentStatus.OFFLINE)
+        }
+        if (status == AgentStatus.ERROR && errorFlashHigh) {
+            return errorPulseFilter
+        }
+        if (paletteVariant == PaletteVariant.DEFAULT && skin == CharacterSkin.COMMANDER) {
+            return commanderFilter
+        }
+        return RoxPaletteVariants.colorFilterFor(paletteVariant, status)
+    }
+
+    private fun drawProximityRing(
+        drawScope: DrawScope,
+        anchorScreenX: Float,
+        anchorScreenY: Float,
+        worldScale: Float,
+        status: AgentStatus,
+        isHighlighted: Boolean,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val haloColor = when (status) {
+            AgentStatus.WAITING_APPROVAL -> Color(0xFFFFC82E)
+            AgentStatus.ERROR -> Color(0xFFE6253A)
+            AgentStatus.WORKING -> Color(0xFF7BF08C)
+            AgentStatus.OFFLINE -> Color(0xFF708090)
+            AgentStatus.IDLE -> Color(0xFF54A8FF)
+        }
+        val isActiveOrUrgent = status == AgentStatus.WORKING ||
+            status == AgentStatus.WAITING_APPROVAL ||
+            status == AgentStatus.ERROR
+        val pulseAlpha = if (reduceFlashing) {
+            if (isHighlighted || isActiveOrUrgent) 0.78f else 0.45f
+        } else {
+            val wave = 0.5f + 0.5f * sin(elapsedMs * 0.006).toFloat()
+            if (isHighlighted || isActiveOrUrgent) 0.56f + wave * 0.38f else 0.28f + wave * 0.25f
+        }
+        val ringW = (36f * worldScale).roundToInt().toFloat()
+        val ringH = (11f * worldScale).roundToInt().toFloat()
+        val borderPx = if (isActiveOrUrgent) {
+            maxOf(2f, (worldScale * 1.25f).roundToInt().toFloat())
+        } else {
+            maxOf(1f, worldScale.roundToInt().toFloat())
+        }
+
+        drawScope.drawRect(
+            color = haloColor,
+            topLeft = Offset(anchorScreenX - ringW * 0.5f, anchorScreenY - ringH * 0.5f),
+            size = Size(ringW, borderPx),
+            alpha = pulseAlpha
+        )
+        drawScope.drawRect(
+            color = haloColor,
+            topLeft = Offset(anchorScreenX - ringW * 0.5f, anchorScreenY + ringH * 0.5f),
+            size = Size(ringW, borderPx),
+            alpha = pulseAlpha
+        )
+        drawScope.drawRect(
+            color = haloColor,
+            topLeft = Offset(anchorScreenX - ringW * 0.5f, anchorScreenY - ringH * 0.5f),
+            size = Size(borderPx, ringH + borderPx),
+            alpha = pulseAlpha
+        )
+        drawScope.drawRect(
+            color = haloColor,
+            topLeft = Offset(anchorScreenX + ringW * 0.5f - borderPx, anchorScreenY - ringH * 0.5f),
+            size = Size(borderPx, ringH + borderPx),
+            alpha = pulseAlpha
+        )
+    }
+
+    const val ALL_WEARABLES_MASK = -1
+    const val EMPTY_SLOT_HITBOX_W = 36f
+    const val EMPTY_SLOT_HITBOX_H = 44f
+}

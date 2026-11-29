@@ -1,0 +1,330 @@
+package com.roxymayford.roxterm.ui.world.tile
+
+import androidx.compose.runtime.Immutable
+import com.roxymayford.roxterm.domain.model.CharacterSkin
+
+/**
+ * Definisi satu bilik agen (platform datar, pintu portal terminal, papan penanda, dan posisi Bot)
+ * di dalam zona Neraka atau Surga pada dunia *Seven Sins Realm*.
+ */
+@Immutable
+data class BoothSlot(
+    val slotIndex: Int,
+    val id: String,
+    val x: Float,
+    val y: Float,
+    val doorX: Float,
+    val doorY: Float,
+    val signX: Float,
+    val signY: Float,
+    val preferredSkin: CharacterSkin,
+    val title: String,
+    val zone: WorldZone = WorldZone.HELL
+)
+
+/**
+ * Titik jangkar sumber cahaya (obor api di Neraka atau lentera suci di Surga).
+ */
+@Immutable
+data class TorchAnchor(
+    val x: Float,
+    val y: Float,
+    val isBrazier: Boolean = false,
+    val zone: WorldZone = WorldZone.HELL
+)
+
+/**
+ * Paket tata letak lengkap dunia *Seven Sins Realm* hasil pembangkitan deterministik [RealmLayout.build].
+ */
+@Immutable
+data class RealmWorld(
+    val tileMap: TileMap,
+    val zoneBounds: ZoneBounds,
+    val booths: List<BoothSlot>,
+    val torches: List<TorchAnchor>,
+    val spawnX: Float,
+    val spawnY: Float,
+    val whiteDoorX: Float,
+    val whiteDoorY: Float,
+    val lavaStartTileX: Int,
+    val lavaWidthTiles: Int,
+    val butlerX: Float = spawnX + RealmLayout.TILE_SIZE * 2f,
+    val butlerY: Float = spawnY,
+    val yggdrasilX: Float = spawnX - RealmLayout.TILE_SIZE * 3f,
+    val yggdrasilY: Float = spawnY
+)
+
+/**
+ * Generator tata letak dunia platformer terbuka 3-zona *Seven Sins Realm* bergaya *Growtopia*:
+ * - **Bumi (tengah, radius ±4 tile = 9 tile):** White Door di atas Bedrock tengah + blok **Dirt Lock** solid
+ *   tepat di atas pintu (`row 18`, 2.0 ubin dari lantai), dikelilingi Grass-top Dirt & Dirt.
+ * - **Neraka (kiri):** Obsidian, kolam lava 2 ubin, platform rantai besi, Hell Gate Door, obor, & bilik ganjil.
+ * - **Surga (kanan):** Permukaan awan, marmer/emas, platform awan, Pearly Gate Door, lentera suci, & bilik genap.
+ *
+ * Seluruh kenaikan vertikal (`<= 2` ubin) dan celah horizontal (`<= 2` ubin) mengikuti metrik `jump_tuner.py`
+ * (`apex = 2.80` ubin, `gap_reach = 3.01` ubin) dengan margin keselamatan `0.7x`.
+ */
+object RealmLayout {
+
+    const val TILE_SIZE = 32
+    const val EARTH_RADIUS_TILES = 4
+    const val EARTH_WIDTH_TILES = EARTH_RADIUS_TILES * 2 + 1
+    const val BASE_HEIGHT_TILES = 24
+    const val BASE_BOOTH_CAPACITY = 5
+
+    const val GROUND_SURFACE_ROW = 20
+    const val SUBSURFACE_ROW = 21
+    const val BEDROCK_START_ROW = 22
+    const val LOWER_BOOTH_ROW = 18
+    const val UPPER_BOOTH_ROW = 16
+    const val BOOTH_BAY_PITCH_TILES = 10
+    const val BOOTH_FLOOR_WIDTH_TILES = 9
+    const val SIDE_OUTER_MARGIN_TILES = 3
+    const val LAVA_PIT_WIDTH_TILES = 2
+
+    private const val BASE_SIDE_BOOTHS = 3
+    private const val BASE_CENTER_TILE_X = SIDE_OUTER_MARGIN_TILES + BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES + EARTH_RADIUS_TILES
+
+    /** Koordinat X spawn bawaan (pusat White Door di peta 5-bilik). */
+    const val DEFAULT_SPAWN_X = BASE_CENTER_TILE_X * TILE_SIZE + 16f
+
+    /** Koordinat Y permukaan tanah spawn bawaan (`row 20`). */
+    const val DEFAULT_SPAWN_Y = GROUND_SURFACE_ROW * TILE_SIZE.toFloat()
+
+    const val PROXIMITY_RADIUS_PX = 56f
+    const val DOOR_HALF_WIDTH_PX = 24f
+    const val DOOR_HALF_HEIGHT_PX = 36f
+    const val INTERACT_DURATION_MS = 520L
+
+    /**
+     * Membangun dunia *Seven Sins Realm* simetris dengan pembagian bilik ganjil ke Neraka (kiri)
+     * dan genap ke Surga (kanan), tetap menampung minimal `5` bilik agen.
+     */
+    fun build(agentCount: Int = BASE_BOOTH_CAPACITY): RealmWorld {
+        val boothCount = maxOf(BASE_BOOTH_CAPACITY, agentCount)
+        val hellBoothCount = (boothCount + 1) / 2
+        val heavenBoothCount = boothCount / 2
+        val sideBooths = maxOf(BASE_SIDE_BOOTHS, hellBoothCount, heavenBoothCount)
+
+        val sideWidth = SIDE_OUTER_MARGIN_TILES + sideBooths * BOOTH_BAY_PITCH_TILES
+        val widthTiles = sideWidth * 2 + EARTH_WIDTH_TILES
+        val heightTiles = BASE_HEIGHT_TILES
+
+        val centerTileX = sideWidth + EARTH_RADIUS_TILES
+        val hellEndTileX = centerTileX - EARTH_RADIUS_TILES - 1
+        val heavenStartTileX = centerTileX + EARTH_RADIUS_TILES + 1
+        val zoneBounds = ZoneBounds(
+            hellEndTileX = hellEndTileX,
+            heavenStartTileX = heavenStartTileX,
+            centerTileX = centerTileX,
+            tileSize = TILE_SIZE
+        )
+
+        val builder = TileMapBuilder(width = widthTiles, height = heightTiles, tileSize = TILE_SIZE)
+
+        // Dinding pembatas luar kiri & kanan terbuka (open-air tanpa atap).
+        builder.fillRect(0, 0, 0, GROUND_SURFACE_ROW, TileType.OBSIDIAN_BRICK)
+        builder.fillRect(widthTiles - 1, 0, widthTiles - 1, GROUND_SURFACE_ROW, TileType.MARBLE_BRICK)
+
+        // Dasar bedrock penuh di baris 22..23 seluruh dunia.
+        builder.fillRect(0, BEDROCK_START_ROW, widthTiles - 1, heightTiles - 1, TileType.BEDROCK)
+
+        // 1. ZONA NERAKA (kiri): permukaan obsidian + bata obsidian di baris 21 + kolam lava 2 ubin.
+        builder.fillRect(1, GROUND_SURFACE_ROW, hellEndTileX, GROUND_SURFACE_ROW, TileType.OBSIDIAN_TOP)
+        builder.fillRect(0, SUBSURFACE_ROW, hellEndTileX, SUBSURFACE_ROW, TileType.OBSIDIAN_BRICK)
+        val lavaStartTileX = hellEndTileX - 2
+        builder.fillRect(
+            lavaStartTileX,
+            GROUND_SURFACE_ROW,
+            lavaStartTileX + LAVA_PIT_WIDTH_TILES - 1,
+            GROUND_SURFACE_ROW,
+            TileType.LAVA
+        )
+
+        // 2. ZONA BUMI (tengah, radius ±4 tile): grass-top + dirt + bedrock tengah + solid Dirt Lock di atas White Door.
+        val earthStartX = centerTileX - EARTH_RADIUS_TILES
+        val earthEndX = centerTileX + EARTH_RADIUS_TILES
+        builder.fillRect(earthStartX, GROUND_SURFACE_ROW, earthEndX, GROUND_SURFACE_ROW, TileType.GRASS_TOP)
+        builder.fillRect(earthStartX, SUBSURFACE_ROW, earthEndX, SUBSURFACE_ROW, TileType.DIRT)
+        builder.setTile(centerTileX, GROUND_SURFACE_ROW, TileType.BEDROCK)
+        // Blok Dirt Lock solid tepat di atas White Door (row 18 = 64 px / 2.0 ubin dari lantai, aman dilompati).
+        builder.setTile(centerTileX, GROUND_SURFACE_ROW - 2, TileType.WORLD_LOCK)
+
+        // Dekorasi alam Bumi di sisi kanan spawn (sisakan slot centerTileX + 2 untuk Butler & centerTileX - 4..centerTileX - 2 untuk Yggdrasil).
+        builder.setTile(centerTileX - 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
+        builder.setTile(earthEndX - 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
+        builder.setTile(earthEndX, GROUND_SURFACE_ROW - 1, TileType.BUSH)
+
+        // 3. ZONA SURGA (kanan): permukaan awan + marmer/emas di baris 21.
+        builder.fillRect(heavenStartTileX, GROUND_SURFACE_ROW, widthTiles - 2, GROUND_SURFACE_ROW, TileType.CLOUD_TOP)
+        builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
+
+        val torches = ArrayList<TorchAnchor>(boothCount + 4)
+        // Obor di tepi kolam lava Neraka & lentera penyambut di gerbang masuk Surga.
+        torches.add(
+            TorchAnchor(
+                x = (lavaStartTileX - 1) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = true,
+                zone = WorldZone.HELL
+            )
+        )
+        torches.add(
+            TorchAnchor(
+                x = (heavenStartTileX + 1) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = true,
+                zone = WorldZone.HEAVEN
+            )
+        )
+
+        val booths = ArrayList<BoothSlot>(boothCount)
+        var hellSideIdx = 0
+        var heavenSideIdx = 0
+
+        for (index in 0 until boothCount) {
+            val isHell = index % 2 == 0
+            val sideIdx = if (isHell) hellSideIdx++ else heavenSideIdx++
+            val zone = if (isHell) WorldZone.HELL else WorldZone.HEAVEN
+            val floorRow = if (sideIdx % 2 == 0) LOWER_BOOTH_ROW else UPPER_BOOTH_ROW
+
+            val bayLeft = if (isHell) {
+                (hellEndTileX - 3) - sideIdx * BOOTH_BAY_PITCH_TILES - (BOOTH_BAY_PITCH_TILES - 1)
+            } else {
+                (heavenStartTileX + 2) + sideIdx * BOOTH_BAY_PITCH_TILES
+            }
+            val platformStartX = bayLeft + 1
+            val platformEndX = platformStartX + BOOTH_FLOOR_WIDTH_TILES - 1
+
+            val platformTile = if (isHell) TileType.ONE_WAY_HELL else TileType.ONE_WAY_CLOUD
+            val trimTile = if (isHell) TileType.BOOTH_TRIM else TileType.BOOTH_TRIM_HEAVEN
+            val signTile = if (isHell) TileType.SIGN else TileType.SIGN_HEAVEN
+
+            builder.fillRect(platformStartX, floorRow, platformEndX, floorRow, platformTile)
+            builder.setTile(platformStartX, floorRow - 1, trimTile)
+            builder.setTile(platformEndX, floorRow - 1, trimTile)
+
+            if (isHell) {
+                // Tambahan latar reruntuhan kastil pendek di belakang bilik Neraka (tetap open-air).
+                builder.fillBgRect(platformStartX + 1, floorRow - 3, platformEndX - 1, floorRow - 1, TileType.BG_WALL)
+            }
+
+            val doorTileX = bayLeft + 2
+            val signTileX = bayLeft + 3
+            val botTileX = bayLeft + 5
+            builder.setTile(signTileX, floorRow - 1, signTile)
+
+            val floorSurfaceY = floorRow * TILE_SIZE.toFloat()
+            val doorX = doorTileX * TILE_SIZE + 16f
+            val signX = signTileX * TILE_SIZE + 16f
+            val botX = botTileX * TILE_SIZE + 16f
+
+            torches.add(
+                TorchAnchor(
+                    x = (platformEndX - 1) * TILE_SIZE + 16f,
+                    y = (floorRow - 2) * TILE_SIZE + 16f,
+                    isBrazier = false,
+                    zone = zone
+                )
+            )
+
+            booths.add(
+                BoothSlot(
+                    slotIndex = index,
+                    id = boothIdForIndex(index),
+                    x = botX,
+                    y = floorSurfaceY,
+                    doorX = doorX,
+                    doorY = floorSurfaceY,
+                    signX = signX,
+                    signY = floorSurfaceY,
+                    preferredSkin = preferredSkinForIndex(index),
+                    title = boothTitleForIndex(index),
+                    zone = zone
+                )
+            )
+        }
+
+        val spawnX = centerTileX * TILE_SIZE + 16f
+        val spawnY = GROUND_SURFACE_ROW * TILE_SIZE.toFloat()
+        val butlerX = (centerTileX + 2) * TILE_SIZE + 16f
+        val yggdrasilX = (centerTileX - 3) * TILE_SIZE + 16f
+
+        return RealmWorld(
+            tileMap = builder.build(),
+            zoneBounds = zoneBounds,
+            booths = booths,
+            torches = torches,
+            spawnX = spawnX,
+            spawnY = spawnY,
+            whiteDoorX = spawnX,
+            whiteDoorY = spawnY,
+            lavaStartTileX = lavaStartTileX,
+            lavaWidthTiles = LAVA_PIT_WIDTH_TILES,
+            butlerX = butlerX,
+            butlerY = spawnY,
+            yggdrasilX = yggdrasilX,
+            yggdrasilY = spawnY
+        )
+    }
+
+    /**
+     * Memetakan agen dengan [skin] tertentu ke [BoothSlot] yang belum terpakai tanpa tumpang tindih,
+     * dengan menghormati [preferredSlotIndex] bila tersedia.
+     */
+    fun assignBoothSlot(
+        indexInList: Int,
+        skin: CharacterSkin,
+        usedSlotIndices: MutableSet<Int>,
+        booths: List<BoothSlot>,
+        preferredSlotIndex: Int? = null
+    ): BoothSlot {
+        if (preferredSlotIndex != null && !usedSlotIndices.contains(preferredSlotIndex)) {
+            val exact = booths.firstOrNull { it.slotIndex == preferredSlotIndex }
+            if (exact != null) {
+                usedSlotIndices.add(exact.slotIndex)
+                return exact
+            }
+        }
+        val preferred = booths.firstOrNull { slot ->
+            slot.preferredSkin == skin && !usedSlotIndices.contains(slot.slotIndex)
+        }
+        if (preferred != null) {
+            usedSlotIndices.add(preferred.slotIndex)
+            return preferred
+        }
+        val firstFree = booths.firstOrNull { !usedSlotIndices.contains(it.slotIndex) }
+        if (firstFree != null) {
+            usedSlotIndices.add(firstFree.slotIndex)
+            return firstFree
+        }
+        val expanded = build(maxOf(booths.size + 1, indexInList + 1)).booths
+        val fallback = expanded[indexInList.coerceIn(0, expanded.lastIndex)]
+        usedSlotIndices.add(fallback.slotIndex)
+        return fallback
+    }
+
+    private fun boothIdForIndex(index: Int): String = when (index) {
+        0 -> "booth_sloth"
+        1 -> "booth_greed"
+        2 -> "booth_system"
+        3 -> "booth_forge"
+        4 -> "booth_vault"
+        else -> "booth_agent_${index + 1}"
+    }
+
+    private fun preferredSkinForIndex(index: Int): CharacterSkin = when (index % 3) {
+        0 -> CharacterSkin.ENGINEER
+        1 -> CharacterSkin.CYBORG
+        else -> CharacterSkin.COMMANDER
+    }
+
+    private fun boothTitleForIndex(index: Int): String = when (index) {
+        0 -> "SLOTH BOOTH"
+        1 -> "GREED BOOTH"
+        2 -> "SYSTEM BOOTH"
+        3 -> "FORGE BOOTH"
+        4 -> "VAULT BOOTH"
+        else -> "BOOTH #${index + 1}"
+    }
+}

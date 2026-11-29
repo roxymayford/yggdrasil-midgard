@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="export_preview"
+        path="export_preview/" />
+    <files-path
+        name="export_share"
+        path="export_share/" />
+</paths>

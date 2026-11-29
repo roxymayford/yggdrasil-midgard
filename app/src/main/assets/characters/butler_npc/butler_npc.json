@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "id": "butler_npc",
+  "sheet": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "columns": 8,
+  "anchor": {
+    "x": 24,
+    "y": 46
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1
+      ],
+      "durationsMs": [
+        550,
+        550
+      ],
+      "fps": 2,
+      "loop": true
+    },
+    "working": {
+      "frames": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        200,
+        200,
+        200,
+        200
+      ],
+      "fps": 5,
+      "loop": true
+    },
+    "waiting_input": {
+      "frames": [
+        6,
+        7,
+        8,
+        9
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        260
+      ],
+      "fps": 6,
+      "loop": true
+    },
+    "celebrate": {
+      "frames": [
+        10,
+        11,
+        12
+      ],
+      "durationsMs": [
+        170,
+        170,
+        220
+      ],
+      "fps": 5,
+      "loop": true
+    },
+    "disappointed": {
+      "frames": [
+        13,
+        14,
+        15
+      ],
+      "durationsMs": [
+        320,
+        380,
+        320
+      ],
+      "fps": 3,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

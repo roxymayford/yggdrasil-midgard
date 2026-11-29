@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 1,
+  "tileSize": 32,
+  "columns": 8,
+  "tilesSheet": "realm_tiles_sheet.png",
+  "propsSheet": "props_sheet.png",
+  "tiles": {
+    "bedrock": {
+      "index": 0,
+      "collision": "SOLID",
+      "alpha": false
+    },
+    "obsidian_top": {
+      "index": 1,
+      "collision": "SOLID",
+      "alpha": false
+    },
+    "obsidian_brick": {
+      "index": 2,
+      "collision": "SOLID",
+      "alpha": false
+    },
+    "dirt": {
+      "index": 32,
+      "collision": "SOLID",
+      "alpha": false
+    },
+    "grass_top": {
+      "index": 47,
+      "collision": "SOLID",
+      "alpha": false
+    },
+    "cloud_top": {
+      "index": 63,
+      "collision": "SOLID",
+      "alpha": true
+    },
+    "marble_brick": {
+      "index": 65,
+      "collision": "SOLID",
+      "alpha": false
+    },
+    "world_lock": {
+      "index": 66,
+      "collision": "SOLID",
+      "alpha": true
+    },
+    "lava": {
+      "frames": [
+        3,
+        4,
+        5,
+        6
+      ],
+      "durationsMs": [
+        180,
+        180,
+        180,
+        180
+      ],
+      "loop": true,
+      "collision": "DECOR_OR_HAZARD",
+      "alpha": true
+    },
+    "lava_deep": {
+      "index": 7,
+      "collision": "DECOR_OR_HAZARD",
+      "alpha": false
+    },
+    "platform_oneway": {
+      "index": 8,
+      "collision": "ONE_WAY",
+      "alpha": true,
+      "topSurfaceY": 0
+    },
+    "oneway_hell": {
+      "index": 67,
+      "collision": "ONE_WAY",
+      "alpha": true,
+      "topSurfaceY": 0
+    },
+    "oneway_cloud": {
+      "index": 68,
+      "collision": "ONE_WAY",
+      "alpha": true,
+      "topSurfaceY": 0
+    },
+    "bg_wall": {
+      "index": 9,
+      "collision": "NONE",
+      "alpha": false
+    },
+    "sign": {
+      "index": 10,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "sign_heaven": {
+      "index": 76,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "booth_trim": {
+      "index": 11,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "booth_trim_heaven": {
+      "index": 75,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "earth_bush": {
+      "index": 69,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "earth_flower": {
+      "index": 70,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "torch": {
+      "frames": [
+        28,
+        29,
+        30,
+        31
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140
+      ],
+      "loop": true,
+      "collision": "NONE",
+      "alpha": true
+    },
+    "holy_lantern": {
+      "frames": [
+        71,
+        72,
+        73,
+        74
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140
+      ],
+      "loop": true,
+      "collision": "NONE",
+      "alpha": true
+    }
+  },
+  "autotile": {
+    "obsidian": {
+      "mode": "cardinal_4bit",
+      "bitWeights": {
+        "N": 1,
+        "E": 2,
+        "S": 4,
+        "W": 8
+      },
+      "maskToIndex": {
+        "0": 12,
+        "1": 13,
+        "2": 14,
+        "3": 15,
+        "4": 16,
+        "5": 17,
+        "6": 18,
+        "7": 19,
+        "8": 20,
+        "9": 21,
+        "10": 22,
+        "11": 23,
+        "12": 24,
+        "13": 25,
+        "14": 26,
+        "15": 27
+      }
+    },
+    "earth": {
+      "mode": "cardinal_4bit",
+      "bitWeights": {
+        "N": 1,
+        "E": 2,
+        "S": 4,
+        "W": 8
+      },
+      "maskToIndex": {
+        "0": 33,
+        "1": 34,
+        "2": 35,
+        "3": 36,
+        "4": 37,
+        "5": 38,
+        "6": 39,
+        "7": 40,
+        "8": 41,
+        "9": 42,
+        "10": 43,
+        "11": 44,
+        "12": 45,
+        "13": 46,
+        "14": 47,
+        "15": 48
+      }
+    },
+    "cloud": {
+      "mode": "cardinal_4bit",
+      "bitWeights": {
+        "N": 1,
+        "E": 2,
+        "S": 4,
+        "W": 8
+      },
+      "maskToIndex": {
+        "0": 49,
+        "1": 50,
+        "2": 51,
+        "3": 52,
+        "4": 53,
+        "5": 54,
+        "6": 55,
+        "7": 56,
+        "8": 57,
+        "9": 58,
+        "10": 59,
+        "11": 60,
+        "12": 61,
+        "13": 62,
+        "14": 63,
+        "15": 64
+      }
+    }
+  },
+  "props": {
+    "door": {
+      "frames": [
+        0,
+        1
+      ],
+      "durationsMs": [
+        200,
+        200
+      ],
+      "w": 32,
+      "h": 48,
+      "anchor": {
+        "x": 16,
+        "y": 48
+      },
+      "interactive": true
+    },
+    "world_lock": {
+      "frames": [
+        2
+      ],
+      "durationsMs": [
+        200
+      ],
+      "w": 32,
+      "h": 48,
+      "anchor": {
+        "x": 16,
+        "y": 48
+      },
+      "interactive": false,
+      "light": false
+    },
+    "white_door": {
+      "frames": [
+        3
+      ],
+      "durationsMs": [
+        200
+      ],
+      "w": 32,
+      "h": 48,
+      "anchor": {
+        "x": 16,
+        "y": 48
+      },
+      "interactive": true
+    },
+    "pearly_door": {
+      "frames": [
+        4,
+        5
+      ],
+      "durationsMs": [
+        200,
+        200
+      ],
+      "w": 32,
+      "h": 48,
+      "anchor": {
+        "x": 16,
+        "y": 48
+      },
+      "interactive": true
+    }
+  }
+}

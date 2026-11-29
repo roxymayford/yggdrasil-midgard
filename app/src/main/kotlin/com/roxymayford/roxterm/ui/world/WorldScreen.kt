@@ -1,0 +1,1739 @@
+package com.roxymayford.roxterm.ui.world
+
+import android.content.res.Configuration
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
+import com.roxymayford.roxterm.core.common.SafeLogger
+import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.ButlerMood
+import com.roxymayford.roxterm.domain.model.ButlerSummary
+import com.roxymayford.roxterm.domain.model.CharacterSkin
+import com.roxymayford.roxterm.domain.model.ConnectionState
+import com.roxymayford.roxterm.domain.model.HostKeyPin
+import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.ui.theme.RoxBgVoid
+import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
+import com.roxymayford.roxterm.ui.world.camera.CameraController
+import com.roxymayford.roxterm.ui.world.hud.AgentRosterDialog
+import com.roxymayford.roxterm.ui.world.hud.BotInteractModalDialog
+import com.roxymayford.roxterm.ui.world.hud.CreateAgentSessionDialog
+import com.roxymayford.roxterm.ui.world.hud.GrowtopiaBannerStrip
+import com.roxymayford.roxterm.ui.world.hud.GrowtopiaCollapsedHeaderBar
+import com.roxymayford.roxterm.ui.world.hud.GrowtopiaHeaderPopupMenu
+import com.roxymayford.roxterm.ui.world.hud.GrowtopiaTopHudBar
+import com.roxymayford.roxterm.ui.world.hud.PlayerNameDialog
+import com.roxymayford.roxterm.ui.world.hud.QuickReplyOverlayBar
+import com.roxymayford.roxterm.ui.world.hud.RealmZoneTransitionBanner
+import com.roxymayford.roxterm.ui.world.hud.WorldHostKeyDialogs
+import com.roxymayford.roxterm.ui.world.input.GameAction
+import com.roxymayford.roxterm.ui.world.input.GrowtopiaControlsOverlay
+import com.roxymayford.roxterm.ui.world.input.PlatformerInputController
+import com.roxymayford.roxterm.ui.world.physics.PlatformerPhysics
+import com.roxymayford.roxterm.ui.world.physics.PlatformerTuning
+import com.roxymayford.roxterm.ui.world.physics.PlayerBody
+import com.roxymayford.roxterm.ui.world.render.BakedTileMap
+import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
+import com.roxymayford.roxterm.ui.world.render.ParallaxBackgroundRenderer
+import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
+import com.roxymayford.roxterm.ui.world.render.TileMapRenderer
+import com.roxymayford.roxterm.ui.world.render.WorldSpriteBundle
+import com.roxymayford.roxterm.ui.world.tile.BoothSlot
+import com.roxymayford.roxterm.ui.world.tile.RealmLayout
+import com.roxymayford.roxterm.ui.world.tile.RealmWorld
+import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val WORLD_SCREEN_TAG = "WorldScreen"
+private const val IDLE_THROTTLE_AFTER_MS = 120_000L
+
+/**
+ * Penerima event audio frame-by-frame dari loop fisika [WorldSimulationState] tanpa alokasi objek.
+ */
+interface WorldSfxSink {
+    fun onJump()
+
+    fun onDoubleJump() = onJump()
+
+    fun onLand(impactSpeed: Float)
+
+    fun onFootstep()
+
+    companion object {
+        val None: WorldSfxSink = object : WorldSfxSink {
+            override fun onJump() = Unit
+
+            override fun onLand(impactSpeed: Float) = Unit
+
+            override fun onFootstep() = Unit
+        }
+    }
+}
+
+/**
+ * Penampung state simulasi platformer 60 Hz di luar pohon state Compose untuk menjaga nol rekomposisi
+ * pada loop `withFrameNanos` dan fase `Canvas` `onDraw`.
+ */
+@Stable
+class WorldSimulationState {
+    val playerBody = PlayerBody(
+        posX = RealmLayout.DEFAULT_SPAWN_X,
+        posY = RealmLayout.DEFAULT_SPAWN_Y
+    )
+    val playerPose = WorldPlayerPose()
+    val cameraController = CameraController(
+        initialTargetX = RealmLayout.DEFAULT_SPAWN_X,
+        initialTargetY = RealmLayout.DEFAULT_SPAWN_Y - CAMERA_TARGET_OFFSET_Y
+    )
+    val cameraSnapshot = WorldCameraSnapshot()
+    val particlePool = ParticlePool(ParticlePool.MAX_PARTICLES)
+    val inputController = PlatformerInputController()
+    val tuning = PlatformerTuning()
+    val frameTick = mutableLongStateOf(0L)
+
+    var accumulatorSec = 0f
+    var elapsedMs = 0L
+    var actionAnimRemainingMs = 0L
+    var squashProgressMs = SQUASH_DURATION_MS
+    var lastReportedPlayerX = RealmLayout.DEFAULT_SPAWN_X
+    var lastReportedPlayerY = RealmLayout.DEFAULT_SPAWN_Y
+    var lastSyncedWorldSpawnX = RealmLayout.DEFAULT_SPAWN_X
+    var lastUserActivityWallMs = System.currentTimeMillis()
+    var throttleSkipFrame = false
+    var cameraSnapped = false
+    var footstepDustAccumMs = 0f
+    var footstepSfxCounter = 0
+    var botParticleAccumMs = 0f
+    var sfxSink: WorldSfxSink = WorldSfxSink.None
+
+    /** Memicu animasi aksi singkat, efek squash, dan ledakan partikel saat `ACT` ditekan. */
+    fun triggerActionFeedback(atDoor: Boolean) {
+        actionAnimRemainingMs = RealmLayout.INTERACT_DURATION_MS
+        playerPose.animName = "action"
+        playerPose.animElapsedMs = 0L
+        squashProgressMs = 0f
+        lastUserActivityWallMs = System.currentTimeMillis()
+        if (atDoor) {
+            particlePool.emitDoorPoof(playerBody.posX, playerBody.posY)
+        } else {
+            particlePool.emitInteractBurst(playerBody.posX, playerBody.posY)
+        }
+    }
+
+    /** Menambahkan guncangan trauma kamera dengan menghormati preferensi [reduceCameraShake]. */
+    fun addTrauma(amount: Float, reduceCameraShake: Boolean) {
+        cameraController.addTrauma(amount, reduceCameraShake)
+    }
+
+    /**
+     * Membersihkan input yang masih tertahan dan menghentikan momentum mendatar saat layar
+     * meninggalkan komposisi (mis. masuk Terminal), sambil menjaga koordinat & arah karakter tetap utuh.
+     */
+    fun pauseForRouteExit() {
+        inputController.clearAll()
+        actionAnimRemainingMs = 0L
+        playerBody.vx = 0f
+        if (playerBody.grounded) {
+            playerBody.vy = 0f
+            playerBody.animName = "idle"
+        }
+        playerPose.x = playerBody.posX
+        playerPose.y = playerBody.posY
+        playerPose.vx = 0f
+        playerPose.vy = playerBody.vy
+        playerPose.facingRight = playerBody.facingRight
+        playerPose.grounded = playerBody.grounded
+        if (playerPose.animName != playerBody.animName) {
+            playerPose.animName = playerBody.animName
+            playerPose.animElapsedMs = 0L
+        }
+        lastReportedPlayerX = playerBody.posX
+        lastReportedPlayerY = playerBody.posY
+        cameraSnapped = false
+    }
+
+    /**
+     * Mengembalikan posisi pemain seketika ke *White Door* di pusat Bumi dengan efek kilau hijau-emas.
+     */
+    fun respawnToSpawn(world: RealmWorld) {
+        inputController.clearAll()
+        actionAnimRemainingMs = RealmLayout.INTERACT_DURATION_MS
+        playerBody.reset(world.spawnX, world.spawnY)
+        playerBody.grounded = true
+        playerPose.x = world.spawnX
+        playerPose.y = world.spawnY
+        playerPose.vx = 0f
+        playerPose.vy = 0f
+        playerPose.facingRight = true
+        playerPose.grounded = true
+        playerPose.animName = "action"
+        playerPose.animElapsedMs = 0L
+        lastReportedPlayerX = world.spawnX
+        lastReportedPlayerY = world.spawnY
+        lastSyncedWorldSpawnX = world.spawnX
+        cameraSnapped = false
+        lastUserActivityWallMs = System.currentTimeMillis()
+        particlePool.emitRespawnSparkles(world.spawnX, world.spawnY)
+        frameTick.longValue = frameTick.longValue + 1L
+    }
+
+    /**
+     * Memajukan simulasi fixed-timestep `60 Hz` memakai akumulator (`maxStepsPerFrame = 4`),
+     * menyinkronkan [cameraController] ke [cameraSnapshot], serta menggerakkan kolam partikel.
+     */
+    fun stepFrame(
+        rawDtMs: Float,
+        world: RealmWorld,
+        nodes: List<WorldAgentNode>,
+        reduceCameraShake: Boolean
+    ) {
+        val clampedDtMs = rawDtMs.coerceIn(1f, MAX_FRAME_DT_MS)
+        val stepDtMs = clampedDtMs.roundToInt().toLong()
+        val dtSec = clampedDtMs / 1_000f
+        elapsedMs += stepDtMs
+
+        if (actionAnimRemainingMs > 0L) {
+            actionAnimRemainingMs = (actionAnimRemainingMs - stepDtMs).coerceAtLeast(0L)
+        }
+        if (squashProgressMs < SQUASH_DURATION_MS) {
+            squashProgressMs = (squashProgressMs + clampedDtMs).coerceAtMost(SQUASH_DURATION_MS)
+        }
+        if (inputController.hasActiveMovementInput()) {
+            lastUserActivityWallMs = System.currentTimeMillis()
+        }
+
+        accumulatorSec += minOf(dtSec, PlatformerPhysics.FIXED_DT * MAX_STEPS_PER_FRAME)
+        var steps = 0
+        var doubleJumpedThisFrame = false
+        while (accumulatorSec >= PlatformerPhysics.FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+            val tickInput = inputController.consumePhysicsTickInput()
+            PlatformerPhysics.step(
+                body = playerBody,
+                input = tickInput,
+                tileMap = world.tileMap,
+                tuning = tuning,
+                dt = PlatformerPhysics.FIXED_DT
+            )
+            if (playerBody.justJumped) {
+                squashProgressMs = 0f
+                particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                particlePool.emitAngelWingSparkles(
+                    originX = playerBody.posX,
+                    originY = playerBody.posY,
+                    facingRight = playerBody.facingRight,
+                    isJumpBurst = true
+                )
+                sfxSink.onJump()
+            }
+            if (playerBody.justDoubleJumped) {
+                doubleJumpedThisFrame = true
+                squashProgressMs = 0f
+                particlePool.emitDoubleJumpWingsBurst(playerBody.posX, playerBody.posY)
+                particlePool.emitAngelWingSparkles(
+                    originX = playerBody.posX,
+                    originY = playerBody.posY,
+                    facingRight = playerBody.facingRight,
+                    isJumpBurst = true
+                )
+                sfxSink.onDoubleJump()
+            }
+            if (playerBody.justLanded) {
+                squashProgressMs = 0f
+                particlePool.emitLandingDust(playerBody.posX, playerBody.posY, playerBody.landedSpeed)
+                if (playerBody.landedSpeed >= MIN_LANDING_SFX_SPEED) {
+                    sfxSink.onLand(playerBody.landedSpeed)
+                }
+            }
+            accumulatorSec -= PlatformerPhysics.FIXED_DT
+            steps++
+        }
+
+        if (playerBody.grounded && abs(playerBody.vx) > 80f) {
+            footstepDustAccumMs += clampedDtMs
+            if (footstepDustAccumMs >= FOOTSTEP_DUST_INTERVAL_MS) {
+                footstepDustAccumMs = 0f
+                particlePool.spawn(
+                    particleKind = ParticlePool.KIND_DUST,
+                    startX = playerBody.posX,
+                    startY = playerBody.posY - 1f,
+                    velocityX = if (playerBody.facingRight) -18f else 18f,
+                    velocityY = -8f,
+                    lifetimeMs = 190f,
+                    pixelSize = 1f,
+                    argb = 0xFFAAB6C8.toInt()
+                )
+                footstepSfxCounter = (footstepSfxCounter + 1) and 1
+                if (footstepSfxCounter == 1) {
+                    sfxSink.onFootstep()
+                }
+            }
+        } else {
+            footstepDustAccumMs = 0f
+            footstepSfxCounter = 0
+        }
+
+        playerPose.x = playerBody.posX
+        playerPose.y = playerBody.posY
+        playerPose.vx = playerBody.vx
+        playerPose.vy = playerBody.vy
+        playerPose.facingRight = playerBody.facingRight
+        playerPose.grounded = playerBody.grounded
+        val nextAnim = if (actionAnimRemainingMs > 0L) "action" else playerBody.animName
+        if (nextAnim != playerPose.animName || (doubleJumpedThisFrame && nextAnim == "jump_up")) {
+            playerPose.animName = nextAnim
+            playerPose.animElapsedMs = 0L
+        } else {
+            playerPose.animElapsedMs += stepDtMs
+        }
+
+        val scale = cameraSnapshot.worldScale.coerceAtLeast(1f)
+        val viewW = (cameraSnapshot.viewportWidthPx / scale).coerceAtLeast(160f)
+        val viewH = (cameraSnapshot.viewportHeightPx / scale).coerceAtLeast(160f)
+        val worldW = world.tileMap.worldWidthPx
+        val worldH = world.tileMap.worldHeightPx
+
+        if (!cameraSnapped) {
+            cameraController.snapTo(
+                targetX = playerBody.posX,
+                targetY = playerBody.posY - CAMERA_TARGET_OFFSET_Y,
+                facingRight = playerBody.facingRight,
+                viewportWorldW = viewW,
+                viewportWorldH = viewH,
+                worldWidthPx = worldW,
+                worldHeightPx = worldH
+            )
+            cameraSnapped = true
+        } else {
+            cameraController.update(
+                targetX = playerBody.posX,
+                targetY = playerBody.posY - CAMERA_TARGET_OFFSET_Y,
+                facingRight = playerBody.facingRight,
+                dtSec = dtSec,
+                viewportWorldW = viewW,
+                viewportWorldH = viewH,
+                worldWidthPx = worldW,
+                worldHeightPx = worldH,
+                reduceCameraShake = reduceCameraShake
+            )
+        }
+
+        cameraSnapshot.cameraOriginX = cameraController.originX
+        cameraSnapshot.cameraOriginY = cameraController.originY
+        cameraSnapshot.shakeOffsetX = cameraController.shakeOffsetX
+        cameraSnapshot.shakeOffsetY = cameraController.shakeOffsetY
+
+        particlePool.emitAmbient(
+            dtMs = clampedDtMs,
+            torches = world.torches,
+            playerX = playerBody.posX,
+            playerY = playerBody.posY,
+            playerFacingRight = playerBody.facingRight,
+            slothActive = false,
+            slothX = 0f,
+            slothY = 0f,
+            hasSloth = false,
+            greedActive = false,
+            greedX = 0f,
+            greedY = 0f,
+            hasGreed = false,
+            lavaStartTileX = world.lavaStartTileX,
+            lavaWidthTiles = world.lavaWidthTiles
+        )
+
+        botParticleAccumMs += clampedDtMs
+        if (botParticleAccumMs >= ParticlePool.BOT_AMBIENT_TICK_MS) {
+            botParticleAccumMs -= ParticlePool.BOT_AMBIENT_TICK_MS
+            if (botParticleAccumMs > ParticlePool.BOT_AMBIENT_TICK_MS) {
+                botParticleAccumMs = 0f
+            }
+            for (i in nodes.indices) {
+                val n = nodes[i]
+                particlePool.emitBotStatusParticle(
+                    botX = n.pedestalX,
+                    botY = n.pedestalY,
+                    skin = n.assignedSkin,
+                    status = n.status,
+                    isSessionMissing = n.isSessionMissing
+                )
+            }
+        }
+        particlePool.step(clampedDtMs)
+    }
+
+    fun computeSquashScaleX(): Float {
+        if (squashProgressMs >= SQUASH_DURATION_MS) return 1f
+        val t = (squashProgressMs / SQUASH_DURATION_MS).coerceIn(0f, 1f)
+        val damped = sin(t * PI).toFloat() * (1f - t * 0.5f)
+        return 1f + 0.14f * damped
+    }
+
+    fun computeSquashScaleY(): Float {
+        if (squashProgressMs >= SQUASH_DURATION_MS) return 1f
+        val t = (squashProgressMs / SQUASH_DURATION_MS).coerceIn(0f, 1f)
+        val damped = sin(t * PI).toFloat() * (1f - t * 0.5f)
+        return 1f - 0.12f * damped
+    }
+
+    companion object {
+        const val MAX_STEPS_PER_FRAME = 4
+        private const val MAX_FRAME_DT_MS = 66.7f
+        private const val SQUASH_DURATION_MS = 180f
+        private const val FOOTSTEP_DUST_INTERVAL_MS = 160f
+        private const val MIN_LANDING_SFX_SPEED = 60f
+        private const val CAMERA_TARGET_OFFSET_Y = 26f
+    }
+}
+
+/**
+ * Rute utama ber-state untuk dunia platformer *Hell Kingdom* yang menghubungkan [WorldViewModel],
+ * pemuatan atlas sprite & pemanggangan chunk `16 × 16`, polling `tmux 1.8s`, haptik, dan navigasi.
+ */
+@Composable
+fun WorldRoute(
+    viewModel: WorldViewModel,
+    onOpenTerminal: (String) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSandbox: () -> Unit,
+    hapticFeedback: (WorldFeedbackCue) -> Unit = {},
+    worldSfxSink: WorldSfxSink = WorldSfxSink.None,
+    onOpenSingleUpload: (preferredAgent: String?, availableAgents: List<String>, statuses: Map<String, AgentStatus>) -> Unit = { _, _, _ -> },
+    onOpenOutbox: (preferredAgent: String?, availableAgents: List<String>) -> Unit = { _, _ -> },
+    onAgentSnapshotUpdated: (availableAgents: List<String>, statuses: Map<String, AgentStatus>) -> Unit = { _, _ -> },
+    activeUploadCount: Int = 0,
+    onOpenBrowser: () -> Unit = {},
+    activeTunnelCount: Int = 0,
+    butlerSummary: ButlerSummary = ButlerSummary(),
+    onOpenButler: () -> Unit = {},
+    onOpenYggdrasil: () -> Unit = {},
+    onOpenHomeDirectory: () -> Unit = {},
+    outboxHighlightAgents: Set<String> = emptySet(),
+    outboxReactionPulse: Pair<String, Long>? = null
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val latestOpenTerminal by rememberUpdatedState(onOpenTerminal)
+    val latestOnOpenButler by rememberUpdatedState(onOpenButler)
+    val latestOnOpenYggdrasil by rememberUpdatedState(onOpenYggdrasil)
+    val latestHaptic by rememberUpdatedState(hapticFeedback)
+
+    DisposableEffect(viewModel, worldSfxSink) {
+        viewModel.simulationState.sfxSink = worldSfxSink
+        onDispose {
+            if (viewModel.simulationState.sfxSink === worldSfxSink) {
+                viewModel.simulationState.sfxSink = WorldSfxSink.None
+            }
+        }
+    }
+
+    var spriteBundle by remember { mutableStateOf<WorldSpriteBundle?>(null) }
+    var bakedTileMap by remember { mutableStateOf<BakedTileMap?>(null) }
+
+    val requiredCapacity = maxOf(
+        RealmLayout.BASE_BOOTH_CAPACITY,
+        maxOf(uiState.agentNodes.size + 1, uiState.allRosterEntries.size)
+    )
+    val worldLayout = remember(requiredCapacity) {
+        RealmLayout.build(requiredCapacity)
+    }
+    LaunchedEffect(worldLayout.spawnX) {
+        val sim = viewModel.simulationState
+        val deltaX = worldLayout.spawnX - sim.lastSyncedWorldSpawnX
+        if (abs(deltaX) > 0.5f) {
+            sim.playerBody.posX += deltaX
+            sim.playerPose.x = sim.playerBody.posX
+            sim.lastReportedPlayerX = sim.playerBody.posX
+            sim.cameraSnapped = false
+            sim.lastSyncedWorldSpawnX = worldLayout.spawnX
+            viewModel.onPlayerPositionUpdated(sim.playerBody.posX, sim.playerBody.posY)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.setForegroundActive(true)
+                Lifecycle.Event.ON_STOP -> viewModel.setForegroundActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        val alreadyStarted = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        viewModel.setForegroundActive(alreadyStarted)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setForegroundActive(false)
+        }
+    }
+
+    val availableAgentsSnapshot = remember(uiState.agentNodes, uiState.allRosterEntries) {
+        (uiState.agentNodes.map { it.sessionName } +
+            uiState.allRosterEntries.map { it.sessionName })
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+    val agentStatusesSnapshot = remember(uiState.agentNodes) {
+        uiState.agentNodes.associate { it.sessionName to it.status }
+    }
+    LaunchedEffect(availableAgentsSnapshot, agentStatusesSnapshot) {
+        onAgentSnapshotUpdated(availableAgentsSnapshot, agentStatusesSnapshot)
+    }
+
+    LaunchedEffect(context) {
+        try {
+            val loader = SpriteAtlasLoader(DefaultAppDispatchers)
+            spriteBundle = loader.loadWorldBundle(context)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.e(WORLD_SCREEN_TAG, "Gagal memuat bundel atlas sprite dunia: ${ex.message}", ex)
+        }
+    }
+
+    LaunchedEffect(worldLayout, spriteBundle) {
+        try {
+            bakedTileMap = withContext(DefaultAppDispatchers.default) {
+                TileMapRenderer.bake(
+                    tileMap = worldLayout.tileMap,
+                    tileset = spriteBundle?.tileset
+                )
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.e(WORLD_SCREEN_TAG, "Gagal memanggang chunk tilemap Seven Sins Realm: ${ex.message}", ex)
+        }
+    }
+
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.feedbackCues.collect { cue ->
+                latestHaptic(cue)
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.openTerminalEvents.collect { sessionName ->
+                latestOpenTerminal(sessionName)
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.openButlerEvents.collect {
+                latestOnOpenButler()
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.openYggdrasilEvents.collect {
+                latestOnOpenYggdrasil()
+            }
+        }
+    }
+
+    WorldScreen(
+        uiState = uiState,
+        worldLayout = worldLayout,
+        spriteBundle = spriteBundle,
+        bakedTileMap = bakedTileMap,
+        onPlayerPositionChanged = viewModel::onPlayerPositionUpdated,
+        onActionPressed = viewModel::onActionPressed,
+        onBotTapped = viewModel::onBotTapped,
+        onEmptyBoothTapped = viewModel::onEmptyBoothTapped,
+        onOpenTerminalConfirmed = viewModel::onOpenTerminalConfirmed,
+        onDismissBotModal = viewModel::onDismissBotModal,
+        onQuickReplyDraftChanged = viewModel::onQuickReplyDraftChanged,
+        onQuickReply = viewModel::onQuickReply,
+        onOpenCreateSessionDialog = { suggested -> viewModel.onOpenCreateSessionDialog(suggested) },
+        onDismissCreateSessionDialog = viewModel::onDismissCreateSessionDialog,
+        onCreateAgentSession = { name, workdir, skin, variant ->
+            viewModel.onCreateAgentSession(name, workdir, skin, variant)
+        },
+        onReviveMissingSession = viewModel::onReviveMissingSession,
+        onRemoveMissingSession = viewModel::onRemoveMissingSession,
+        onDeleteAgent = viewModel::onDeleteAgent,
+        onChangeAgentAppearance = viewModel::onChangeAgentAppearance,
+        onOpenRosterSheet = viewModel::onOpenRosterSheet,
+        onDismissRosterSheet = viewModel::onDismissRosterSheet,
+        onRetryNow = viewModel::onRetryNow,
+        onTrustHostKey = viewModel::onTrustHostKey,
+        onResetHostKeyPin = viewModel::onResetHostKeyPin,
+        onDismissHostKeyDialogs = viewModel::onDismissHostKeyDialogs,
+        onDismissBanner = viewModel::onDismissBanner,
+        onToggleReduceFlashing = viewModel::onToggleReduceFlashing,
+        onToggleReduceCameraShake = viewModel::onToggleReduceCameraShake,
+        onUpdateCustomPlayerName = viewModel::updateCustomPlayerName,
+        onControlHaptic = { latestHaptic(WorldFeedbackCue.CONTROL_TICK) },
+        onOpenSettings = onOpenSettings,
+        onOpenSandbox = onOpenSandbox,
+        onRefreshProjectDirectories = viewModel::onRefreshProjectDirectories,
+        onRespawnToHome = {
+            viewModel.simulationState.respawnToSpawn(worldLayout)
+            viewModel.onRespawnToHome()
+            viewModel.onPlayerPositionUpdated(worldLayout.spawnX, worldLayout.spawnY)
+        },
+        simulation = viewModel.simulationState,
+        activeUploadCount = activeUploadCount,
+        onOpenSingleUpload = { preferredAgent ->
+            val target = preferredAgent ?: uiState.activeBotSessionName ?: uiState.modalBotSessionName
+            onOpenSingleUpload(target, availableAgentsSnapshot, agentStatusesSnapshot)
+        },
+        onOpenBrowser = onOpenBrowser,
+        activeTunnelCount = activeTunnelCount,
+        butlerSummary = butlerSummary,
+        onOpenButler = onOpenButler,
+        onOpenYggdrasil = onOpenYggdrasil,
+        onOpenOutbox = { preferredAgent ->
+            onOpenOutbox(preferredAgent, availableAgentsSnapshot)
+        },
+        onOpenHomeDirectory = onOpenHomeDirectory,
+        onCreateProjectDirectory = viewModel::onCreateProjectDirectory,
+        onClearCreateProjectDirectoryError = viewModel::clearCreateProjectDirectoryError,
+        outboxHighlightAgents = outboxHighlightAgents,
+        outboxReactionPulse = outboxReactionPulse
+    )
+}
+
+/**
+ * Layar stateless & preview-friendly *Seven Sins Realm* lengkap dengan engine platformer fixed-timestep `60 Hz`,
+ * latar parallax 3-zona (*Neraka / Bumi / Surga*), tilemap chunked `16 × 16`, wearables karakter,
+ * *Speech Bubble*, kontrol multitouch, serta dialog agen.
+ */
+@Composable
+fun WorldScreen(
+    uiState: WorldUiState,
+    worldLayout: RealmWorld,
+    spriteBundle: WorldSpriteBundle?,
+    bakedTileMap: BakedTileMap?,
+    onPlayerPositionChanged: (Float, Float) -> Unit,
+    onActionPressed: (Float, Float) -> Unit,
+    onBotTapped: (String) -> Unit,
+    onEmptyBoothTapped: (BoothSlot) -> Unit,
+    onOpenTerminalConfirmed: (String) -> Unit,
+    onDismissBotModal: () -> Unit,
+    onQuickReplyDraftChanged: (String) -> Unit,
+    onQuickReply: (sessionName: String, text: String, pressEnter: Boolean) -> Unit,
+    onOpenCreateSessionDialog: (String) -> Unit,
+    onDismissCreateSessionDialog: () -> Unit,
+    onCreateAgentSession: (name: String, workdir: String, skin: CharacterSkin, variant: PaletteVariant) -> Unit,
+    onReviveMissingSession: (sessionName: String, workdir: String) -> Unit,
+    onRemoveMissingSession: (String) -> Unit,
+    onChangeAgentAppearance: (sessionName: String, skin: CharacterSkin?, variant: PaletteVariant?, visible: Boolean?) -> Unit,
+    onOpenRosterSheet: () -> Unit,
+    onDismissRosterSheet: () -> Unit,
+    onRetryNow: () -> Unit,
+    onTrustHostKey: (HostKeyPin) -> Unit,
+    onResetHostKeyPin: (host: String, port: Int) -> Unit,
+    onDismissHostKeyDialogs: () -> Unit,
+    onDismissBanner: () -> Unit,
+    onToggleReduceFlashing: () -> Unit,
+    onToggleReduceCameraShake: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenSandbox: () -> Unit,
+    modifier: Modifier = Modifier,
+    onUpdateCustomPlayerName: (String) -> Unit = {},
+    onControlHaptic: () -> Unit = {},
+    onDeleteAgent: (String) -> Unit = onRemoveMissingSession,
+    onRefreshProjectDirectories: () -> Unit = {},
+    onRespawnToHome: (() -> Unit)? = null,
+    simulation: WorldSimulationState = remember { WorldSimulationState() },
+    activeUploadCount: Int = 0,
+    onOpenSingleUpload: (String?) -> Unit = {},
+    onOpenBrowser: () -> Unit = {},
+    activeTunnelCount: Int = 0,
+    butlerSummary: ButlerSummary = ButlerSummary(),
+    onOpenButler: () -> Unit = {},
+    onOpenYggdrasil: () -> Unit = {},
+    onOpenOutbox: (String?) -> Unit = {},
+    onOpenHomeDirectory: () -> Unit = {},
+    onCreateProjectDirectory: ((parentPath: String, folderName: String, onSuccess: (String) -> Unit) -> Unit)? = null,
+    onClearCreateProjectDirectoryError: () -> Unit = {},
+    outboxHighlightAgents: Set<String> = emptySet(),
+    outboxReactionPulse: Pair<String, Long>? = null
+) {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var isHeaderHidden by rememberSaveable { mutableStateOf(DEFAULT_WORLD_HEADER_HIDDEN) }
+    var isHeaderMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var showPlayerNameDialog by rememberSaveable { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    val effectiveRespawnToHome: () -> Unit = onRespawnToHome ?: {
+        simulation.respawnToSpawn(worldLayout)
+        onPlayerPositionChanged(worldLayout.spawnX, worldLayout.spawnY)
+    }
+
+    var previousZone by remember { mutableStateOf<WorldZone?>(null) }
+    var bannerZone by remember { mutableStateOf(uiState.currentZone) }
+    var showZoneBanner by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.currentZone) {
+        val prev = previousZone
+        previousZone = uiState.currentZone
+        if (prev != null && prev != uiState.currentZone) {
+            bannerZone = uiState.currentZone
+            showZoneBanner = true
+            delay(1_250L)
+            showZoneBanner = false
+        }
+    }
+
+    var isLifecycleStarted by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner, simulation) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isLifecycleStarted = true
+                Lifecycle.Event.ON_STOP -> {
+                    isLifecycleStarted = false
+                    simulation.inputController.clearAll()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            simulation.pauseForRouteExit()
+        }
+    }
+
+    val latestWorld by rememberUpdatedState(worldLayout)
+    val latestNodes by rememberUpdatedState(uiState.agentNodes)
+    val latestPositionCallback by rememberUpdatedState(onPlayerPositionChanged)
+    val latestActionCallback by rememberUpdatedState(onActionPressed)
+    val latestReduceShake by rememberUpdatedState(uiState.reduceCameraShake)
+
+    LaunchedEffect(simulation, uiState.agentNodes) {
+        latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+    }
+
+    var previousErrorCount by remember { mutableIntStateOf(0) }
+    val currentErrorCount = uiState.agentNodes.count { it.status == AgentStatus.ERROR }
+    LaunchedEffect(currentErrorCount, uiState.reduceCameraShake) {
+        if (currentErrorCount > previousErrorCount) {
+            simulation.addTrauma(0.45f, uiState.reduceCameraShake)
+        }
+        previousErrorCount = currentErrorCount
+    }
+
+    LaunchedEffect(outboxReactionPulse) {
+        val pulse = outboxReactionPulse ?: return@LaunchedEffect
+        val targetNode = latestNodes.firstOrNull { it.sessionName == pulse.first }
+        if (targetNode != null) {
+            simulation.particlePool.emitOutboxReactionSparkles(
+                originX = targetNode.pedestalX,
+                originY = targetNode.pedestalY
+            )
+        } else {
+            simulation.particlePool.emitOutboxReactionSparkles(
+                originX = simulation.playerBody.posX,
+                originY = simulation.playerBody.posY
+            )
+        }
+    }
+
+    // Loop simulasi 60 Hz via withFrameNanos; berhenti seketika saat ON_STOP untuk hemat baterai.
+    LaunchedEffect(isLifecycleStarted) {
+        if (!isLifecycleStarted) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            withFrameNanos { frameNanos ->
+                if (lastNanos == 0L) {
+                    lastNanos = frameNanos
+                    return@withFrameNanos
+                }
+                val rawDtMs = (frameNanos - lastNanos) / 1_000_000f
+                lastNanos = frameNanos
+
+                val nodes = latestNodes
+                val allIdle = nodes.all { it.status == AgentStatus.IDLE || it.status == AgentStatus.OFFLINE }
+                val idleMillis = System.currentTimeMillis() - simulation.lastUserActivityWallMs
+                val hasActiveInput = simulation.inputController.hasActiveMovementInput()
+                val shouldThrottle30Fps = allIdle &&
+                    simulation.playerBody.grounded &&
+                    !hasActiveInput &&
+                    idleMillis >= IDLE_THROTTLE_AFTER_MS
+
+                if (shouldThrottle30Fps) {
+                    simulation.throttleSkipFrame = !simulation.throttleSkipFrame
+                    if (simulation.throttleSkipFrame) {
+                        return@withFrameNanos
+                    }
+                }
+
+                simulation.stepFrame(
+                    rawDtMs = rawDtMs,
+                    world = latestWorld,
+                    nodes = nodes,
+                    reduceCameraShake = latestReduceShake
+                )
+                simulation.frameTick.longValue = simulation.frameTick.longValue + 1L
+
+                val dx = simulation.playerBody.posX - simulation.lastReportedPlayerX
+                val dy = simulation.playerBody.posY - simulation.lastReportedPlayerY
+                if (dx * dx + dy * dy >= 2.25f) {
+                    simulation.lastReportedPlayerX = simulation.playerBody.posX
+                    simulation.lastReportedPlayerY = simulation.playerBody.posY
+                    latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                }
+            }
+        }
+    }
+
+    val activeBot = remember(uiState.agentNodes, uiState.activeBotSessionName) {
+        uiState.agentNodes.firstOrNull { it.sessionName == uiState.activeBotSessionName }
+    }
+    val characterIcons = spriteBundle?.characterIcons ?: emptyMap()
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(RoxBgVoid)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding()
+    ) {
+        if (!isLandscape) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                WorldHudAnimatedTopBar(
+                    uiState = uiState,
+                    isLandscape = false,
+                    isHeaderHidden = isHeaderHidden,
+                    isMenuOpen = isHeaderMenuOpen,
+                    onToggleMenu = { isHeaderMenuOpen = !isHeaderMenuOpen },
+                    onHideHeader = { isHeaderHidden = true },
+                    onRetryNow = onRetryNow,
+                    onOpenSettings = onOpenSettings
+                )
+
+                GrowtopiaBannerStrip(
+                    message = uiState.bannerMessage,
+                    isError = uiState.isBannerError,
+                    hasConfiguredProfile = uiState.hasConfiguredProfile,
+                    onOpenSettings = onOpenSettings,
+                    onDismiss = onDismissBanner
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    WorldPlatformerViewport(
+                        uiState = uiState,
+                        worldLayout = worldLayout,
+                        spriteBundle = spriteBundle,
+                        bakedTileMap = bakedTileMap,
+                        simulation = simulation,
+                        isLandscape = false,
+                        onBotTapped = onBotTapped,
+                        onEmptyBoothTapped = onEmptyBoothTapped,
+                        onDoorTapped = { sessionName ->
+                            simulation.triggerActionFeedback(atDoor = true)
+                            onOpenTerminalConfirmed(sessionName)
+                        },
+                        onHardwareAction = {
+                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        },
+                        onWhiteDoorTapped = effectiveRespawnToHome,
+                        butlerSummary = butlerSummary,
+                        onButlerTapped = onOpenButler,
+                        onYggdrasilTapped = onOpenYggdrasil,
+                        outboxHighlightAgents = outboxHighlightAgents,
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    RealmZoneTransitionBanner(
+                        zone = bannerZone,
+                        visible = showZoneBanner,
+                        reduceFlashing = uiState.reduceFlashing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp)
+                    )
+
+                    if (isHeaderHidden) {
+                        GrowtopiaCollapsedHeaderBar(
+                            uiState = uiState,
+                            isMenuOpen = isHeaderMenuOpen,
+                            onShowHeader = { isHeaderHidden = false },
+                            onToggleMenu = { isHeaderMenuOpen = !isHeaderMenuOpen },
+                            butlerSummary = butlerSummary,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 6.dp, end = 6.dp)
+                        )
+                    }
+                }
+
+                if (activeBot != null) {
+                    QuickReplyOverlayBar(
+                        agent = activeBot,
+                        draftText = uiState.quickReplyDraft,
+                        isSending = uiState.isQuickReplySending,
+                        onDraftChanged = onQuickReplyDraftChanged,
+                        onSendQuickReply = onQuickReply,
+                        onOpenModal = onBotTapped,
+                        onAttachFile = { sessionName -> onOpenSingleUpload(sessionName) },
+                        onOpenOutbox = { sessionName -> onOpenOutbox(sessionName) }
+                    )
+                }
+
+                GrowtopiaControlsOverlay(
+                    inputController = simulation.inputController,
+                    nearbyBot = activeBot,
+                    nearbyEmptyBooth = uiState.focusedEmptyBooth,
+                    isPlayerAtDoor = uiState.isPlayerAtDoor,
+                    activeDoorSessionName = uiState.activeDoorSessionName,
+                    leftHandedDpad = uiState.leftHandedDpad,
+                    isLandscape = false,
+                    uiAtlas = spriteBundle?.ui,
+                    onActionTriggered = {
+                        simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                        latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                    },
+                    onHapticTick = onControlHaptic,
+                    isNearButler = uiState.isNearButler,
+                    isNearYggdrasil = uiState.isNearYggdrasil
+                )
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                WorldPlatformerViewport(
+                    uiState = uiState,
+                    worldLayout = worldLayout,
+                    spriteBundle = spriteBundle,
+                    bakedTileMap = bakedTileMap,
+                    simulation = simulation,
+                    isLandscape = true,
+                    onBotTapped = onBotTapped,
+                    onEmptyBoothTapped = onEmptyBoothTapped,
+                    onDoorTapped = { sessionName ->
+                        simulation.triggerActionFeedback(atDoor = true)
+                        onOpenTerminalConfirmed(sessionName)
+                    },
+                    onHardwareAction = {
+                        simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                        latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                    },
+                    onWhiteDoorTapped = effectiveRespawnToHome,
+                    butlerSummary = butlerSummary,
+                    onButlerTapped = onOpenButler,
+                    onYggdrasilTapped = onOpenYggdrasil,
+                    outboxHighlightAgents = outboxHighlightAgents,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                ) {
+                    WorldHudAnimatedTopBar(
+                        uiState = uiState,
+                        isLandscape = true,
+                        isHeaderHidden = isHeaderHidden,
+                        isMenuOpen = isHeaderMenuOpen,
+                        onToggleMenu = { isHeaderMenuOpen = !isHeaderMenuOpen },
+                        onHideHeader = { isHeaderHidden = true },
+                        onRetryNow = onRetryNow,
+                        onOpenSettings = onOpenSettings
+                    )
+                    if (isHeaderHidden) {
+                        GrowtopiaCollapsedHeaderBar(
+                            uiState = uiState,
+                            isMenuOpen = isHeaderMenuOpen,
+                            onShowHeader = { isHeaderHidden = false },
+                            onToggleMenu = { isHeaderMenuOpen = !isHeaderMenuOpen },
+                            butlerSummary = butlerSummary,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(top = 6.dp, end = 6.dp)
+                        )
+                    }
+                    GrowtopiaBannerStrip(
+                        message = uiState.bannerMessage,
+                        isError = uiState.isBannerError,
+                        hasConfiguredProfile = uiState.hasConfiguredProfile,
+                        onOpenSettings = onOpenSettings,
+                        onDismiss = onDismissBanner
+                    )
+                    RealmZoneTransitionBanner(
+                        zone = bannerZone,
+                        visible = showZoneBanner,
+                        reduceFlashing = uiState.reduceFlashing,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 6.dp)
+                    )
+                }
+
+                if (activeBot != null) {
+                    QuickReplyOverlayBar(
+                        agent = activeBot,
+                        draftText = uiState.quickReplyDraft,
+                        isSending = uiState.isQuickReplySending,
+                        onDraftChanged = onQuickReplyDraftChanged,
+                        onSendQuickReply = onQuickReply,
+                        onOpenModal = onBotTapped,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .widthIn(max = 390.dp)
+                            .padding(bottom = 12.dp),
+                        onAttachFile = { sessionName -> onOpenSingleUpload(sessionName) },
+                        onOpenOutbox = { sessionName -> onOpenOutbox(sessionName) }
+                    )
+                }
+
+                GrowtopiaControlsOverlay(
+                    inputController = simulation.inputController,
+                    nearbyBot = activeBot,
+                    nearbyEmptyBooth = uiState.focusedEmptyBooth,
+                    isPlayerAtDoor = uiState.isPlayerAtDoor,
+                    activeDoorSessionName = uiState.activeDoorSessionName,
+                    leftHandedDpad = uiState.leftHandedDpad,
+                    isLandscape = true,
+                    uiAtlas = spriteBundle?.ui,
+                    onActionTriggered = {
+                        simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                        latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                    },
+                    onHapticTick = onControlHaptic,
+                    isNearButler = uiState.isNearButler,
+                    isNearYggdrasil = uiState.isNearYggdrasil,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
+        }
+    }
+
+    if (isHeaderMenuOpen) {
+        GrowtopiaHeaderPopupMenu(
+            uiState = uiState,
+            isLandscape = isLandscape,
+            isHeaderHidden = isHeaderHidden,
+            onToggleHeaderHidden = { isHeaderHidden = !isHeaderHidden },
+            onDismiss = { isHeaderMenuOpen = false },
+            onRetryNow = {
+                isHeaderMenuOpen = false
+                onRetryNow()
+            },
+            onSelectAgentQuickly = { sessionName ->
+                isHeaderMenuOpen = false
+                onBotTapped(sessionName)
+            },
+            onOpenCreateSession = {
+                isHeaderMenuOpen = false
+                onOpenCreateSessionDialog("")
+            },
+            onOpenRoster = {
+                isHeaderMenuOpen = false
+                onOpenRosterSheet()
+            },
+            onOpenSandbox = {
+                isHeaderMenuOpen = false
+                onOpenSandbox()
+            },
+            onOpenSettings = {
+                isHeaderMenuOpen = false
+                onOpenSettings()
+            },
+            onOpenPlayerName = {
+                isHeaderMenuOpen = false
+                showPlayerNameDialog = true
+            },
+            onRespawnToHome = {
+                isHeaderMenuOpen = false
+                effectiveRespawnToHome()
+            },
+            onOpenSingleUpload = {
+                isHeaderMenuOpen = false
+                onOpenSingleUpload(null)
+            },
+            activeUploadCount = activeUploadCount,
+            onOpenOutbox = {
+                isHeaderMenuOpen = false
+                onOpenOutbox(null)
+            },
+            onOpenBrowser = {
+                isHeaderMenuOpen = false
+                onOpenBrowser()
+            },
+            activeTunnelCount = activeTunnelCount,
+            onOpenButler = {
+                isHeaderMenuOpen = false
+                onOpenButler()
+            },
+            butlerSummary = butlerSummary,
+            onOpenYggdrasil = {
+                isHeaderMenuOpen = false
+                onOpenYggdrasil()
+            },
+            onOpenHomeDirectory = {
+                isHeaderMenuOpen = false
+                onOpenHomeDirectory()
+            }
+        )
+    }
+
+    if (showPlayerNameDialog) {
+        PlayerNameDialog(
+            currentCustomName = uiState.customPlayerName,
+            effectiveDisplayName = uiState.playerDisplayName,
+            onSaveCustomName = onUpdateCustomPlayerName,
+            onDismiss = { showPlayerNameDialog = false }
+        )
+    }
+
+    val isSshConnected = uiState.connectionState is ConnectionState.Connected
+    val existingSessionNames = remember(uiState.agentNodes, uiState.allRosterEntries) {
+        (uiState.agentNodes.map { it.sessionName } + uiState.allRosterEntries.map { it.sessionName }).distinct()
+    }
+
+    val modalBot = remember(uiState.agentNodes, uiState.modalBotSessionName) {
+        uiState.agentNodes.firstOrNull { it.sessionName == uiState.modalBotSessionName }
+    }
+    if (modalBot != null) {
+        BotInteractModalDialog(
+            agent = modalBot,
+            draftText = uiState.quickReplyDraft,
+            isSending = uiState.isQuickReplySending,
+            onDraftChanged = onQuickReplyDraftChanged,
+            onDismiss = onDismissBotModal,
+            onOpenTerminal = onOpenTerminalConfirmed,
+            onQuickReply = onQuickReply,
+            onReviveSession = onReviveMissingSession,
+            onRemoveMissingSession = onRemoveMissingSession,
+            onDeleteAgent = onDeleteAgent,
+            onChangeAppearance = onChangeAgentAppearance,
+            projectDirectories = uiState.projectDirectories,
+            isLoadingProjectDirectories = uiState.isLoadingProjectDirectories,
+            projectDirectoriesError = uiState.projectDirectoriesError,
+            isConnected = isSshConnected,
+            onRefreshProjectDirectories = onRefreshProjectDirectories,
+            onAttachFile = { sessionName -> onOpenSingleUpload(sessionName) },
+            onOpenOutbox = { sessionName -> onOpenOutbox(sessionName) }
+        )
+    }
+
+    if (uiState.showCreateSessionDialog) {
+        CreateAgentSessionDialog(
+            suggestedName = uiState.createDialogSuggestedName,
+            suggestedSkin = uiState.createDialogSuggestedSkin,
+            initialWorkdir = uiState.createDialogInitialWorkdir,
+            onDismiss = onDismissCreateSessionDialog,
+            onCreateSession = onCreateAgentSession,
+            projectDirectories = uiState.projectDirectories,
+            isLoadingProjectDirectories = uiState.isLoadingProjectDirectories,
+            projectDirectoriesError = uiState.projectDirectoriesError,
+            isConnected = isSshConnected,
+            existingSessionNames = existingSessionNames,
+            onRefreshProjectDirectories = onRefreshProjectDirectories,
+            isCreatingDirectory = uiState.isCreatingProjectDirectory,
+            createDirectoryError = uiState.createProjectDirectoryError,
+            onCreateDirectory = onCreateProjectDirectory,
+            onClearCreateDirectoryError = onClearCreateProjectDirectoryError
+        )
+    }
+
+    if (uiState.showRosterSheet) {
+        AgentRosterDialog(
+            entries = uiState.allRosterEntries,
+            reduceFlashing = uiState.reduceFlashing,
+            reduceCameraShake = uiState.reduceCameraShake,
+            onToggleReduceFlashing = onToggleReduceFlashing,
+            onToggleReduceCameraShake = onToggleReduceCameraShake,
+            onDismiss = onDismissRosterSheet,
+            onOpenTerminal = onOpenTerminalConfirmed,
+            onCreateNewClicked = { onOpenCreateSessionDialog("") },
+            onReviveMissing = { name ->
+                val rememberedDir = uiState.allRosterEntries
+                    .firstOrNull { it.sessionName == name }
+                    ?.workdir
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "~"
+                onReviveMissingSession(name, rememberedDir)
+            },
+            onRemoveEntry = onRemoveMissingSession,
+            onDeleteAgent = onDeleteAgent,
+            onChangeAppearance = onChangeAgentAppearance,
+            characterIcons = characterIcons
+        )
+    }
+
+    WorldHostKeyDialogs(
+        pendingPin = uiState.pendingHostKeyPin,
+        mismatchInfo = uiState.hostKeyMismatchInfo,
+        onTrustPin = onTrustHostKey,
+        onResetMismatchPin = onResetHostKeyPin,
+        onDismiss = onDismissHostKeyDialogs
+    )
+}
+
+@Composable
+private fun WorldHudAnimatedTopBar(
+    uiState: WorldUiState,
+    isLandscape: Boolean,
+    isHeaderHidden: Boolean,
+    isMenuOpen: Boolean,
+    onToggleMenu: () -> Unit,
+    onHideHeader: () -> Unit,
+    onRetryNow: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = !isHeaderHidden,
+        enter = fadeIn(tween(durationMillis = 150)) + expandVertically(tween(durationMillis = 150)),
+        exit = fadeOut(tween(durationMillis = 150)) + shrinkVertically(tween(durationMillis = 150))
+    ) {
+        GrowtopiaTopHudBar(
+            uiState = uiState,
+            isLandscape = isLandscape,
+            isMenuOpen = isMenuOpen,
+            onToggleMenu = onToggleMenu,
+            onHideHeader = onHideHeader,
+            onRetryNow = onRetryNow,
+            onOpenSettings = onOpenSettings
+        )
+    }
+}
+
+@Composable
+private fun WorldPlatformerViewport(
+    uiState: WorldUiState,
+    worldLayout: RealmWorld,
+    spriteBundle: WorldSpriteBundle?,
+    bakedTileMap: BakedTileMap?,
+    simulation: WorldSimulationState,
+    isLandscape: Boolean,
+    onBotTapped: (String) -> Unit,
+    onEmptyBoothTapped: (BoothSlot) -> Unit,
+    onDoorTapped: (String) -> Unit,
+    onHardwareAction: () -> Unit,
+    onWhiteDoorTapped: () -> Unit = {},
+    butlerSummary: ButlerSummary = ButlerSummary(),
+    onButlerTapped: () -> Unit = {},
+    onYggdrasilTapped: () -> Unit = {},
+    outboxHighlightAgents: Set<String> = emptySet(),
+    modifier: Modifier = Modifier
+) {
+    val latestWorld by rememberUpdatedState(worldLayout)
+    val latestNodes by rememberUpdatedState(uiState.agentNodes)
+    val latestBooths by rememberUpdatedState(worldLayout.booths)
+    val latestOnBotTapped by rememberUpdatedState(onBotTapped)
+    val latestOnEmptyBoothTapped by rememberUpdatedState(onEmptyBoothTapped)
+    val latestOnDoorTapped by rememberUpdatedState(onDoorTapped)
+    val latestHardwareAction by rememberUpdatedState(onHardwareAction)
+    val latestOnWhiteDoorTapped by rememberUpdatedState(onWhiteDoorTapped)
+    val latestOnButlerTapped by rememberUpdatedState(onButlerTapped)
+    val latestOnYggdrasilTapped by rememberUpdatedState(onYggdrasilTapped)
+    val hardwareActionDown = remember { booleanArrayOf(false) }
+    val textMeasurer = rememberTextMeasurer()
+    val playerNameTextStyle = remember {
+        TextStyle(
+            fontFamily = RoxPixelDisplayFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp
+        )
+    }
+    val playerNameLayout = remember(uiState.playerDisplayName, playerNameTextStyle, textMeasurer) {
+        textMeasurer.measure(
+            text = uiState.playerDisplayName,
+            style = playerNameTextStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .onSizeChanged { size ->
+                val vw = size.width.toFloat()
+                val vh = size.height.toFloat()
+                if (vw > 1f && vh > 1f) {
+                    val integerScale = computeIntegerWorldScale(
+                        viewportW = vw,
+                        viewportH = vh,
+                        worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                        isLandscape = isLandscape
+                    )
+                    simulation.cameraSnapshot.viewportWidthPx = vw
+                    simulation.cameraSnapshot.viewportHeightPx = vh
+                    simulation.cameraSnapshot.worldScale = integerScale
+                    if (!simulation.cameraSnapped) {
+                        simulation.cameraController.snapTo(
+                            targetX = simulation.playerBody.posX,
+                            targetY = simulation.playerBody.posY - 26f,
+                            facingRight = simulation.playerBody.facingRight,
+                            viewportWorldW = vw / integerScale,
+                            viewportWorldH = vh / integerScale,
+                            worldWidthPx = worldLayout.tileMap.worldWidthPx,
+                            worldHeightPx = worldLayout.tileMap.worldHeightPx
+                        )
+                        simulation.cameraSnapshot.cameraOriginX = simulation.cameraController.originX
+                        simulation.cameraSnapshot.cameraOriginY = simulation.cameraController.originY
+                        simulation.cameraSnapped = true
+                    }
+                }
+            }
+            .focusable()
+            .onPreviewKeyEvent { keyEvent ->
+                val isDown = keyEvent.type == KeyEventType.KeyDown
+                val isUp = keyEvent.type == KeyEventType.KeyUp
+                if (!isDown && !isUp) return@onPreviewKeyEvent false
+                when (keyEvent.key) {
+                    Key.DirectionLeft, Key.A -> {
+                        simulation.inputController.setActionHeld(GameAction.MOVE_LEFT, isDown)
+                        true
+                    }
+                    Key.DirectionRight, Key.D -> {
+                        simulation.inputController.setActionHeld(GameAction.MOVE_RIGHT, isDown)
+                        true
+                    }
+                    Key.DirectionDown, Key.S -> {
+                        simulation.inputController.setActionHeld(GameAction.MOVE_DOWN, isDown)
+                        true
+                    }
+                    Key.Spacebar, Key.W, Key.DirectionUp -> {
+                        simulation.inputController.setActionHeld(GameAction.JUMP, isDown)
+                        true
+                    }
+                    Key.E, Key.Enter -> {
+                        if (isDown && !hardwareActionDown[0]) {
+                            hardwareActionDown[0] = true
+                            latestHardwareAction()
+                        } else if (isUp) {
+                            hardwareActionDown[0] = false
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .pointerInput(Unit) {
+                detectTapGestures { offset ->
+                    val snap = simulation.cameraSnapshot
+                    val scale = snap.worldScale.coerceAtLeast(1f)
+                    val worldX = ((offset.x - snap.shakeOffsetX) / scale) + snap.cameraOriginX
+                    val worldY = ((offset.y - snap.shakeOffsetY) / scale) + snap.cameraOriginY
+
+                    val nodes = latestNodes
+                    for (i in nodes.indices) {
+                        val n = nodes[i]
+                        if (abs(worldX - n.pedestalX) <= 28f &&
+                            worldY in (n.pedestalY - 52f)..(n.pedestalY + 8f)
+                        ) {
+                            simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                            latestOnBotTapped(n.sessionName)
+                            return@detectTapGestures
+                        }
+                        if (abs(worldX - n.doorX) <= 20f &&
+                            worldY in (n.doorY - 52f)..(n.doorY + 6f)
+                        ) {
+                            simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                            if (n.isSessionMissing) {
+                                latestOnBotTapped(n.sessionName)
+                            } else {
+                                latestOnDoorTapped(n.sessionName)
+                            }
+                            return@detectTapGestures
+                        }
+                    }
+
+                    val booths = latestBooths
+                    for (i in booths.indices) {
+                        val booth = booths[i]
+                        val occupied = nodes.any { it.slotIndex == booth.slotIndex }
+                        if (!occupied &&
+                            ((abs(worldX - booth.x) <= 28f && worldY in (booth.y - 48f)..(booth.y + 10f)) ||
+                                (abs(worldX - booth.doorX) <= 22f && worldY in (booth.doorY - 50f)..(booth.doorY + 10f)))
+                        ) {
+                            simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                            latestOnEmptyBoothTapped(booth)
+                            return@detectTapGestures
+                        }
+                    }
+
+                    if (abs(worldX - latestWorld.whiteDoorX) <= 20f &&
+                        worldY in (latestWorld.whiteDoorY - 38f)..(latestWorld.whiteDoorY + 8f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnWhiteDoorTapped()
+                        return@detectTapGestures
+                    }
+
+                    if (abs(worldX - latestWorld.butlerX) <= 30f &&
+                        worldY in (latestWorld.butlerY - 52f)..(latestWorld.butlerY + 10f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnButlerTapped()
+                        return@detectTapGestures
+                    }
+
+                    if (abs(worldX - latestWorld.yggdrasilX) <= 34f &&
+                        worldY in (latestWorld.yggdrasilY - 94f)..(latestWorld.yggdrasilY + 8f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnYggdrasilTapped()
+                        return@detectTapGestures
+                    }
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            // Membaca tick frame hanya di dalam fase Draw agar 0 rekomposisi terjadi di 60 Hz.
+            simulation.frameTick.longValue
+
+            val viewportW = size.width
+            val viewportH = size.height
+            if (viewportW <= 1f || viewportH <= 1f) return@Canvas
+
+            val worldScale = computeIntegerWorldScale(
+                viewportW = viewportW,
+                viewportH = viewportH,
+                worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                isLandscape = isLandscape
+            )
+            val snap = simulation.cameraSnapshot
+            snap.worldScale = worldScale
+            snap.viewportWidthPx = viewportW
+            snap.viewportHeightPx = viewportH
+
+            val visibleWorldW = viewportW / worldScale
+            val visibleWorldH = viewportH / worldScale
+            val shakeWorldX = snap.shakeOffsetX / worldScale
+            val shakeWorldY = snap.shakeOffsetY / worldScale
+            val effectiveCamX = snap.cameraOriginX - shakeWorldX
+            val effectiveCamY = snap.cameraOriginY - shakeWorldY
+
+            ParallaxBackgroundRenderer.draw(
+                drawScope = this,
+                backgrounds = spriteBundle?.backgrounds,
+                zoneBounds = worldLayout.zoneBounds,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale
+            )
+
+            if (bakedTileMap != null) {
+                TileMapRenderer.drawVisibleWorld(
+                    drawScope = this,
+                    baked = bakedTileMap,
+                    torches = worldLayout.torches,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    visibleWorldW = visibleWorldW,
+                    visibleWorldH = visibleWorldH,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+            }
+
+            val booths = worldLayout.booths
+            val nodes = uiState.agentNodes
+            val tileset = spriteBundle?.tileset
+
+            // Gambar prop White Door di pusat Bumi (tepat di bawah blok solid Dirt Lock).
+            if (worldLayout.whiteDoorX + 32f >= effectiveCamX &&
+                worldLayout.whiteDoorX - 32f <= effectiveCamX + visibleWorldW
+            ) {
+                val atWhiteDoor = abs(simulation.playerPose.x - worldLayout.whiteDoorX) <= 20f &&
+                    abs(simulation.playerPose.y - worldLayout.whiteDoorY) <= 24f
+                CharacterRenderer.drawWhiteDoorProp(
+                    drawScope = this,
+                    tileset = tileset,
+                    doorX = worldLayout.whiteDoorX,
+                    doorY = worldLayout.whiteDoorY,
+                    isHighlighted = atWhiteDoor,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+            }
+
+            // Gambar seluruh prop Pintu Gerbang bilik (Hell Gate / Pearly Gate) dan hitbox bilik kosong.
+            for (i in booths.indices) {
+                val booth = booths[i]
+                var occupyingNode: WorldAgentNode? = null
+                for (j in nodes.indices) {
+                    if (nodes[j].slotIndex == booth.slotIndex) {
+                        occupyingNode = nodes[j]
+                        break
+                    }
+                }
+                if (booth.doorX + 32f >= effectiveCamX && booth.doorX - 32f <= effectiveCamX + visibleWorldW) {
+                    val isDoorHot = occupyingNode != null &&
+                        uiState.isPlayerAtDoor &&
+                        uiState.activeDoorSessionName == occupyingNode.sessionName
+                    val doorPropKey = if (booth.zone == WorldZone.HEAVEN) "pearly_door" else "door"
+                    CharacterRenderer.drawDoorProp(
+                        drawScope = this,
+                        tileset = tileset,
+                        doorX = booth.doorX,
+                        doorY = booth.doorY,
+                        isHighlighted = isDoorHot,
+                        isMissing = occupyingNode?.isSessionMissing == true,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing,
+                        doorPropKey = doorPropKey
+                    )
+                }
+                if (occupyingNode == null &&
+                    booth.x + 40f >= effectiveCamX &&
+                    booth.x - 40f <= effectiveCamX + visibleWorldW
+                ) {
+                    CharacterRenderer.drawEmptyBoothHitbox(
+                        drawScope = this,
+                        boothX = booth.x,
+                        boothY = booth.y,
+                        isFocused = uiState.focusedEmptyBooth?.slotIndex == booth.slotIndex,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+            }
+
+            // Gambar Pohon Yggdrasil di zona Bumi sisi kiri White Door (di belakang karakter).
+            if (worldLayout.yggdrasilX + 40f >= effectiveCamX &&
+                worldLayout.yggdrasilX - 40f <= effectiveCamX + visibleWorldW
+            ) {
+                CharacterRenderer.drawYggdrasilTreeProp(
+                    drawScope = this,
+                    loaded = spriteBundle?.yggdrasilAtlas,
+                    worldX = worldLayout.yggdrasilX,
+                    worldY = worldLayout.yggdrasilY,
+                    isHighlighted = uiState.isNearYggdrasil,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+            }
+
+            if (spriteBundle != null) {
+                // Gambar seluruh Bot agen pada bilik masing-masing (di belakang Devil pemain).
+                for (i in nodes.indices) {
+                    val node = nodes[i]
+                    if (node.pedestalX + 48f < effectiveCamX ||
+                        node.pedestalX - 48f > effectiveCamX + visibleWorldW
+                    ) {
+                        continue
+                    }
+                    val charAtlas = spriteBundle.characterForSkin(node.assignedSkin) ?: continue
+                    val isHighlighted = node.sessionName == uiState.activeBotSessionName
+                    val botAnim = CharacterRenderer.resolveAgentAnimationName(node.status, node.isSessionMissing)
+                    CharacterRenderer.drawCharacter(
+                        drawScope = this,
+                        loaded = charAtlas,
+                        worldX = node.pedestalX,
+                        worldY = node.pedestalY,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        facingRight = simulation.playerPose.x >= node.pedestalX,
+                        animName = botAnim,
+                        animElapsedMs = simulation.elapsedMs,
+                        status = node.status,
+                        skin = node.assignedSkin,
+                        paletteVariant = node.paletteVariant,
+                        isHighlighted = isHighlighted,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+
+                // Gambar NPC Royal Butler di samping White Door & pos agen.
+                val butlerAtlas = spriteBundle.butlerAtlas
+                if (butlerAtlas != null) {
+                    val butlerAnim = butlerSummary.mood.animName
+                    val butlerStatus = when (butlerSummary.mood) {
+                        ButlerMood.DISAPPOINTED -> AgentStatus.ERROR
+                        ButlerMood.ALERT -> AgentStatus.WAITING_APPROVAL
+                        ButlerMood.BUSY -> AgentStatus.WORKING
+                        ButlerMood.PROUD,
+                        ButlerMood.CALM -> AgentStatus.IDLE
+                    }
+                    CharacterRenderer.drawCharacter(
+                        drawScope = this,
+                        loaded = butlerAtlas,
+                        worldX = worldLayout.butlerX,
+                        worldY = worldLayout.butlerY,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        facingRight = simulation.playerPose.x >= worldLayout.butlerX,
+                        animName = butlerAnim,
+                        animElapsedMs = simulation.elapsedMs,
+                        status = butlerStatus,
+                        skin = CharacterSkin.DEVIL,
+                        paletteVariant = PaletteVariant.DEFAULT,
+                        isHighlighted = uiState.isNearButler || butlerSummary.mood == ButlerMood.PROUD,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+
+                // Gambar karakter pemain The 7 Great Sins Devil di lapisan terdepan.
+                val devilAtlas = spriteBundle.characters["devil"]
+                if (devilAtlas != null) {
+                    val squashX = simulation.computeSquashScaleX()
+                    val squashY = simulation.computeSquashScaleY()
+                    CharacterRenderer.drawCharacter(
+                        drawScope = this,
+                        loaded = devilAtlas,
+                        worldX = simulation.playerPose.x,
+                        worldY = simulation.playerPose.y,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        facingRight = simulation.playerPose.facingRight,
+                        animName = simulation.playerPose.animName,
+                        animElapsedMs = simulation.playerPose.animElapsedMs,
+                        status = AgentStatus.IDLE,
+                        skin = CharacterSkin.DEVIL,
+                        paletteVariant = PaletteVariant.DEFAULT,
+                        isHighlighted = false,
+                        squashScaleX = squashX,
+                        squashScaleY = squashY,
+                        reduceFlashing = uiState.reduceFlashing,
+                        drawShadow = simulation.playerPose.grounded
+                    )
+                }
+            }
+
+            simulation.particlePool.draw(
+                drawScope = this,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale,
+                reduceFlashing = uiState.reduceFlashing
+            )
+
+            // Gambar username player di atas kepala Devil setelah partikel agar selalu terbaca tajam.
+            val nameplateDevilAtlas = spriteBundle?.characters?.get("devil")
+            val headClearanceWorldPx = nameplateDevilAtlas?.atlas?.anchor?.y?.let {
+                (it - 6f).coerceIn(38f, 84f)
+            } ?: 82f
+            CharacterRenderer.drawPlayerNameplate(
+                drawScope = this,
+                textLayout = playerNameLayout,
+                worldX = simulation.playerPose.x,
+                worldY = simulation.playerPose.y,
+                spriteHeadHeightWorldPx = headClearanceWorldPx,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale
+            )
+        }
+
+        AgentSpeechBubblesOverlay(
+            nodes = uiState.agentNodes,
+            activeBotSessionName = uiState.activeBotSessionName,
+            focusedEmptyBooth = uiState.focusedEmptyBooth,
+            cameraSnapshot = simulation.cameraSnapshot,
+            frameTickProvider = { simulation.frameTick.longValue },
+            reduceFlashing = uiState.reduceFlashing,
+            onBotTapped = onBotTapped,
+            onEmptyBoothTapped = onEmptyBoothTapped,
+            butlerSummary = butlerSummary,
+            butlerX = worldLayout.butlerX,
+            butlerY = worldLayout.butlerY,
+            onButlerTapped = onButlerTapped,
+            outboxActiveAgents = outboxHighlightAgents,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+private fun computeIntegerWorldScale(
+    viewportW: Float,
+    viewportH: Float,
+    worldHeightPx: Float,
+    isLandscape: Boolean
+): Float {
+    val targetVisibleW = if (isLandscape) 640f else 360f
+    val scaleByWidth = floor(viewportW / targetVisibleW).toInt().coerceAtLeast(1)
+    val minScaleForHeight = ceil(viewportH / worldHeightPx).toInt().coerceAtLeast(1)
+    return maxOf(scaleByWidth, minScaleForHeight).toFloat()
+}
+
+internal const val DEFAULT_WORLD_HEADER_HIDDEN = true

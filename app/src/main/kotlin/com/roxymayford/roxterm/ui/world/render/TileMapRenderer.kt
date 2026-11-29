@@ -1,0 +1,748 @@
+package com.roxymayford.roxterm.ui.world.render
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.Rect
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.roxymayford.roxterm.ui.world.tile.AutotileGroup
+import com.roxymayford.roxterm.ui.world.tile.TileMap
+import com.roxymayford.roxterm.ui.world.tile.TileType
+import com.roxymayford.roxterm.ui.world.tile.TorchAnchor
+import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+
+/**
+ * Satu chunk statis berukuran hingga `16 × 16` ubin (`512 × 512 px`) yang sudah dipanggang
+ * menjadi satu [ImageBitmap] agar fase Draw berjalan dengan jumlah draw call minimal.
+ */
+class BakedTileChunk(
+    val chunkX: Int,
+    val chunkY: Int,
+    val worldX: Int,
+    val worldY: Int,
+    val pixelW: Int,
+    val pixelH: Int,
+    val bitmap: ImageBitmap
+)
+
+/**
+ * Hasil pemanggangan seluruh lapisan statis [TileMap] ke dalam array chunk `16 × 16`
+ * beserta koordinat ubin lava animasi terindeks agar loop 60 Hz tidak memindai seluruh grid.
+ */
+class BakedTileMap(
+    val tileMap: TileMap,
+    val chunksX: Int,
+    val chunksY: Int,
+    val chunkSizePx: Int,
+    val chunks: Array<BakedTileChunk>,
+    val lavaTileXs: IntArray,
+    val lavaTileYs: IntArray,
+    val tileset: LoadedTilesetAtlas?
+)
+
+/**
+ * Perender tilemap berbasis chunk `16 × 16` dengan `FilterQuality.None` (*Nearest-Neighbor*),
+ * autotiling 4-bit cardinal multi-material (Obsidian, Bumi, Awan), serta overlay lava,
+ * obor Neraka, dan lentera suci Surga bebas alokasi di `onDraw`.
+ */
+object TileMapRenderer {
+
+    const val CHUNK_TILES = 16
+
+    private val lavaColorDeep = Color(0xFF9E1638)
+    private val lavaColorGlow = Color(0xFFFF6A1A)
+    private val lavaColorCrest = Color(0xFFFFC82E)
+    private val lavaColorFoam = Color(0xFFFFF394)
+    private val torchWoodColor = Color(0xFF6A4131)
+    private val torchBracketColor = Color(0xFF352C47)
+    private val torchFlameOuter = Color(0xFFE6253A)
+    private val torchFlameMid = Color(0xFFFF6A1A)
+    private val torchFlameCore = Color(0xFFFFF394)
+    private val lanternGoldColor = Color(0xFFFFC82E)
+    private val lanternCoreColor = Color(0xFFFFF2CE)
+    private val lanternGlowColor = Color(0xFFF7F8FC)
+
+    /**
+     * Memanggang seluruh ubin statis (background & foreground non-animasi) dari [tileMap]
+     * ke dalam chunk `16 × 16` di luar jalur frame 60 Hz (`Dispatchers.Default`).
+     */
+    fun bake(
+        tileMap: TileMap,
+        tileset: LoadedTilesetAtlas?
+    ): BakedTileMap {
+        val tileSize = tileMap.tileSize
+        val chunkSizePx = CHUNK_TILES * tileSize
+        val chunksX = ceil(tileMap.width.toDouble() / CHUNK_TILES).toInt().coerceAtLeast(1)
+        val chunksY = ceil(tileMap.height.toDouble() / CHUNK_TILES).toInt().coerceAtLeast(1)
+
+        val lavaXsList = ArrayList<Int>(8)
+        val lavaYsList = ArrayList<Int>(8)
+        for (ty in 0 until tileMap.height) {
+            for (tx in 0 until tileMap.width) {
+                if (tileMap.tileAt(tx, ty) == TileType.LAVA) {
+                    lavaXsList.add(tx)
+                    lavaYsList.add(ty)
+                }
+            }
+        }
+
+        val tilesAndroidBmp = tileset?.tilesSheet?.asAndroidBitmap()
+        val sheetCols = tileset?.spec?.columns ?: 8
+        val sheetTileSize = tileset?.spec?.tileSize ?: tileSize
+
+        val paint = Paint().apply {
+            isFilterBitmap = false
+            isAntiAlias = false
+        }
+        val srcRect = Rect()
+        val dstRect = Rect()
+
+        val chunks = Array(chunksY * chunksX) { flatIdx ->
+            val cy = flatIdx / chunksX
+            val cx = flatIdx % chunksX
+            val startTx = cx * CHUNK_TILES
+            val startTy = cy * CHUNK_TILES
+            val endTx = minOf(tileMap.width, startTx + CHUNK_TILES)
+            val endTy = minOf(tileMap.height, startTy + CHUNK_TILES)
+            val pixelW = (endTx - startTx) * tileSize
+            val pixelH = (endTy - startTy) * tileSize
+
+            val chunkBmp = Bitmap.createBitmap(pixelW, pixelH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(chunkBmp)
+            canvas.drawColor(android.graphics.Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+
+            for (ty in startTy until endTy) {
+                val localY = (ty - startTy) * tileSize
+                for (tx in startTx until endTx) {
+                    val localX = (tx - startTx) * tileSize
+
+                    // 1. Lapisan background (`BG_WALL`) terlebih dahulu.
+                    val bgType = tileMap.bgTileAt(tx, ty)
+                    if (bgType != TileType.AIR) {
+                        drawStaticTile(
+                            canvas = canvas,
+                            paint = paint,
+                            tileType = bgType,
+                            autotileMask = 0,
+                            localX = localX,
+                            localY = localY,
+                            tileSize = tileSize,
+                            tileset = tileset,
+                            tilesBmp = tilesAndroidBmp,
+                            sheetCols = sheetCols,
+                            sheetTileSize = sheetTileSize,
+                            srcRect = srcRect,
+                            dstRect = dstRect,
+                            tx = tx,
+                            ty = ty
+                        )
+                    }
+
+                    // 2. Lapisan foreground statis (kecuali `LAVA` yang digambar animasi per frame).
+                    val fgType = tileMap.tileAt(tx, ty)
+                    if (fgType != TileType.AIR && fgType != TileType.LAVA) {
+                        val mask = if (fgType.autotileGroup != AutotileGroup.NONE) {
+                            tileMap.cardinalMask(tx, ty)
+                        } else {
+                            0
+                        }
+                        drawStaticTile(
+                            canvas = canvas,
+                            paint = paint,
+                            tileType = fgType,
+                            autotileMask = mask,
+                            localX = localX,
+                            localY = localY,
+                            tileSize = tileSize,
+                            tileset = tileset,
+                            tilesBmp = tilesAndroidBmp,
+                            sheetCols = sheetCols,
+                            sheetTileSize = sheetTileSize,
+                            srcRect = srcRect,
+                            dstRect = dstRect,
+                            tx = tx,
+                            ty = ty
+                        )
+                    }
+                }
+            }
+
+            BakedTileChunk(
+                chunkX = cx,
+                chunkY = cy,
+                worldX = startTx * tileSize,
+                worldY = startTy * tileSize,
+                pixelW = pixelW,
+                pixelH = pixelH,
+                bitmap = chunkBmp.asImageBitmap()
+            )
+        }
+
+        return BakedTileMap(
+            tileMap = tileMap,
+            chunksX = chunksX,
+            chunksY = chunksY,
+            chunkSizePx = chunkSizePx,
+            chunks = chunks,
+            lavaTileXs = lavaXsList.toIntArray(),
+            lavaTileYs = lavaYsList.toIntArray(),
+            tileset = tileset
+        )
+    }
+
+    /**
+     * Menggambar hanya chunk tilemap yang terlihat di viewport beserta overlay lava dan obor beranimasi
+     * dengan pembulatan koordinat piksel dan nol alokasi objek heap.
+     */
+    fun drawVisibleWorld(
+        drawScope: DrawScope,
+        baked: BakedTileMap,
+        torches: List<TorchAnchor>,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        visibleWorldW: Float,
+        visibleWorldH: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val cSize = baked.chunkSizePx.toFloat()
+        val startCx = floor(cameraOriginX / cSize).toInt().coerceIn(0, baked.chunksX - 1)
+        val endCx = floor((cameraOriginX + visibleWorldW) / cSize).toInt().coerceIn(0, baked.chunksX - 1)
+        val startCy = floor(cameraOriginY / cSize).toInt().coerceIn(0, baked.chunksY - 1)
+        val endCy = floor((cameraOriginY + visibleWorldH) / cSize).toInt().coerceIn(0, baked.chunksY - 1)
+
+        for (cy in startCy..endCy) {
+            for (cx in startCx..endCx) {
+                val chunk = baked.chunks[cy * baked.chunksX + cx]
+                val dstX = ((chunk.worldX - cameraOriginX) * worldScale).roundToInt()
+                val dstY = ((chunk.worldY - cameraOriginY) * worldScale).roundToInt()
+                val dstRight = ((chunk.worldX + chunk.pixelW - cameraOriginX) * worldScale).roundToInt()
+                val dstBottom = ((chunk.worldY + chunk.pixelH - cameraOriginY) * worldScale).roundToInt()
+                val dstW = (dstRight - dstX).coerceAtLeast(1)
+                val dstH = (dstBottom - dstY).coerceAtLeast(1)
+
+                drawScope.drawImage(
+                    image = chunk.bitmap,
+                    dstOffset = IntOffset(dstX, dstY),
+                    dstSize = IntSize(dstW, dstH),
+                    filterQuality = FilterQuality.None
+                )
+            }
+        }
+
+        drawAnimatedLavaTiles(
+            drawScope = drawScope,
+            baked = baked,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            visibleWorldW = visibleWorldW,
+            visibleWorldH = visibleWorldH,
+            worldScale = worldScale,
+            elapsedMs = elapsedMs,
+            reduceFlashing = reduceFlashing
+        )
+
+        drawAnimatedTorches(
+            drawScope = drawScope,
+            torches = torches,
+            tileset = baked.tileset,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            visibleWorldW = visibleWorldW,
+            visibleWorldH = visibleWorldH,
+            worldScale = worldScale,
+            elapsedMs = elapsedMs,
+            reduceFlashing = reduceFlashing
+        )
+    }
+
+    private fun drawAnimatedLavaTiles(
+        drawScope: DrawScope,
+        baked: BakedTileMap,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        visibleWorldW: Float,
+        visibleWorldH: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val tileSize = baked.tileMap.tileSize.toFloat()
+        val xs = baked.lavaTileXs
+        val ys = baked.lavaTileYs
+        val tileset = baked.tileset
+        val lavaEntry = tileset?.spec?.tiles?.get("lava")
+        val frameIdx = if (lavaEntry != null && lavaEntry.frames.isNotEmpty()) {
+            val animStep = if (reduceFlashing) 0 else ((elapsedMs / 320L) % lavaEntry.frames.size).toInt()
+            lavaEntry.frames[animStep]
+        } else {
+            -1
+        }
+        val waveFrame = if (reduceFlashing) 0 else ((elapsedMs / 280L) % 2L).toInt()
+
+        for (i in xs.indices) {
+            val wx = xs[i] * tileSize
+            val wy = ys[i] * tileSize
+            if (wx + tileSize < cameraOriginX || wx > cameraOriginX + visibleWorldW ||
+                wy + tileSize < cameraOriginY || wy > cameraOriginY + visibleWorldH
+            ) {
+                continue
+            }
+
+            val dstX = ((wx - cameraOriginX) * worldScale).roundToInt()
+            val dstY = ((wy - cameraOriginY) * worldScale).roundToInt()
+            val dstRight = ((wx + tileSize - cameraOriginX) * worldScale).roundToInt()
+            val dstBottom = ((wy + tileSize - cameraOriginY) * worldScale).roundToInt()
+            val dstW = (dstRight - dstX).coerceAtLeast(1)
+            val dstH = (dstBottom - dstY).coerceAtLeast(1)
+
+            if (tileset != null && frameIdx >= 0) {
+                val cols = tileset.spec.columns
+                val ts = tileset.spec.tileSize
+                val col = frameIdx % cols
+                val row = frameIdx / cols
+                drawScope.drawImage(
+                    image = tileset.tilesSheet,
+                    srcOffset = IntOffset(col * ts, row * ts),
+                    srcSize = IntSize(ts, ts),
+                    dstOffset = IntOffset(dstX, dstY),
+                    dstSize = IntSize(dstW, dstH),
+                    filterQuality = FilterQuality.None
+                )
+            } else {
+                val sx = dstX.toFloat()
+                val sy = dstY.toFloat()
+                val sw = dstW.toFloat()
+                val sh = dstH.toFloat()
+                val topOffset = sh * 0.16f
+                drawScope.drawRect(
+                    color = lavaColorDeep,
+                    topLeft = Offset(sx, sy + topOffset),
+                    size = Size(sw, sh - topOffset)
+                )
+                drawScope.drawRect(
+                    color = lavaColorGlow,
+                    topLeft = Offset(sx, sy + topOffset),
+                    size = Size(sw, sh * 0.34f)
+                )
+                drawScope.drawRect(
+                    color = lavaColorCrest,
+                    topLeft = Offset(sx, sy + topOffset),
+                    size = Size(sw, sh * 0.14f)
+                )
+                val foamX = if (waveFrame == 0) sx + sw * 0.16f else sx + sw * 0.56f
+                drawScope.drawRect(
+                    color = lavaColorFoam,
+                    topLeft = Offset(foamX, sy + topOffset * 0.7f),
+                    size = Size(sw * 0.22f, sh * 0.10f)
+                )
+            }
+        }
+    }
+
+    private fun drawAnimatedTorches(
+        drawScope: DrawScope,
+        torches: List<TorchAnchor>,
+        tileset: LoadedTilesetAtlas?,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        visibleWorldW: Float,
+        visibleWorldH: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val torchProp = tileset?.spec?.props?.get("torch")
+        val torchTile = tileset?.spec?.tiles?.get("torch")
+        val lanternTile = tileset?.spec?.tiles?.get("holy_lantern")
+        val animStep = if (reduceFlashing) 0 else (elapsedMs / 160L).toInt()
+        val flickerFrame = animStep % 2
+
+        for (i in torches.indices) {
+            val torch = torches[i]
+            if (torch.x + 24f < cameraOriginX || torch.x - 24f > cameraOriginX + visibleWorldW ||
+                torch.y + 24f < cameraOriginY || torch.y - 24f > cameraOriginY + visibleWorldH
+            ) {
+                continue
+            }
+
+            if (torch.zone == WorldZone.HEAVEN) {
+                if (tileset != null && lanternTile != null && lanternTile.frames.isNotEmpty()) {
+                    val frameIdx = lanternTile.frames[animStep % lanternTile.frames.size]
+                    val cols = tileset.spec.columns
+                    val ts = tileset.spec.tileSize
+                    val col = frameIdx % cols
+                    val row = frameIdx / cols
+                    val dstX = ((torch.x - ts * 0.5f - cameraOriginX) * worldScale).roundToInt()
+                    val dstY = ((torch.y - ts * 0.75f - cameraOriginY) * worldScale).roundToInt()
+                    val dstSize = (ts * worldScale).roundToInt().coerceAtLeast(1)
+                    drawScope.drawImage(
+                        image = tileset.tilesSheet,
+                        srcOffset = IntOffset(col * ts, row * ts),
+                        srcSize = IntSize(ts, ts),
+                        dstOffset = IntOffset(dstX, dstY),
+                        dstSize = IntSize(dstSize, dstSize),
+                        filterQuality = FilterQuality.None
+                    )
+                } else {
+                    val cx = ((torch.x - cameraOriginX) * worldScale).roundToInt().toFloat()
+                    val cy = ((torch.y - cameraOriginY) * worldScale).roundToInt().toFloat()
+                    val px = maxOf(1f, worldScale)
+                    val pulse = if (flickerFrame == 0) 0f else px
+                    drawScope.drawRect(
+                        color = torchBracketColor,
+                        topLeft = Offset(cx - 2f * px, cy + 4f * px),
+                        size = Size(4f * px, 10f * px)
+                    )
+                    drawScope.drawRect(
+                        color = lanternGoldColor,
+                        topLeft = Offset(cx - 5f * px, cy - 8f * px),
+                        size = Size(10f * px, 12f * px)
+                    )
+                    drawScope.drawRect(
+                        color = lanternCoreColor,
+                        topLeft = Offset(cx - 3f * px, cy - 6f * px),
+                        size = Size(6f * px, 8f * px)
+                    )
+                    drawScope.drawRect(
+                        color = lanternGlowColor,
+                        topLeft = Offset(cx - 1.5f * px, cy - 4f * px - pulse * 0.5f),
+                        size = Size(3f * px, 4f * px)
+                    )
+                }
+            } else if (tileset != null && torchProp != null && torchProp.frames.isNotEmpty()) {
+                val frameIdx = torchProp.frames[animStep % torchProp.frames.size]
+                val propCols = maxOf(1, tileset.propsSheet.width / torchProp.w)
+                val col = frameIdx % propCols
+                val row = frameIdx / propCols
+                val dstX = ((torch.x - torchProp.anchor.x - cameraOriginX) * worldScale).roundToInt()
+                val dstY = ((torch.y - torchProp.anchor.y - cameraOriginY) * worldScale).roundToInt()
+                val dstW = (torchProp.w * worldScale).roundToInt().coerceAtLeast(1)
+                val dstH = (torchProp.h * worldScale).roundToInt().coerceAtLeast(1)
+                drawScope.drawImage(
+                    image = tileset.propsSheet,
+                    srcOffset = IntOffset(col * torchProp.w, row * torchProp.h),
+                    srcSize = IntSize(torchProp.w, torchProp.h),
+                    dstOffset = IntOffset(dstX, dstY),
+                    dstSize = IntSize(dstW, dstH),
+                    filterQuality = FilterQuality.None
+                )
+            } else if (tileset != null && torchTile != null && torchTile.frames.isNotEmpty()) {
+                val frameIdx = torchTile.frames[animStep % torchTile.frames.size]
+                val cols = tileset.spec.columns
+                val ts = tileset.spec.tileSize
+                val col = frameIdx % cols
+                val row = frameIdx / cols
+                val dstX = ((torch.x - ts * 0.5f - cameraOriginX) * worldScale).roundToInt()
+                val dstY = ((torch.y - ts * 0.75f - cameraOriginY) * worldScale).roundToInt()
+                val dstSize = (ts * worldScale).roundToInt().coerceAtLeast(1)
+                drawScope.drawImage(
+                    image = tileset.tilesSheet,
+                    srcOffset = IntOffset(col * ts, row * ts),
+                    srcSize = IntSize(ts, ts),
+                    dstOffset = IntOffset(dstX, dstY),
+                    dstSize = IntSize(dstSize, dstSize),
+                    filterQuality = FilterQuality.None
+                )
+            } else {
+                val cx = ((torch.x - cameraOriginX) * worldScale).roundToInt().toFloat()
+                val cy = ((torch.y - cameraOriginY) * worldScale).roundToInt().toFloat()
+                val px = maxOf(1f, worldScale)
+                val flameLift = if (flickerFrame == 0) 0f else px
+                drawScope.drawRect(
+                    color = torchWoodColor,
+                    topLeft = Offset(cx - 2f * px, cy),
+                    size = Size(4f * px, 14f * px)
+                )
+                drawScope.drawRect(
+                    color = torchBracketColor,
+                    topLeft = Offset(cx - 4f * px, cy),
+                    size = Size(8f * px, 3f * px)
+                )
+                drawScope.drawRect(
+                    color = torchFlameOuter,
+                    topLeft = Offset(cx - 4f * px, cy - 8f * px - flameLift),
+                    size = Size(8f * px, 8f * px)
+                )
+                drawScope.drawRect(
+                    color = torchFlameMid,
+                    topLeft = Offset(cx - 3f * px, cy - 7f * px - flameLift),
+                    size = Size(6f * px, 6f * px)
+                )
+                drawScope.drawRect(
+                    color = torchFlameCore,
+                    topLeft = Offset(cx - 1.5f * px, cy - 5f * px - flameLift),
+                    size = Size(3f * px, 4f * px)
+                )
+            }
+        }
+    }
+
+    private fun drawStaticTile(
+        canvas: Canvas,
+        paint: Paint,
+        tileType: TileType,
+        autotileMask: Int,
+        localX: Int,
+        localY: Int,
+        tileSize: Int,
+        tileset: LoadedTilesetAtlas?,
+        tilesBmp: Bitmap?,
+        sheetCols: Int,
+        sheetTileSize: Int,
+        srcRect: Rect,
+        dstRect: Rect,
+        tx: Int,
+        ty: Int
+    ) {
+        if (tileset != null && tilesBmp != null) {
+            val tileKey = when (tileType) {
+                TileType.BEDROCK -> "bedrock"
+                TileType.OBSIDIAN_TOP -> "obsidian_top"
+                TileType.OBSIDIAN_BRICK -> "obsidian_brick"
+                TileType.DIRT -> "dirt"
+                TileType.GRASS_TOP -> "grass_top"
+                TileType.CLOUD_TOP -> "cloud_top"
+                TileType.MARBLE_BRICK -> "marble_brick"
+                TileType.WORLD_LOCK -> "world_lock"
+                TileType.ONE_WAY_PLATFORM -> "platform_oneway"
+                TileType.ONE_WAY_HELL -> "oneway_hell"
+                TileType.ONE_WAY_CLOUD -> "oneway_cloud"
+                TileType.BG_WALL -> "bg_wall"
+                TileType.SIGN -> "sign"
+                TileType.SIGN_HEAVEN -> "sign_heaven"
+                TileType.BOOTH_TRIM -> "booth_trim"
+                TileType.BOOTH_TRIM_HEAVEN -> "booth_trim_heaven"
+                TileType.BUSH -> "earth_bush"
+                TileType.FLOWER -> "earth_flower"
+                else -> null
+            }
+            val index = when (tileType) {
+                TileType.OBSIDIAN_TOP, TileType.OBSIDIAN_BRICK -> {
+                    tileset.spec.resolveObsidianTileIndex(autotileMask)
+                }
+                TileType.GRASS_TOP -> {
+                    tileset.spec.resolveAutotileIndex("earth", autotileMask, "grass_top")
+                }
+                TileType.CLOUD_TOP -> {
+                    tileset.spec.resolveAutotileIndex("cloud", autotileMask, "cloud_top")
+                }
+                else -> if (tileKey != null) tileset.spec.tiles[tileKey]?.firstFrameIndex() else null
+            }
+            if (index != null) {
+                val col = index % sheetCols
+                val row = index / sheetCols
+                srcRect.set(
+                    col * sheetTileSize,
+                    row * sheetTileSize,
+                    (col + 1) * sheetTileSize,
+                    (row + 1) * sheetTileSize
+                )
+                dstRect.set(localX, localY, localX + tileSize, localY + tileSize)
+                if (srcRect.right <= tilesBmp.width && srcRect.bottom <= tilesBmp.height) {
+                    canvas.drawBitmap(tilesBmp, srcRect, dstRect, paint)
+                    return
+                }
+            }
+        }
+
+        drawProceduralFallbackTile(
+            canvas = canvas,
+            paint = paint,
+            tileType = tileType,
+            autotileMask = autotileMask,
+            x = localX,
+            y = localY,
+            s = tileSize,
+            tx = tx,
+            ty = ty
+        )
+    }
+
+    private fun drawProceduralFallbackTile(
+        canvas: Canvas,
+        paint: Paint,
+        tileType: TileType,
+        autotileMask: Int,
+        x: Int,
+        y: Int,
+        s: Int,
+        tx: Int,
+        ty: Int
+    ) {
+        when (tileType) {
+            TileType.BG_WALL -> {
+                paint.color = 0xFF261728.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFF38223A.toInt()
+                val offset = if (ty % 2 == 0) 2f else 10f
+                canvas.drawRect(x + 2f, y + 2f, x + s - 2f, y + s * 0.45f, paint)
+                canvas.drawRect(x + offset, y + s * 0.55f, x + s - 2f, y + s - 2f, paint)
+            }
+            TileType.BEDROCK -> {
+                paint.color = 0xFF211A2E.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFF352C47.toInt()
+                val seed = (tx * 31 + ty * 17) and 3
+                canvas.drawRect(x + 4f + seed * 2f, y + 4f, x + 16f + seed * 2f, y + 14f, paint)
+                canvas.drawRect(x + 14f, y + 18f, x + 28f, y + 28f, paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
+            }
+            TileType.OBSIDIAN_TOP, TileType.OBSIDIAN_BRICK -> {
+                paint.color = 0xFF2B1D42.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x.toFloat(), y + s * 0.5f, (x + s).toFloat(), y + s * 0.5f + 1f, paint)
+                canvas.drawRect(x + s * 0.5f, y.toFloat(), x + s * 0.5f + 1f, (y + s).toFloat(), paint)
+
+                val exposedNorth = (autotileMask and TileMap.MASK_NORTH) == 0
+                if (exposedNorth || tileType == TileType.OBSIDIAN_TOP) {
+                    paint.color = 0xFF120D18.toInt()
+                    canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
+                    paint.color = 0xFF52999B.toInt()
+                    canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 3f, paint)
+                    paint.color = 0xFF8F5CE6.toInt()
+                    canvas.drawRect(x.toFloat(), y + 3f, (x + s).toFloat(), y + 5f, paint)
+                }
+            }
+            TileType.DIRT -> {
+                paint.color = 0xFF966246.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFF6A4131.toInt()
+                val seed = (tx * 19 + ty * 13) and 3
+                canvas.drawRect(x + 3f + seed * 2f, y + 6f, x + 11f + seed * 2f, y + 12f, paint)
+                canvas.drawRect(x + 17f, y + 18f, x + 26f, y + 25f, paint)
+            }
+            TileType.GRASS_TOP -> {
+                paint.color = 0xFF966246.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
+                paint.color = 0xFF7BF08C.toInt()
+                canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 4f, paint)
+                paint.color = 0xFF319C59.toInt()
+                canvas.drawRect(x.toFloat(), y + 4f, (x + s).toFloat(), y + 8f, paint)
+                canvas.drawRect(x + 6f, y + 8f, x + 12f, y + 12f, paint)
+                canvas.drawRect(x + 20f, y + 8f, x + 26f, y + 11f, paint)
+            }
+            TileType.CLOUD_TOP -> {
+                paint.color = 0xFF352C47.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
+                paint.color = 0xFFF7F8FC.toInt()
+                canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 16f, paint)
+                paint.color = 0xFFA6B5C9.toInt()
+                canvas.drawRect(x.toFloat(), y + 16f, (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFF6B7B99.toInt()
+                canvas.drawRect(x.toFloat(), y + s - 2f, (x + s).toFloat(), (y + s).toFloat(), paint)
+            }
+            TileType.MARBLE_BRICK -> {
+                paint.color = 0xFFA6B5C9.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+                paint.color = 0xFFF7F8FC.toInt()
+                canvas.drawRect(x + 2f, y + 2f, x + s * 0.5f - 1f, y + s * 0.5f - 1f, paint)
+                canvas.drawRect(x + s * 0.5f + 1f, y + s * 0.5f + 1f, x + s - 2f, y + s - 2f, paint)
+                paint.color = 0xFF6B7B99.toInt()
+                canvas.drawRect(x.toFloat(), y + s * 0.5f, (x + s).toFloat(), y + s * 0.5f + 1f, paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
+            }
+            TileType.WORLD_LOCK -> {
+                // Shackle besi di bagian atas + badan blok Dirt Lock berlumut hijau + lubang kunci emas.
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 8f, y + 1f, x + 24f, y + 11f, paint)
+                paint.color = 0xFFA6B5C9.toInt()
+                canvas.drawRect(x + 10f, y + 2f, x + 22f, y + 5f, paint)
+                canvas.drawRect(x + 10f, y + 5f, x + 13f, y + 11f, paint)
+                canvas.drawRect(x + 19f, y + 5f, x + 22f, y + 11f, paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 3f, y + 10f, x + 29f, y + 31f, paint)
+                paint.color = 0xFF319C59.toInt()
+                canvas.drawRect(x + 4f, y + 11f, x + 28f, y + 15f, paint)
+                paint.color = 0xFF966246.toInt()
+                canvas.drawRect(x + 4f, y + 15f, x + 28f, y + 30f, paint)
+                paint.color = 0xFF6A4131.toInt()
+                canvas.drawRect(x + 5f, y + 26f, x + 27f, y + 30f, paint)
+                paint.color = 0xFFFFC82E.toInt()
+                canvas.drawRect(x + 14f, y + 17f, x + 18f, y + 24f, paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 15f, y + 18f, x + 17f, y + 23f, paint)
+            }
+            TileType.ONE_WAY_PLATFORM, TileType.ONE_WAY_HELL -> {
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 10f, paint)
+                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFF52999B.toInt() else 0xFFC99D6F.toInt()
+                canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 3f, paint)
+                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFF352C47.toInt() else 0xFF966246.toInt()
+                canvas.drawRect(x.toFloat(), y + 3f, (x + s).toFloat(), y + 8f, paint)
+                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFFFF6A1A.toInt() else 0xFFFFC82E.toInt()
+                canvas.drawRect(x + 3f, y + 2f, x + 5f, y + 4f, paint)
+                canvas.drawRect(x + s - 6f, y + 2f, x + s - 4f, y + 4f, paint)
+            }
+            TileType.ONE_WAY_CLOUD -> {
+                paint.color = 0xFF352C47.toInt()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 10f, paint)
+                paint.color = 0xFFF7F8FC.toInt()
+                canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 5f, paint)
+                paint.color = 0xFFA6B5C9.toInt()
+                canvas.drawRect(x.toFloat(), y + 5f, (x + s).toFloat(), y + 8f, paint)
+                paint.color = 0xFFFFC82E.toInt()
+                canvas.drawRect(x.toFloat(), y + 8f, (x + s).toFloat(), y + 9f, paint)
+            }
+            TileType.BUSH -> {
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 4f, y + 16f, x + 28f, (y + s).toFloat(), paint)
+                paint.color = 0xFF319C59.toInt()
+                canvas.drawRect(x + 5f, y + 17f, x + 27f, (y + s).toFloat(), paint)
+                paint.color = 0xFF7BF08C.toInt()
+                canvas.drawRect(x + 7f, y + 18f, x + 24f, y + 24f, paint)
+            }
+            TileType.FLOWER -> {
+                paint.color = 0xFF319C59.toInt()
+                canvas.drawRect(x + 15f, y + 22f, x + 17f, (y + s).toFloat(), paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 12f, y + 16f, x + 20f, y + 23f, paint)
+                paint.color = 0xFFFFC82E.toInt()
+                canvas.drawRect(x + 13f, y + 17f, x + 19f, y + 22f, paint)
+            }
+            TileType.SIGN, TileType.SIGN_HEAVEN -> {
+                val isHeaven = tileType == TileType.SIGN_HEAVEN
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 12f, y + 16f, x + 20f, (y + s).toFloat(), paint)
+                paint.color = if (isHeaven) 0xFF6B7B99.toInt() else 0xFF6A4131.toInt()
+                canvas.drawRect(x + 13f, y + 16f, x + 19f, (y + s).toFloat(), paint)
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 4f, y + 6f, x + 28f, y + 18f, paint)
+                paint.color = if (isHeaven) 0xFFF7F8FC.toInt() else 0xFFC99D6F.toInt()
+                canvas.drawRect(x + 5f, y + 7f, x + 27f, y + 17f, paint)
+                paint.color = if (isHeaven) 0xFFFFC82E.toInt() else 0xFF120D18.toInt()
+                canvas.drawRect(x + 8f, y + 10f, x + 24f, y + 11f, paint)
+                canvas.drawRect(x + 8f, y + 13f, x + 20f, y + 14f, paint)
+            }
+            TileType.BOOTH_TRIM, TileType.BOOTH_TRIM_HEAVEN -> {
+                val isHeaven = tileType == TileType.BOOTH_TRIM_HEAVEN
+                paint.color = 0xFF120D18.toInt()
+                canvas.drawRect(x + 13f, y + 8f, x + 19f, (y + s).toFloat(), paint)
+                paint.color = if (isHeaven) 0xFFF7F8FC.toInt() else 0xFF5E3696.toInt()
+                canvas.drawRect(x + 14f, y + 10f, x + 18f, (y + s).toFloat(), paint)
+                paint.color = 0xFFFFC82E.toInt()
+                canvas.drawRect(x + 12f, y + 6f, x + 20f, y + 10f, paint)
+            }
+            else -> Unit
+        }
+    }
+}

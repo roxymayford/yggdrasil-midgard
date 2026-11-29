@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "width": 640,
+  "height": 360,
+  "transitionWidthPx": 48,
+  "parallaxSpeeds": {
+    "sky": 0.0,
+    "far": 0.2,
+    "near": 0.5
+  },
+  "zones": {
+    "hell": {
+      "sky": "hell_sky.png",
+      "far": "hell_far.png",
+      "near": "hell_near.png"
+    },
+    "earth": {
+      "sky": "earth_sky.png",
+      "far": "earth_far.png",
+      "near": "earth_near.png"
+    },
+    "heaven": {
+      "sky": "heaven_sky.png",
+      "far": "heaven_far.png",
+      "near": "heaven_near.png"
+    }
+  }
+}

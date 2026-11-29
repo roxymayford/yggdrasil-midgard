@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Siluet monokrom mahkota + tanduk Iblis RoxTerm untuk ikon status bar notifikasi -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M4,4h2v3h1v2h2v1h-3v-1h-1v-2h-1zM18,4h2v3h-1v2h-1v1h-3v-1h2v-2h1zM6,11h2v3h2v-2h1v-2h2v2h1v2h2v-3h2v7h-12zM7,19h10v2h-10z" />
+</vector>

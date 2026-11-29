@@ -1,0 +1,372 @@
+package com.roxymayford.roxterm.ui.world
+
+import com.roxymayford.roxterm.ui.world.render.AtlasAnimation
+import com.roxymayford.roxterm.ui.world.render.SpriteAtlasParser
+import java.io.File
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+/**
+ * Unit test JUnit 5 untuk parser atlas murni Kotlin [SpriteAtlasParser]:
+ * memvalidasi skema karakter + 5 wearables terurut `zOrder`, autotile cardinal 4-bit tileset,
+ * UI 9-slice + state tombol, FX, resolusi frame durasi variabel, serta penolakan input cacat.
+ */
+class SpriteAtlasTest {
+
+    @Test
+    fun `parses character atlas with 5 wearables sorted by zOrder and resolves animation frames`() {
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "id": "devil",
+              "image": "body_sheet.png",
+              "compositeImage": "composite_sheet.png",
+              "frameWidth": 48,
+              "frameHeight": 48,
+              "columns": 8,
+              "anchor": { "x": 24, "y": 46 },
+              "animations": {
+                "idle": { "frames": [0, 1, 2, 3], "durationsMs": [240, 220, 240, 200], "fps": 4.5, "loop": true },
+                "walk": { "frames": [4, 5, 6, 7, 8, 9], "durationsMs": [110, 110, 110, 110, 110, 110], "fps": 9.0, "loop": true },
+                "jump_up": { "frames": [10, 11], "durationsMs": [90, 140], "fps": 8.7, "loop": false }
+              },
+              "wearables": [
+                { "id": "sword_excalibur", "slot": "hand_right", "zOrder": 30, "sheet": "wearable_sword_excalibur_sheet.png" },
+                { "id": "wing_feather_left", "slot": "back_wing_left", "zOrder": -20, "sheet": "wearable_wing_feather_left_sheet.png" },
+                { "id": "crown", "slot": "headgear", "zOrder": 10, "sheet": "wearable_crown_sheet.png" },
+                { "id": "wing_bat_right", "slot": "back_wing_right", "zOrder": -10, "sheet": "wearable_wing_bat_right_sheet.png" },
+                { "id": "sword_flame", "slot": "hand_left", "zOrder": 20, "sheet": "wearable_sword_flame_sheet.png" }
+              ]
+            }
+        """.trimIndent()
+
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(raw, expectedId = "devil")
+        assertEquals("devil", atlas.id)
+        assertEquals(48, atlas.frameWidth)
+        assertEquals(48, atlas.frameHeight)
+        assertEquals(24, atlas.anchor.x)
+        assertEquals(46, atlas.anchor.y)
+        assertEquals(5, atlas.wearables.size)
+        assertEquals(
+            listOf("wing_feather_left", "wing_bat_right", "crown", "sword_flame", "sword_excalibur"),
+            atlas.wearables.map { it.id }
+        )
+
+        val idle = atlas.animations.getValue("idle")
+        assertEquals(0, SpriteAtlasParser.resolveAnimationFrame(idle, 0L))
+        assertEquals(1, SpriteAtlasParser.resolveAnimationFrame(idle, 250L))
+        assertEquals(2, SpriteAtlasParser.resolveAnimationFrame(idle, 500L))
+        assertEquals(0, SpriteAtlasParser.resolveAnimationFrame(idle, 900L))
+
+        val jump = atlas.animations.getValue("jump_up")
+        assertEquals(10, SpriteAtlasParser.resolveAnimationFrame(jump, 0L))
+        assertEquals(11, SpriteAtlasParser.resolveAnimationFrame(jump, 100L))
+        assertEquals(11, SpriteAtlasParser.resolveAnimationFrame(jump, 5_000L))
+    }
+
+    @Test
+    fun `parses tileset atlas and resolves 16-variant cardinal autotile masks`() {
+        val maskEntries = (0..15).joinToString(",") { m -> "\"$m\": ${10 + m}" }
+        val raw = """
+            {
+              "schemaVersion": 1,
+              "tileSize": 32,
+              "columns": 8,
+              "tilesSheet": "realm_tiles_sheet.png",
+              "propsSheet": "props_sheet.png",
+              "tiles": {
+                "bedrock": { "index": 0, "collision": "SOLID", "alpha": false },
+                "obsidian_top": { "index": 1, "collision": "SOLID", "alpha": false },
+                "obsidian_brick": { "index": 2, "collision": "SOLID", "alpha": false },
+                "lava": { "frames": [3, 4], "durationsMs": [220, 220], "loop": true, "collision": "DECOR_OR_HAZARD", "alpha": true },
+                "platform_oneway": { "index": 5, "collision": "ONE_WAY", "alpha": true, "topSurfaceY": 0 },
+                "bg_wall": { "index": 6, "collision": "NONE", "alpha": false }
+              },
+              "autotile": {
+                "obsidian": {
+                  "mode": "cardinal_4bit",
+                  "bitWeights": { "N": 1, "E": 2, "S": 4, "W": 8 },
+                  "maskToIndex": { $maskEntries }
+                }
+              },
+              "props": {
+                "door": { "frames": [0], "w": 32, "h": 48, "anchor": { "x": 16, "y": 48 }, "interactive": true },
+                "torch": { "frames": [1, 2], "durationsMs": [140, 140], "w": 32, "h": 32, "anchor": { "x": 16, "y": 28 }, "light": true }
+              }
+            }
+        """.trimIndent()
+
+        val tileset = SpriteAtlasParser.parseTilesetAtlas(raw)
+        assertEquals(32, tileset.tileSize)
+        for (mask in 0..15) {
+            assertEquals(10 + mask, tileset.resolveObsidianTileIndex(mask))
+        }
+        val door = tileset.props["door"]
+        assertNotNull(door)
+        assertEquals(32, door?.w)
+        assertEquals(48, door?.h)
+        assertTrue(door?.interactive == true)
+    }
+
+    @Test
+    fun `parses ui 9-slice and fx json cleanly`() {
+        val uiJson = """
+            {
+              "schemaVersion": 1,
+              "image": "ui_sheet.png",
+              "nineSlices": {
+                "hud_bar": {
+                  "frame": { "x": 0, "y": 0, "w": 24, "h": 24 },
+                  "margins": { "left": 4, "top": 4, "right": 4, "bottom": 4 }
+                }
+              },
+              "buttons": {
+                "btn_jump": {
+                  "normal": { "x": 0, "y": 48, "w": 36, "h": 20 },
+                  "pressed": { "x": 36, "y": 48, "w": 36, "h": 20 }
+                }
+              }
+            }
+        """.trimIndent()
+        val ui = SpriteAtlasParser.parseUiAtlas(uiJson)
+        assertEquals(4, ui.nineSlices.getValue("hud_bar").margins.left)
+        assertEquals(36, ui.buttons.getValue("btn_jump").pressed.x)
+
+        val fxJson = """
+            {
+              "schemaVersion": 1,
+              "image": "fx_sheet.png",
+              "frameWidth": 16,
+              "frameHeight": 16,
+              "columns": 4,
+              "animations": {
+                "dust": { "frames": [0, 1, 2], "durationsMs": [80, 80, 80], "loop": false }
+              }
+            }
+        """.trimIndent()
+        val fx = SpriteAtlasParser.parseFxAtlas(fxJson)
+        assertEquals(16, fx.frameWidth)
+        assertEquals(3, fx.animations.getValue("dust").frames.size)
+    }
+
+    @Test
+    fun `rejects malformed json, negative dimensions, bad paths, and invalid margins`() {
+        assertThrows<IllegalArgumentException> {
+            SpriteAtlasParser.parseCharacterAtlas("{not-json}")
+        }
+        assertThrows<IllegalArgumentException> {
+            SpriteAtlasParser.parseCharacterAtlas(
+                """
+                {
+                  "id": "devil",
+                  "image": "body_sheet.png",
+                  "frameWidth": -48,
+                  "frameHeight": 48,
+                  "columns": 8,
+                  "anchor": { "x": 24, "y": 46 },
+                  "animations": { "idle": { "frames": [0] } }
+                }
+                """.trimIndent()
+            )
+        }
+        assertThrows<IllegalArgumentException> {
+            SpriteAtlasParser.parseCharacterAtlas(
+                """
+                {
+                  "id": "devil",
+                  "image": "../escape.png",
+                  "frameWidth": 48,
+                  "frameHeight": 48,
+                  "columns": 8,
+                  "anchor": { "x": 24, "y": 46 },
+                  "animations": { "idle": { "frames": [0] } }
+                }
+                """.trimIndent()
+            )
+        }
+        assertThrows<IllegalArgumentException> {
+            SpriteAtlasParser.parseTilesetAtlas(
+                """
+                {
+                  "tileSize": 0,
+                  "tiles": { "bedrock": { "index": 0 } }
+                }
+                """.trimIndent()
+            )
+        }
+        assertThrows<IllegalArgumentException> {
+            SpriteAtlasParser.parseUiAtlas(
+                """
+                {
+                  "image": "ui_sheet.png",
+                  "nineSlices": {
+                    "bad": {
+                      "frame": { "x": 0, "y": 0, "w": 10, "h": 10 },
+                      "margins": { "left": 6, "top": 2, "right": 6, "bottom": 2 }
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+        assertEquals(0, SpriteAtlasParser.resolveAnimationFrame(AtlasAnimation(frames = emptyList()), 100L))
+    }
+
+    @Test
+    fun `upgraded 128x128 devil atlas contract validates 35 frames, anchor 64x118, and 0 wearables`() {
+        val devilAssetFile = listOf(
+            File("src/main/assets/characters/devil/devil.json"),
+            File("app/src/main/assets/characters/devil/devil.json")
+        ).firstOrNull { it.isFile }
+        val raw = devilAssetFile?.readText(Charsets.UTF_8) ?: """
+            {
+              "schemaVersion": 1,
+              "id": "devil",
+              "image": "body_sheet.png",
+              "compositeImage": "composite_sheet.png",
+              "frameWidth": 128,
+              "frameHeight": 128,
+              "columns": 8,
+              "anchor": { "x": 64, "y": 118 },
+              "animations": {
+                "idle": { "frames": [0, 1, 2, 3, 4, 5], "durationsMs": [165, 170, 160, 150, 170, 155], "fps": 6.19, "loop": true },
+                "walk": { "frames": [6, 7, 8, 9, 10, 11, 12, 13], "durationsMs": [90, 90, 90, 90, 90, 90, 90, 90], "fps": 11.11, "loop": true },
+                "jump_up": { "frames": [14, 15, 16, 17], "durationsMs": [50, 65, 80, 95], "fps": 13.79, "loop": false },
+                "fall": { "frames": [18, 19, 20, 21, 22, 23], "durationsMs": [75, 75, 75, 85, 75, 75], "fps": 13.04, "loop": true },
+                "land": { "frames": [24, 25, 26], "durationsMs": [60, 70, 80], "fps": 14.29, "loop": false },
+                "action": { "frames": [27, 28, 29, 30, 31, 32, 33, 34], "durationsMs": [70, 60, 45, 55, 70, 70, 70, 80], "fps": 15.38, "loop": false }
+              },
+              "wearables": []
+            }
+        """.trimIndent()
+
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(raw, expectedId = "devil")
+        assertEquals(128, atlas.frameWidth)
+        assertEquals(128, atlas.frameHeight)
+        assertEquals(64, atlas.anchor.x)
+        assertEquals(118, atlas.anchor.y)
+        assertEquals(8, atlas.columns)
+        assertEquals(6, atlas.animations.getValue("idle").frames.size)
+        assertEquals(8, atlas.animations.getValue("walk").frames.size)
+        assertEquals(4, atlas.animations.getValue("jump_up").frames.size)
+        assertEquals(6, atlas.animations.getValue("fall").frames.size)
+        assertEquals(3, atlas.animations.getValue("land").frames.size)
+        assertEquals(8, atlas.animations.getValue("action").frames.size)
+        assertEquals(0, atlas.wearables.size)
+        assertEquals(30, SpriteAtlasParser.resolveAnimationFrame(atlas.animations.getValue("action"), 180L))
+    }
+
+    @Test
+    fun `parses realm tileset with earth and cloud autotiles and validates three-zone backgrounds json`() {
+        val tilesAssetFile = listOf(
+            File("src/main/assets/tiles/tiles.json"),
+            File("app/src/main/assets/tiles/tiles.json")
+        ).firstOrNull { it.isFile }
+        if (tilesAssetFile != null) {
+            val tileset = SpriteAtlasParser.parseTilesetAtlas(tilesAssetFile.readText(Charsets.UTF_8))
+            assertEquals("realm_tiles_sheet.png", tileset.tilesSheet)
+            assertEquals("props_sheet.png", tileset.propsSheet)
+            assertTrue(tileset.autotile.containsKey("obsidian"))
+            assertTrue(tileset.autotile.containsKey("earth"))
+            assertTrue(tileset.autotile.containsKey("cloud"))
+            assertNotNull(tileset.tiles["world_lock"])
+            assertNotNull(tileset.tiles["holy_lantern"])
+            assertNotNull(tileset.props["white_door"])
+            assertNotNull(tileset.props["pearly_door"])
+            for (mask in 0..15) {
+                assertTrue(tileset.resolveAutotileIndex("earth", mask, "grass_top") >= 33)
+                assertTrue(tileset.resolveAutotileIndex("cloud", mask, "cloud_top") >= 49)
+            }
+        }
+
+        val bgAssetFile = listOf(
+            File("src/main/assets/backgrounds/backgrounds.json"),
+            File("app/src/main/assets/backgrounds/backgrounds.json")
+        ).firstOrNull { it.isFile }
+        val rawBg = bgAssetFile?.readText(Charsets.UTF_8) ?: """
+            {
+              "schemaVersion": 1,
+              "width": 640,
+              "height": 360,
+              "transitionWidthPx": 48,
+              "parallaxSpeeds": { "sky": 0.0, "far": 0.2, "near": 0.5 },
+              "zones": {
+                "hell": { "sky": "hell_sky.png", "far": "hell_far.png", "near": "hell_near.png" },
+                "earth": { "sky": "earth_sky.png", "far": "earth_far.png", "near": "earth_near.png" },
+                "heaven": { "sky": "heaven_sky.png", "far": "heaven_far.png", "near": "heaven_near.png" }
+              }
+            }
+        """.trimIndent()
+        val backgrounds = SpriteAtlasParser.parseBackgroundAtlas(rawBg)
+        assertEquals(640, backgrounds.width)
+        assertEquals(360, backgrounds.height)
+        assertEquals(48, backgrounds.transitionWidthPx)
+        assertEquals(setOf("hell", "earth", "heaven"), backgrounds.zones.keys)
+
+        assertThrows<IllegalArgumentException> {
+            SpriteAtlasParser.parseBackgroundAtlas(
+                """
+                {
+                  "width": 640,
+                  "height": 360,
+                  "zones": {
+                    "hell": { "sky": "../bad.png", "far": "hell_far.png", "near": "hell_near.png" }
+                  }
+                }
+                """.trimIndent()
+            )
+        }
+    }
+
+    @Test
+    fun `parses butler_npc character sheet json with 48x48 frames and expected animations`() {
+        val butlerFile = listOf(
+            File("src/main/assets/characters/butler_npc/butler_npc.json"),
+            File("app/src/main/assets/characters/butler_npc/butler_npc.json")
+        ).firstOrNull { it.isFile }
+        assertNotNull(butlerFile, "butler_npc.json harus tersedia di direktori assets")
+
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(
+            requireNotNull(butlerFile) { "butler_npc.json harus tersedia" }.readText(Charsets.UTF_8)
+        )
+        assertEquals("butler_npc", atlas.id)
+        assertEquals(48, atlas.frameWidth)
+        assertEquals(48, atlas.frameHeight)
+        assertEquals(8, atlas.columns)
+        assertEquals(24, atlas.anchor.x)
+        assertEquals(46, atlas.anchor.y)
+        assertEquals(2, atlas.animations.getValue("idle").frames.size)
+        assertEquals(4, atlas.animations.getValue("working").frames.size)
+        assertEquals(4, atlas.animations.getValue("waiting_input").frames.size)
+        assertEquals(3, atlas.animations.getValue("celebrate").frames.size)
+        assertEquals(3, atlas.animations.getValue("disappointed").frames.size)
+        assertEquals(0, atlas.wearables.size)
+    }
+
+    @Test
+    fun `parses yggdrasil prop sprite json with 64x96 frames and idle plus glow animations`() {
+        val yggFile = listOf(
+            File("src/main/assets/props/yggdrasil/yggdrasil.json"),
+            File("app/src/main/assets/props/yggdrasil/yggdrasil.json")
+        ).firstOrNull { it.isFile }
+        assertNotNull(yggFile, "yggdrasil.json harus tersedia di direktori assets/props/yggdrasil")
+
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(
+            requireNotNull(yggFile) { "yggdrasil.json harus tersedia" }.readText(Charsets.UTF_8),
+            expectedId = "yggdrasil"
+        )
+        assertEquals("yggdrasil", atlas.id)
+        assertEquals("sheet.png", atlas.image)
+        assertEquals(64, atlas.frameWidth)
+        assertEquals(96, atlas.frameHeight)
+        assertEquals(8, atlas.columns)
+        assertEquals(32, atlas.anchor.x)
+        assertEquals(94, atlas.anchor.y)
+        assertEquals(4, atlas.animations.getValue("idle").frames.size)
+        assertEquals(4, atlas.animations.getValue("glow").frames.size)
+        assertEquals(0, atlas.wearables.size)
+    }
+}

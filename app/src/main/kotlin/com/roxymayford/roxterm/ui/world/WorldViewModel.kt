@@ -1,0 +1,1833 @@
+package com.roxymayford.roxterm.ui.world
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.roxymayford.roxterm.core.common.AppDispatchers
+import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
+import com.roxymayford.roxterm.core.common.SafeLogger
+import com.roxymayford.roxterm.core.common.SshResult
+import com.roxymayford.roxterm.core.text.ShellQuoteEscaper
+import com.roxymayford.roxterm.data.export.HomeDirectoryBrowser
+import com.roxymayford.roxterm.data.local.RosterDataStore
+import com.roxymayford.roxterm.data.ssh.ConnectionStateMachine
+import com.roxymayford.roxterm.data.ssh.NetworkMonitor
+import com.roxymayford.roxterm.data.ssh.NetworkStatus
+import com.roxymayford.roxterm.domain.model.AgentReconciler
+import com.roxymayford.roxterm.domain.model.AgentRosterEntry
+import com.roxymayford.roxterm.domain.model.AgentSession
+import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.CharacterSkin
+import com.roxymayford.roxterm.domain.model.ConnectionState
+import com.roxymayford.roxterm.domain.model.CreatedHomeDirectory
+import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
+import com.roxymayford.roxterm.domain.model.HostKeyPin
+import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.domain.model.ProjectDirectory
+import com.roxymayford.roxterm.domain.model.ProjectDirectoryResolver
+import com.roxymayford.roxterm.domain.repository.TmuxRepository
+import com.roxymayford.roxterm.domain.repository.VaultRepository
+import com.roxymayford.roxterm.ui.world.input.InputState
+import com.roxymayford.roxterm.ui.world.tile.BoothSlot
+import com.roxymayford.roxterm.ui.world.tile.RealmLayout
+import com.roxymayford.roxterm.ui.world.tile.RealmWorld
+import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+/**
+ * Jenis umpan balik haptik dan efek suara kontekstual dari dunia platformer *Seven Sins Realm*.
+ */
+enum class WorldFeedbackCue {
+    PROXIMITY_ENTER,
+    INTERACT_TRIGGERED,
+    DOOR_ENTERED,
+    QUICK_REPLY_SENT,
+    CONTROL_TICK,
+    AGENT_ATTENTION_ALERT,
+    AGENT_ERROR_ALERT,
+    AGENT_TASK_DONE
+}
+
+/**
+ * Pose lengkap pemain di jalur simulasi 60 Hz tanpa alokasi objek frame-per-frame.
+ */
+class WorldPlayerPose(
+    var x: Float = RealmLayout.DEFAULT_SPAWN_X,
+    var y: Float = RealmLayout.DEFAULT_SPAWN_Y,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var facingRight: Boolean = true,
+    var grounded: Boolean = true,
+    var animName: String = "idle",
+    var animElapsedMs: Long = 0L
+)
+
+/**
+ * Representasi satu agen yang terpasang pada bilik dunia 2D *Seven Sins Realm* lengkap dengan pintu portal,
+ * status `tmux`, dan konfigurasi skin/paletnya.
+ */
+@Immutable
+data class WorldAgentNode(
+    val sessionName: String,
+    val slotIndex: Int,
+    val pedestalX: Float,
+    val pedestalY: Float,
+    val assignedSkin: CharacterSkin,
+    val paletteVariant: PaletteVariant,
+    val status: AgentStatus,
+    val currentCommand: String,
+    val lastLineSnippet: String,
+    val isSessionMissing: Boolean,
+    val windowCount: Int,
+    val attachedClients: Int,
+    val lastActivityEpochSeconds: Long,
+    val doorX: Float = pedestalX - 48f,
+    val doorY: Float = pedestalY,
+    val workdir: String = "~"
+) {
+    /**
+     * Label status ringkas yang konsisten untuk lencana gelembung percakapan dan aksesibilitas.
+     */
+    fun statusBadgeText(): String = when {
+        isSessionMissing || status == AgentStatus.OFFLINE -> "OFFLINE"
+        status == AgentStatus.WAITING_APPROVAL -> "WAIT"
+        status == AgentStatus.ERROR -> "ERR"
+        status == AgentStatus.WORKING -> "WORK"
+        else -> "IDLE"
+    }
+}
+
+/**
+ * Kondisi lengkap UI non-60Hz untuk dunia platformer *Hell Kingdom*, HUD koneksi, modal agen,
+ * status pintu portal, dan daftar roster.
+ */
+@Immutable
+data class WorldUiState(
+    val connectionState: ConnectionState = ConnectionState.Disconnected,
+    val networkStatus: NetworkStatus = NetworkStatus(),
+    val hasConfiguredProfile: Boolean = false,
+    val configuredHostLabel: String? = null,
+    val agentNodes: List<WorldAgentNode> = emptyList(),
+    val allRosterEntries: List<AgentRosterEntry> = emptyList(),
+    val activeBotSessionName: String? = null,
+    val focusedEmptyBooth: BoothSlot? = null,
+    val isPlayerAtDoor: Boolean = false,
+    val activeDoorSessionName: String? = null,
+    val modalBotSessionName: String? = null,
+    val showCreateSessionDialog: Boolean = false,
+    val createDialogSuggestedName: String = "",
+    val createDialogSuggestedSkin: CharacterSkin = CharacterSkin.ENGINEER,
+    val createDialogTargetSlotIndex: Int? = null,
+    val createDialogInitialWorkdir: String = "~",
+    val showRosterSheet: Boolean = false,
+    val isPollingActive: Boolean = false,
+    val isQuickReplySending: Boolean = false,
+    val quickReplyDraft: String = "",
+    val bannerMessage: String? = null,
+    val isBannerError: Boolean = false,
+    val leftHandedDpad: Boolean = false,
+    val reduceFlashing: Boolean = false,
+    val reduceCameraShake: Boolean = false,
+    val customPlayerName: String = "",
+    val playerDisplayName: String = PlayerNamePolicy.DEFAULT_FALLBACK_NAME,
+    val pendingHostKeyPin: HostKeyPin? = null,
+    val hostKeyMismatchInfo: HostKeyMismatchInfo? = null,
+    val projectDirectories: List<ProjectDirectory> = emptyList(),
+    val isLoadingProjectDirectories: Boolean = false,
+    val projectDirectoriesError: String? = null,
+    val isCreatingProjectDirectory: Boolean = false,
+    val createProjectDirectoryError: String? = null,
+    val currentZone: WorldZone = WorldZone.EARTH,
+    val isNearButler: Boolean = false,
+    val isNearYggdrasil: Boolean = false
+)
+
+/**
+ * Kebijakan deterministik penentuan username di atas kepala player (*Devil*):
+ * memakai nama kustom bila diisi, username SSH aktif saat terhubung/menyambung,
+ * dan fallback `"ygg"` saat offline.
+ */
+object PlayerNamePolicy {
+    const val DEFAULT_FALLBACK_NAME = "ygg"
+    const val MAX_NAME_LENGTH = 24
+    private val whitespaceRegex = Regex("""\s+""")
+
+    /**
+     * Membersihkan input nama kustom: menghapus karakter kontrol, merapikan spasi,
+     * dan membatasi hingga [MAX_NAME_LENGTH] karakter (`""` berarti mode otomatis).
+     */
+    fun sanitizeCustomName(raw: String): String {
+        val cleaned = raw
+            .filter { !it.isISOControl() }
+            .replace(whitespaceRegex, " ")
+            .trim()
+        if (cleaned.isEmpty()) return ""
+        return cleaned.take(MAX_NAME_LENGTH).trim()
+    }
+
+    /**
+     * Mengambil username SSH aktif saat status koneksi terhubung, menyambung, atau menyambung ulang.
+     */
+    fun extractActiveSshUsername(
+        connectionState: ConnectionState,
+        configuredHostLabel: String? = null
+    ): String? {
+        val hostLabel = when (connectionState) {
+            is ConnectionState.Connected -> connectionState.hostLabel
+            is ConnectionState.Connecting -> connectionState.hostLabel
+            is ConnectionState.Reconnecting -> connectionState.hostLabel
+            is ConnectionState.Disconnected,
+            is ConnectionState.Failed,
+            is ConnectionState.AwaitingHostKeyTrust,
+            is ConnectionState.HostKeyMismatch -> return null
+        }
+        return parseUsernameFromHostLabel(hostLabel) ?: parseUsernameFromHostLabel(configuredHostLabel)
+    }
+
+    /**
+     * Menentukan nama final yang ditampilkan di atas kepala player.
+     */
+    fun resolveDisplayName(
+        customName: String,
+        connectionState: ConnectionState,
+        configuredHostLabel: String? = null
+    ): String {
+        val custom = sanitizeCustomName(customName)
+        if (custom.isNotEmpty()) {
+            return custom
+        }
+        return extractActiveSshUsername(connectionState, configuredHostLabel) ?: DEFAULT_FALLBACK_NAME
+    }
+
+    private fun parseUsernameFromHostLabel(hostLabel: String?): String? {
+        if (hostLabel.isNullOrBlank()) return null
+        val atIdx = hostLabel.indexOf('@')
+        if (atIdx <= 0) return null
+        val user = sanitizeCustomName(hostLabel.substring(0, atIdx))
+        return user.ifEmpty { null }
+    }
+}
+
+/**
+ * Utilitas murni dan bebas-alokasi untuk deteksi kedekatan bilik/pintu, pembersihan gelembung ANSI,
+ * serta validasi nama sesi `tmux`.
+ */
+object WorldMovementMath {
+
+    private val ansiEscapeRegex = Regex("""\u001B\[[0-9;?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)""")
+    private val safeSessionNameRegex = Regex("""^[A-Za-z0-9._-]{1,48}$""")
+
+    /**
+     * Menentukan agen terdekat dalam radius kedekatan (bawaan `<= 56` piksel dunia).
+     */
+    fun findNearestBotInRange(
+        playerX: Float,
+        playerY: Float,
+        nodes: List<WorldAgentNode>,
+        radius: Float = RealmLayout.PROXIMITY_RADIUS_PX
+    ): WorldAgentNode? {
+        val maxDistSq = radius * radius
+        var bestDistSq = Float.MAX_VALUE
+        var bestNode: WorldAgentNode? = null
+
+        for (i in nodes.indices) {
+            val node = nodes[i]
+            val dx = playerX - node.pedestalX
+            val dy = playerY - node.pedestalY
+            val distSq = dx * dx + dy * dy
+            if (distSq <= maxDistSq) {
+                if (bestNode == null ||
+                    distSq < bestDistSq - 0.01f ||
+                    (abs(distSq - bestDistSq) <= 0.01f && node.slotIndex < bestNode.slotIndex)
+                ) {
+                    bestDistSq = distSq
+                    bestNode = node
+                }
+            }
+        }
+        return bestNode
+    }
+
+    /**
+     * Memeriksa apakah pemain berdiri tepat di area pintu portal bilik agen ([doorX], [doorY]).
+     */
+    fun findDoorAtPlayer(
+        playerX: Float,
+        playerY: Float,
+        nodes: List<WorldAgentNode>,
+        halfWidth: Float = RealmLayout.DOOR_HALF_WIDTH_PX,
+        halfHeight: Float = RealmLayout.DOOR_HALF_HEIGHT_PX
+    ): WorldAgentNode? {
+        var bestDistSq = Float.MAX_VALUE
+        var bestNode: WorldAgentNode? = null
+        for (i in nodes.indices) {
+            val node = nodes[i]
+            val dx = abs(playerX - node.doorX)
+            val dy = abs(playerY - node.doorY)
+            if (dx <= halfWidth && dy <= halfHeight) {
+                val distSq = dx * dx + dy * dy
+                if (bestNode == null || distSq < bestDistSq) {
+                    bestDistSq = distSq
+                    bestNode = node
+                }
+            }
+        }
+        return bestNode
+    }
+
+    /**
+     * Menemukan bilik kosong terdekat dalam radius kedekatan agar pemain bisa membuat sesi `tmux` baru.
+     */
+    fun findNearestEmptyBooth(
+        playerX: Float,
+        playerY: Float,
+        nodes: List<WorldAgentNode>,
+        booths: List<BoothSlot>,
+        radius: Float = RealmLayout.PROXIMITY_RADIUS_PX
+    ): BoothSlot? {
+        val maxDistSq = radius * radius
+        var bestDistSq = Float.MAX_VALUE
+        var bestSlot: BoothSlot? = null
+
+        for (i in booths.indices) {
+            val slot = booths[i]
+            var isOccupied = false
+            for (j in nodes.indices) {
+                if (nodes[j].slotIndex == slot.slotIndex) {
+                    isOccupied = true
+                    break
+                }
+            }
+            if (isOccupied) continue
+
+            val dxBot = playerX - slot.x
+            val dyBot = playerY - slot.y
+            val distBotSq = dxBot * dxBot + dyBot * dyBot
+
+            val dxDoor = playerX - slot.doorX
+            val dyDoor = playerY - slot.doorY
+            val distDoorSq = dxDoor * dxDoor + dyDoor * dyDoor
+
+            val distSq = minOf(distBotSq, distDoorSq)
+            if (distSq <= maxDistSq && distSq < bestDistSq) {
+                bestDistSq = distSq
+                bestSlot = slot
+            }
+        }
+        return bestSlot
+    }
+
+    /**
+     * Memotong pratinjau keluaran agen agar bebas ANSI, maksimal 2 baris non-kosong, dan maksimal 34 karakter/baris.
+     */
+    fun formatBubbleSnippetLines(rawSnippet: String, fallbackStatus: AgentStatus, isMissing: Boolean): List<String> {
+        if (isMissing) {
+            return listOf("Sesi hilang di server", "Ketuk untuk hidupkan ulang")
+        }
+        val cleaned = ansiEscapeRegex.replace(rawSnippet, "")
+            .replace("\r", "")
+            .split('\n')
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(2)
+            .map { line ->
+                if (line.length <= 34) line else "${line.take(33)}…"
+            }
+            .toList()
+
+        if (cleaned.isNotEmpty()) return cleaned
+
+        return when (fallbackStatus) {
+            AgentStatus.WORKING -> listOf("Sedang memproses perintah...")
+            AgentStatus.WAITING_APPROVAL -> listOf("Menunggu konfirmasi Anda")
+            AgentStatus.ERROR -> listOf("Terdeteksi error di terminal")
+            AgentStatus.OFFLINE -> listOf("Koneksi agen terputus")
+            AgentStatus.IDLE -> listOf("Siap menerima instruksi")
+        }
+    }
+
+    /**
+     * Memvalidasi nama sesi tmux baru agar aman terhadap karakter khusus dan shell injection.
+     */
+    fun isValidSessionName(sessionName: String): Boolean =
+        safeSessionNameRegex.matches(sessionName.trim())
+
+    /**
+     * Memeriksa apakah posisi pemain berada dalam radius interaksi NPC Royal Butler.
+     */
+    fun isWithinButlerRange(
+        playerX: Float,
+        playerY: Float,
+        world: RealmWorld,
+        radiusX: Float = 40f,
+        toleranceY: Float = 44f
+    ): Boolean {
+        return abs(playerX - world.butlerX) <= radiusX &&
+            abs(playerY - world.butlerY) <= toleranceY
+    }
+
+    /**
+     * Memeriksa apakah posisi pemain berada dalam radius interaksi Pohon Yggdrasil.
+     */
+    fun isWithinYggdrasilRange(
+        playerX: Float,
+        playerY: Float,
+        world: RealmWorld,
+        radiusX: Float = 44f,
+        toleranceY: Float = 48f
+    ): Boolean {
+        return abs(playerX - world.yggdrasilX) <= radiusX &&
+            abs(playerY - world.yggdrasilY) <= toleranceY
+    }
+
+    /**
+     * Memvalidasi path direktori kerja agar aman terhadap path traversal dan karakter kontrol.
+     * String kosong dianggap valid karena akan jatuh kembali ke direktori `~`.
+     */
+    fun isValidWorkdir(workdir: String): Boolean {
+        val trimmed = workdir.trim()
+        if (trimmed.isEmpty()) return true
+        return try {
+            ShellQuoteEscaper.validateWorkdir(trimmed)
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+}
+
+/**
+ * Penilai perubahan status agen untuk memicu [WorldFeedbackCue] secara deterministik dan mudah diuji unit test.
+ */
+object WorldFeedbackPolicy {
+
+    /**
+     * Mengembalikan [WorldFeedbackCue.AGENT_ERROR_ALERT] bila ada agen baru memasuki status `ERROR`,
+     * atau [WorldFeedbackCue.AGENT_ATTENTION_ALERT] bila ada agen baru memasuki `WAITING_APPROVAL`.
+     */
+    fun detectStatusAlertCue(
+        previousStatuses: Map<String, AgentStatus>,
+        updatedNodes: List<WorldAgentNode>
+    ): WorldFeedbackCue? {
+        var approvalCue: WorldFeedbackCue? = null
+        for (i in updatedNodes.indices) {
+            val node = updatedNodes[i]
+            val prev = previousStatuses[node.sessionName]
+            if (node.status == AgentStatus.ERROR && prev != AgentStatus.ERROR) {
+                return WorldFeedbackCue.AGENT_ERROR_ALERT
+            }
+            if (node.status == AgentStatus.WAITING_APPROVAL &&
+                prev != AgentStatus.WAITING_APPROVAL &&
+                prev != AgentStatus.ERROR &&
+                approvalCue == null
+            ) {
+                approvalCue = WorldFeedbackCue.AGENT_ATTENTION_ALERT
+            }
+        }
+        return approvalCue
+    }
+
+    /**
+     * Mengembalikan [WorldFeedbackCue.AGENT_TASK_DONE] bila ada agen bertransisi dari `WORKING` ke `IDLE`.
+     */
+    fun detectTaskDoneCue(
+        previousStatuses: Map<String, AgentStatus>,
+        updatedNodes: List<WorldAgentNode>
+    ): WorldFeedbackCue? {
+        for (i in updatedNodes.indices) {
+            val node = updatedNodes[i]
+            val prev = previousStatuses[node.sessionName]
+            if (prev == AgentStatus.WORKING && node.status == AgentStatus.IDLE) {
+                return WorldFeedbackCue.AGENT_TASK_DONE
+            }
+        }
+        return null
+    }
+
+    /**
+     * Mengembalikan [WorldFeedbackCue.PROXIMITY_ENTER] saat pemain memasuki radius bilik/pintu baru.
+     */
+    fun detectProximityEnterCue(
+        previousSessionName: String?,
+        newSessionName: String?
+    ): WorldFeedbackCue? {
+        return if (newSessionName != null && newSessionName != previousSessionName) {
+            WorldFeedbackCue.PROXIMITY_ENTER
+        } else {
+            null
+        }
+    }
+}
+
+/**
+ * ViewModel pengendali dunia platformer *Hell Kingdom*, polling tmux lifecycle-aware `1.8s`,
+ * akses pintu portal terminal, quick reply, dan manajemen roster.
+ */
+class WorldViewModel(
+    private val tmuxRepository: TmuxRepository,
+    private val vaultRepository: VaultRepository,
+    private val connectionStateMachine: ConnectionStateMachine,
+    private val networkMonitor: NetworkMonitor,
+    private val rosterDataStore: RosterDataStore,
+    private val dispatchers: AppDispatchers = DefaultAppDispatchers,
+    private val customPlayerNameFlow: StateFlow<String> = MutableStateFlow(""),
+    private val onUpdateCustomPlayerName: (String) -> Unit = {},
+    private val homeDirectoryBrowser: HomeDirectoryBrowser? = null
+) : ViewModel() {
+
+    private val initialCustomName = PlayerNamePolicy.sanitizeCustomName(customPlayerNameFlow.value)
+    private val _uiState = MutableStateFlow(
+        WorldUiState(
+            customPlayerName = initialCustomName,
+            playerDisplayName = PlayerNamePolicy.resolveDisplayName(
+                customName = initialCustomName,
+                connectionState = connectionStateMachine.state.value,
+                configuredHostLabel = null
+            )
+        )
+    )
+    val uiState: StateFlow<WorldUiState> = _uiState.asStateFlow()
+
+    private val _inputState = MutableStateFlow(InputState.IDLE)
+    val inputState: StateFlow<InputState> = _inputState.asStateFlow()
+
+    private val _feedbackCues = MutableSharedFlow<WorldFeedbackCue>(extraBufferCapacity = 16)
+    val feedbackCues: SharedFlow<WorldFeedbackCue> = _feedbackCues.asSharedFlow()
+
+    private val _openTerminalEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val openTerminalEvents: SharedFlow<String> = _openTerminalEvents.asSharedFlow()
+
+    private val _openButlerEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val openButlerEvents: SharedFlow<Unit> = _openButlerEvents.asSharedFlow()
+
+    private val _openYggdrasilEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val openYggdrasilEvents: SharedFlow<Unit> = _openYggdrasilEvents.asSharedFlow()
+
+    /**
+     * State simulasi platformer 60 Hz yang diikat ke siklus hidup [WorldViewModel] agar posisi
+     * karakter, arah hadap, dan kamera tetap bertahan saat pengguna membuka terminal lalu kembali.
+     */
+    val simulationState = WorldSimulationState()
+
+    @Volatile
+    private var isForegroundActive = false
+    private var pollingJob: Job? = null
+    private var projectDirectoryJob: Job? = null
+    private val pollMutex = Mutex()
+    private val projectDirectoryMutex = Mutex()
+    private val autoConnectMutex = Mutex()
+    @Volatile
+    private var hasLoadedProjectDirectories = false
+    @Volatile
+    private var lastLiveSessions: List<AgentSession> = emptyList()
+    @Volatile
+    private var lastRosterEntries: List<AgentRosterEntry> = emptyList()
+    @Volatile
+    private var currentWorld: RealmWorld = RealmLayout.build()
+    @Volatile
+    private var currentBoothSlots: List<BoothSlot> = currentWorld.booths
+    private val previousStatuses = HashMap<String, AgentStatus>()
+    private val createdHomeWorkdirs = linkedSetOf<String>()
+    private var allIdleSinceMs: Long = 0L
+    @Volatile
+    private var autoConnectAttempted = false
+
+    init {
+        loadInitialState()
+        observeConnectionAndNetwork()
+        observeRosterEntries()
+        observeCustomPlayerName()
+    }
+
+    private fun observeCustomPlayerName() {
+        viewModelScope.launch(dispatchers.main) {
+            customPlayerNameFlow.collect { rawName ->
+                val clean = PlayerNamePolicy.sanitizeCustomName(rawName)
+                _uiState.update { state ->
+                    state.copy(
+                        customPlayerName = clean,
+                        playerDisplayName = PlayerNamePolicy.resolveDisplayName(
+                            customName = clean,
+                            connectionState = state.connectionState,
+                            configuredHostLabel = state.configuredHostLabel
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Memperbarui nama tampilan kustom player secara persisten; string kosong mengembalikan mode otomatis.
+     */
+    fun updateCustomPlayerName(rawName: String) {
+        val clean = PlayerNamePolicy.sanitizeCustomName(rawName)
+        onUpdateCustomPlayerName(clean)
+        _uiState.update { state ->
+            state.copy(
+                customPlayerName = clean,
+                playerDisplayName = PlayerNamePolicy.resolveDisplayName(
+                    customName = clean,
+                    connectionState = state.connectionState,
+                    configuredHostLabel = state.configuredHostLabel
+                )
+            )
+        }
+    }
+
+    private fun loadInitialState() {
+        viewModelScope.launch(dispatchers.io) {
+            try {
+                val profile = vaultRepository.loadDefaultProfile()
+                val roster = rosterDataStore.loadRoster()
+                lastRosterEntries = roster
+                val nodes = buildWorldAgentNodes(
+                    roster = roster,
+                    liveSessions = lastLiveSessions,
+                    connectionState = connectionStateMachine.state.value
+                )
+                val hostLabel = profile?.let { "${it.username}@${it.host}:${it.port}" }
+                val fallbackDirs = ProjectDirectoryResolver.mergeWithFallback(
+                    discovered = emptyList(),
+                    knownRosterWorkdirs = roster.map { it.workdir }
+                )
+                _uiState.update { state ->
+                    state.copy(
+                        hasConfiguredProfile = profile != null,
+                        configuredHostLabel = hostLabel,
+                        playerDisplayName = PlayerNamePolicy.resolveDisplayName(
+                            customName = state.customPlayerName,
+                            connectionState = state.connectionState,
+                            configuredHostLabel = hostLabel
+                        ),
+                        allRosterEntries = roster,
+                        agentNodes = nodes,
+                        projectDirectories = if (state.projectDirectories.isEmpty()) fallbackDirs else state.projectDirectories
+                    )
+                }
+                maybeAutoConnect()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (ex: Exception) {
+                SafeLogger.w(TAG, "Gagal memuat profil awal vault atau roster: ${ex.message}", ex)
+            }
+        }
+    }
+
+    private fun observeConnectionAndNetwork() {
+        viewModelScope.launch(dispatchers.main) {
+            connectionStateMachine.state.collect { connState ->
+                val pendingPin = (connState as? ConnectionState.AwaitingHostKeyTrust)?.pendingPin
+                val mismatchInfo = (connState as? ConnectionState.HostKeyMismatch)?.info
+                _uiState.update { state ->
+                    val updatedNodes = buildWorldAgentNodes(
+                        roster = state.allRosterEntries,
+                        liveSessions = lastLiveSessions,
+                        connectionState = connState
+                    )
+                    state.copy(
+                        connectionState = connState,
+                        agentNodes = updatedNodes,
+                        playerDisplayName = PlayerNamePolicy.resolveDisplayName(
+                            customName = state.customPlayerName,
+                            connectionState = connState,
+                            configuredHostLabel = state.configuredHostLabel
+                        ),
+                        pendingHostKeyPin = pendingPin,
+                        hostKeyMismatchInfo = mismatchInfo
+                    )
+                }
+                reconcilePollingLoop()
+                if (connState is ConnectionState.Connected) {
+                    if (!hasLoadedProjectDirectories) {
+                        refreshProjectDirectories(force = false)
+                    }
+                } else if (connState is ConnectionState.Disconnected || connState is ConnectionState.Failed) {
+                    hasLoadedProjectDirectories = false
+                    projectDirectoryJob?.cancel()
+                    projectDirectoryJob = null
+                    _uiState.update { it.copy(isLoadingProjectDirectories = false) }
+                }
+            }
+        }
+
+        viewModelScope.launch(dispatchers.main) {
+            networkMonitor.networkStatus.collect { status ->
+                _uiState.update { it.copy(networkStatus = status) }
+                if (status.isConnected) {
+                    maybeAutoConnect()
+                }
+            }
+        }
+    }
+
+    private fun observeRosterEntries() {
+        viewModelScope.launch(dispatchers.main) {
+            rosterDataStore.entriesFlow.collectLatest { entries ->
+                lastRosterEntries = entries
+                _uiState.update { state ->
+                    val updatedNodes = buildWorldAgentNodes(
+                        roster = entries,
+                        liveSessions = lastLiveSessions,
+                        connectionState = state.connectionState
+                    )
+                    state.copy(
+                        allRosterEntries = entries,
+                        agentNodes = updatedNodes
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Mengaktifkan atau menjeda polling tmux `1.8s` sesuai status foreground UI (`Lifecycle.State.STARTED`).
+     */
+    fun setForegroundActive(active: Boolean) {
+        if (isForegroundActive == active) return
+        isForegroundActive = active
+        reconcilePollingLoop()
+        if (active) {
+            viewModelScope.launch(dispatchers.io) {
+                val profile = vaultRepository.loadDefaultProfile()
+                val hostLabel = profile?.let { "${it.username}@${it.host}:${it.port}" }
+                _uiState.update { state ->
+                    state.copy(
+                        hasConfiguredProfile = profile != null,
+                        configuredHostLabel = hostLabel,
+                        playerDisplayName = PlayerNamePolicy.resolveDisplayName(
+                            customName = state.customPlayerName,
+                            connectionState = state.connectionState,
+                            configuredHostLabel = hostLabel
+                        )
+                    )
+                }
+                if (_uiState.value.connectionState !is ConnectionState.Connected) {
+                    maybeAutoConnect()
+                }
+            }
+        }
+    }
+
+    private fun reconcilePollingLoop() {
+        val shouldPoll = isForegroundActive && _uiState.value.connectionState is ConnectionState.Connected
+        if (!shouldPoll) {
+            pollingJob?.cancel()
+            pollingJob = null
+            _uiState.update { it.copy(isPollingActive = false) }
+            return
+        }
+        if (pollingJob?.isActive == true) return
+
+        _uiState.update { it.copy(isPollingActive = true) }
+        pollingJob = viewModelScope.launch(dispatchers.io) {
+            while (isActive && isForegroundActive) {
+                pollSessionsOnce()
+                val intervalMs = computePollingIntervalMs()
+                delay(intervalMs)
+            }
+        }
+    }
+
+    private fun computePollingIntervalMs(): Long {
+        val nodes = _uiState.value.agentNodes
+        val nowMs = System.currentTimeMillis()
+        val allIdle = nodes.isEmpty() || nodes.all { it.status == AgentStatus.IDLE || it.status == AgentStatus.OFFLINE }
+        return if (allIdle) {
+            if (allIdleSinceMs == 0L) {
+                allIdleSinceMs = nowMs
+            }
+            if ((nowMs - allIdleSinceMs) >= IDLE_BACKOFF_THRESHOLD_MS) {
+                IDLE_POLLING_INTERVAL_MS
+            } else {
+                ACTIVE_POLLING_INTERVAL_MS
+            }
+        } else {
+            allIdleSinceMs = 0L
+            ACTIVE_POLLING_INTERVAL_MS
+        }
+    }
+
+    private suspend fun pollSessionsOnce() {
+        pollMutex.withLock {
+            if (_uiState.value.connectionState !is ConnectionState.Connected) return
+            when (val result = tmuxRepository.listAgentSessions()) {
+                is SshResult.Success -> {
+                    lastLiveSessions = result.data
+                    val reconciled = rosterDataStore.reconcileAndSave(result.data)
+                    lastRosterEntries = reconciled.updatedRoster
+                    val updatedNodes = buildWorldAgentNodes(
+                        roster = reconciled.updatedRoster,
+                        liveSessions = result.data,
+                        connectionState = _uiState.value.connectionState
+                    )
+                    val alertCue = WorldFeedbackPolicy.detectStatusAlertCue(previousStatuses, updatedNodes)
+                    val doneCue = if (alertCue == null) {
+                        WorldFeedbackPolicy.detectTaskDoneCue(previousStatuses, updatedNodes)
+                    } else {
+                        null
+                    }
+                    previousStatuses.clear()
+                    for (i in updatedNodes.indices) {
+                        previousStatuses[updatedNodes[i].sessionName] = updatedNodes[i].status
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            allRosterEntries = reconciled.updatedRoster,
+                            agentNodes = updatedNodes
+                        )
+                    }
+                    if (alertCue != null) {
+                        _feedbackCues.tryEmit(alertCue)
+                    } else if (doneCue != null) {
+                        _feedbackCues.tryEmit(doneCue)
+                    }
+                }
+
+                is SshResult.Failure -> {
+                    SafeLogger.w(TAG, "Polling tmux gagal: ${result.message}")
+                    if (result is SshResult.Failure.NetworkUnreachable ||
+                        result is SshResult.Failure.UnknownError
+                    ) {
+                        connectionStateMachine.onConnectionLost(result.message)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun maybeAutoConnect() {
+        if (autoConnectAttempted || !isForegroundActive) return
+        val conn = _uiState.value.connectionState
+        if (conn !is ConnectionState.Disconnected) return
+        viewModelScope.launch(dispatchers.io) {
+            autoConnectMutex.withLock {
+                if (autoConnectAttempted || !isForegroundActive) return@withLock
+                if (_uiState.value.connectionState !is ConnectionState.Disconnected) return@withLock
+                val profile = vaultRepository.loadDefaultProfile() ?: return@withLock
+                autoConnectAttempted = true
+                connectionStateMachine.connect(profile)
+            }
+        }
+    }
+
+    /**
+     * Memperbarui snapshot [InputState] pemain apabila konsumen luar membutuhkan pemantauan status tombol.
+     */
+    fun onInputStateChanged(input: InputState) {
+        if (_inputState.value != input) {
+            _inputState.value = input
+        }
+    }
+
+    /**
+     * Mengevaluasi zona aktif (*Neraka / Bumi / Surga*), pintu portal, agen terdekat, atau bilik
+     * kosong terdekat ketika posisi Devil berpindah.
+     */
+    fun onPlayerPositionUpdated(x: Float, y: Float) {
+        val state = _uiState.value
+        val newZone = currentWorld.zoneBounds.zoneAtWorldX(x)
+        val doorNode = WorldMovementMath.findDoorAtPlayer(x, y, state.agentNodes)
+        val nearestBot = WorldMovementMath.findNearestBotInRange(x, y, state.agentNodes)
+        val emptyBooth = if (doorNode == null && nearestBot == null) {
+            WorldMovementMath.findNearestEmptyBooth(x, y, state.agentNodes, currentBoothSlots)
+        } else {
+            null
+        }
+        val nearButler = doorNode == null &&
+            nearestBot == null &&
+            emptyBooth == null &&
+            WorldMovementMath.isWithinButlerRange(
+                playerX = x,
+                playerY = y,
+                world = currentWorld,
+                radiusX = BUTLER_INTERACT_RADIUS_PX,
+                toleranceY = BUTLER_VERTICAL_TOLERANCE_PX
+            )
+        val nearYggdrasil = doorNode == null &&
+            nearestBot == null &&
+            emptyBooth == null &&
+            !nearButler &&
+            WorldMovementMath.isWithinYggdrasilRange(
+                playerX = x,
+                playerY = y,
+                world = currentWorld,
+                radiusX = YGGDRASIL_INTERACT_RADIUS_PX,
+                toleranceY = YGGDRASIL_VERTICAL_TOLERANCE_PX
+            )
+
+        val newBotSession = nearestBot?.sessionName
+        val newDoorSession = doorNode?.sessionName
+        val atDoor = doorNode != null
+        val prevTarget = state.activeBotSessionName ?: state.activeDoorSessionName
+        val newTarget = newBotSession ?: newDoorSession
+
+        if (state.currentZone != newZone ||
+            state.activeBotSessionName != newBotSession ||
+            state.focusedEmptyBooth?.slotIndex != emptyBooth?.slotIndex ||
+            state.isPlayerAtDoor != atDoor ||
+            state.activeDoorSessionName != newDoorSession ||
+            state.isNearButler != nearButler ||
+            state.isNearYggdrasil != nearYggdrasil
+        ) {
+            _uiState.update { current ->
+                current.copy(
+                    currentZone = newZone,
+                    activeBotSessionName = newBotSession,
+                    focusedEmptyBooth = emptyBooth,
+                    isPlayerAtDoor = atDoor,
+                    activeDoorSessionName = newDoorSession,
+                    isNearButler = nearButler,
+                    isNearYggdrasil = nearYggdrasil
+                )
+            }
+            val cue = WorldFeedbackPolicy.detectProximityEnterCue(prevTarget, newTarget)
+            if (cue != null) {
+                _feedbackCues.tryEmit(cue)
+            } else if ((!state.isNearButler && nearButler) || (!state.isNearYggdrasil && nearYggdrasil)) {
+                _feedbackCues.tryEmit(WorldFeedbackCue.PROXIMITY_ENTER)
+            }
+        }
+    }
+
+    /**
+     * Memicu umpan balik teleportasi pulang ke *White Door* di pusat Bumi dan menutup dialog bilik.
+     */
+    fun onRespawnToHome() {
+        _feedbackCues.tryEmit(WorldFeedbackCue.DOOR_ENTERED)
+        _uiState.update { current ->
+            current.copy(
+                modalBotSessionName = null,
+                activeBotSessionName = null,
+                focusedEmptyBooth = null,
+                isPlayerAtDoor = false,
+                activeDoorSessionName = null,
+                currentZone = WorldZone.EARTH,
+                isNearButler = false,
+                isNearYggdrasil = false
+            )
+        }
+    }
+
+    /**
+     * Menjalankan aksi kontekstual tombol `ACT`:
+     * - Jika berdiri di pintu bilik (`isPlayerAtDoor`), langsung masuk terminal (`tmux attach`) atau buka modal bila sesi hilang;
+     * - Jika dekat dengan Bot, membuka `BotInteractModalDialog` & Quick Reply;
+     * - Jika dekat dengan bilik kosong, membuka dialog pembuatan sesi baru.
+     */
+    fun onActionPressed(playerX: Float, playerY: Float) {
+        val state = _uiState.value
+
+        val doorNode = WorldMovementMath.findDoorAtPlayer(playerX, playerY, state.agentNodes)
+        if (doorNode != null) {
+            if (doorNode.isSessionMissing) {
+                _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+                _uiState.update { current ->
+                    current.copy(
+                        activeBotSessionName = doorNode.sessionName,
+                        modalBotSessionName = doorNode.sessionName
+                    )
+                }
+            } else {
+                _feedbackCues.tryEmit(WorldFeedbackCue.DOOR_ENTERED)
+                _uiState.update { it.copy(modalBotSessionName = null) }
+                _openTerminalEvents.tryEmit(doorNode.sessionName)
+            }
+            return
+        }
+
+        val nearestBot = WorldMovementMath.findNearestBotInRange(playerX, playerY, state.agentNodes)
+        if (nearestBot != null) {
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            _uiState.update { current ->
+                current.copy(
+                    activeBotSessionName = nearestBot.sessionName,
+                    modalBotSessionName = nearestBot.sessionName
+                )
+            }
+            return
+        }
+
+        val emptyBooth = WorldMovementMath.findNearestEmptyBooth(
+            playerX = playerX,
+            playerY = playerY,
+            nodes = state.agentNodes,
+            booths = currentBoothSlots
+        )
+        if (emptyBooth != null) {
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            onOpenCreateSessionDialog(
+                suggestedName = suggestSessionNameForBooth(emptyBooth, state.agentNodes),
+                suggestedSkin = emptyBooth.preferredSkin,
+                targetSlotIndex = emptyBooth.slotIndex
+            )
+            return
+        }
+
+        val nearButler = WorldMovementMath.isWithinButlerRange(
+            playerX = playerX,
+            playerY = playerY,
+            world = currentWorld,
+            radiusX = BUTLER_INTERACT_RADIUS_PX,
+            toleranceY = BUTLER_VERTICAL_TOLERANCE_PX
+        )
+        if (nearButler) {
+            _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+            _openButlerEvents.tryEmit(Unit)
+            return
+        }
+
+        val nearYggdrasil = WorldMovementMath.isWithinYggdrasilRange(
+            playerX = playerX,
+            playerY = playerY,
+            world = currentWorld,
+            radiusX = YGGDRASIL_INTERACT_RADIUS_PX,
+            toleranceY = YGGDRASIL_VERTICAL_TOLERANCE_PX
+        )
+        if (nearYggdrasil) {
+            _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+            _openYggdrasilEvents.tryEmit(Unit)
+            return
+        }
+
+        _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+    }
+
+    /**
+     * Menangani ketukan langsung pada bilik kosong di Canvas atau gelembung `[EMPTY]`.
+     */
+    fun onEmptyBoothTapped(booth: BoothSlot) {
+        _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        onOpenCreateSessionDialog(
+            suggestedName = suggestSessionNameForBooth(booth, _uiState.value.agentNodes),
+            suggestedSkin = booth.preferredSkin,
+            targetSlotIndex = booth.slotIndex
+        )
+    }
+
+    /**
+     * Menangani ketukan langsung di Canvas pada sprite agen atau gelembung percakapan.
+     */
+    fun onBotTapped(sessionName: String) {
+        _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        val node = _uiState.value.agentNodes.firstOrNull { it.sessionName == sessionName }
+        _uiState.update { state ->
+            state.copy(
+                activeBotSessionName = sessionName,
+                modalBotSessionName = sessionName
+            )
+        }
+        if (node?.isSessionMissing == true &&
+            _uiState.value.connectionState is ConnectionState.Connected &&
+            !hasLoadedProjectDirectories
+        ) {
+            refreshProjectDirectories(force = false)
+        }
+    }
+
+    /**
+     * Menutup modal aksi agen yang sedang terbuka.
+     */
+    fun onDismissBotModal() {
+        _uiState.update { it.copy(modalBotSessionName = null) }
+    }
+
+    /**
+     * Memicu navigasi layar penuh ke terminal PTY interaktif untuk [sessionName].
+     */
+    fun onOpenTerminalConfirmed(sessionName: String) {
+        _feedbackCues.tryEmit(WorldFeedbackCue.DOOR_ENTERED)
+        _uiState.update { it.copy(modalBotSessionName = null) }
+        _openTerminalEvents.tryEmit(sessionName)
+    }
+
+    /**
+     * Memperbarui draf teks balasan cepat pada bilah gelembung atau modal.
+     */
+    fun onQuickReplyDraftChanged(text: String) {
+        _uiState.update { it.copy(quickReplyDraft = text) }
+    }
+
+    /**
+     * Mengirim balasan atau perintah cepat ke sesi tmux target menggunakan `tmuxRepository.sendKeys`.
+     */
+    fun onQuickReply(sessionName: String, text: String, pressEnter: Boolean = true) {
+        if (_uiState.value.isQuickReplySending) return
+        _uiState.update { it.copy(isQuickReplySending = true, bannerMessage = null) }
+        viewModelScope.launch(dispatchers.io) {
+            try {
+                when (val res = tmuxRepository.sendKeys(sessionName, text, pressEnter)) {
+                    is SshResult.Success -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                isQuickReplySending = false,
+                                quickReplyDraft = "",
+                                bannerMessage = "Terkirim ke $sessionName",
+                                isBannerError = false
+                            )
+                        }
+                        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+                        delay(300L)
+                        pollSessionsOnce()
+                    }
+                    is SshResult.Failure -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                isQuickReplySending = false,
+                                bannerMessage = "Gagal mengirim ke $sessionName: ${res.message}",
+                                isBannerError = true
+                            )
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                _uiState.update { it.copy(isQuickReplySending = false) }
+            }
+        }
+    }
+
+    /**
+     * Membuka dialog pembuatan sesi agen tmux baru dengan saran nama, skin, dan slot bilik opsional,
+     * serta memicu auto-detect direktori proyek di server bila SSH tersambung.
+     */
+    fun onOpenCreateSessionDialog(
+        suggestedName: String = "",
+        suggestedSkin: CharacterSkin = CharacterSkin.ENGINEER,
+        targetSlotIndex: Int? = null,
+        initialWorkdir: String = "~"
+    ) {
+        val cleanInitialWorkdir = initialWorkdir.trim().ifEmpty { "~" }
+        if (cleanInitialWorkdir != "~" && WorldMovementMath.isValidWorkdir(cleanInitialWorkdir)) {
+            createdHomeWorkdirs.add(cleanInitialWorkdir)
+        }
+        val defaultName = if (suggestedName.isNotBlank()) {
+            suggestedName
+        } else {
+            val count = _uiState.value.allRosterEntries.size + 1
+            "agent-$count"
+        }
+        _uiState.update { state ->
+            val seededDirs = ProjectDirectoryResolver.mergeWithFallback(
+                discovered = state.projectDirectories,
+                knownRosterWorkdirs = state.allRosterEntries.map { it.workdir } + createdHomeWorkdirs
+            )
+            state.copy(
+                showCreateSessionDialog = true,
+                createDialogSuggestedName = defaultName,
+                createDialogSuggestedSkin = suggestedSkin,
+                createDialogTargetSlotIndex = targetSlotIndex,
+                createDialogInitialWorkdir = cleanInitialWorkdir,
+                projectDirectories = seededDirs,
+                createProjectDirectoryError = null
+            )
+        }
+        if (_uiState.value.connectionState is ConnectionState.Connected) {
+            refreshProjectDirectories(force = true)
+        }
+    }
+
+    /**
+     * Menambahkan folder baru yang dibuat lewat penjelajah direktori Home ke daftar pilihan `+ Agen Baru`.
+     */
+    fun onHomeDirectoryCreated(created: CreatedHomeDirectory) {
+        if (WorldMovementMath.isValidWorkdir(created.createdPath)) {
+            createdHomeWorkdirs.add(created.createdPath)
+        }
+        _uiState.update { state ->
+            val newEntry = ProjectDirectoryResolver.buildEntry(
+                rawPath = created.createdPath,
+                homeDir = created.homeRealPath,
+                rawMarkers = listOf("folder"),
+                isActiveTmuxWorkdir = false
+            )
+            val merged = ProjectDirectoryResolver.mergeWithFallback(
+                discovered = state.projectDirectories + newEntry,
+                knownRosterWorkdirs = state.allRosterEntries.map { it.workdir } + createdHomeWorkdirs
+            )
+            state.copy(projectDirectories = merged)
+        }
+    }
+
+    /**
+     * Membuat folder baru di `$HOME` langsung dari dialog `+ Agen Baru` lalu menyinkronkannya ke picker.
+     */
+    fun onCreateProjectDirectory(
+        parentPath: String,
+        rawFolderName: String,
+        onCreated: (String) -> Unit
+    ) {
+        val browser = homeDirectoryBrowser ?: run {
+            _uiState.update {
+                it.copy(createProjectDirectoryError = "Pembuat direktori Home belum tersedia.")
+            }
+            return
+        }
+        if (_uiState.value.isCreatingProjectDirectory) return
+        _uiState.update {
+            it.copy(
+                isCreatingProjectDirectory = true,
+                createProjectDirectoryError = null
+            )
+        }
+        viewModelScope.launch(dispatchers.main) {
+            try {
+                when (val res = browser.createDirectory(parentPath = parentPath, rawFolderName = rawFolderName)) {
+                    is SshResult.Success -> {
+                        val created = res.data
+                        onHomeDirectoryCreated(created)
+                        _uiState.update {
+                            it.copy(
+                                isCreatingProjectDirectory = false,
+                                createProjectDirectoryError = null
+                            )
+                        }
+                        onCreated(created.createdPath)
+                    }
+                    is SshResult.Failure -> {
+                        _uiState.update {
+                            it.copy(
+                                isCreatingProjectDirectory = false,
+                                createProjectDirectoryError = res.message
+                            )
+                        }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                _uiState.update { it.copy(isCreatingProjectDirectory = false) }
+                throw ce
+            }
+        }
+    }
+
+    fun clearCreateProjectDirectoryError() {
+        _uiState.update { it.copy(createProjectDirectoryError = null) }
+    }
+
+    /**
+     * Memindai ulang daftar folder proyek (`git`, `docker`, `node`, `gradle`, dll.) di server SSH aktif.
+     */
+    fun onRefreshProjectDirectories() {
+        refreshProjectDirectories(force = true)
+    }
+
+    private fun refreshProjectDirectories(force: Boolean) {
+        if (!force && hasLoadedProjectDirectories) return
+        if (_uiState.value.connectionState !is ConnectionState.Connected) {
+            _uiState.update { state ->
+                state.copy(
+                    projectDirectories = ProjectDirectoryResolver.mergeWithFallback(
+                        discovered = state.projectDirectories,
+                        knownRosterWorkdirs = state.allRosterEntries.map { it.workdir } + createdHomeWorkdirs
+                    ),
+                    isLoadingProjectDirectories = false,
+                    projectDirectoriesError = null
+                )
+            }
+            return
+        }
+        if (projectDirectoryJob?.isActive == true) return
+        projectDirectoryJob = viewModelScope.launch(dispatchers.io) {
+            projectDirectoryMutex.withLock {
+                if (_uiState.value.connectionState !is ConnectionState.Connected) {
+                    _uiState.update { it.copy(isLoadingProjectDirectories = false) }
+                    return@withLock
+                }
+                _uiState.update {
+                    it.copy(
+                        isLoadingProjectDirectories = true,
+                        projectDirectoriesError = null
+                    )
+                }
+                try {
+                    when (val res = tmuxRepository.discoverProjectDirectories()) {
+                        is SshResult.Success -> {
+                            hasLoadedProjectDirectories = true
+                            val merged = ProjectDirectoryResolver.mergeWithFallback(
+                                discovered = res.data,
+                                knownRosterWorkdirs = lastRosterEntries.map { it.workdir } + createdHomeWorkdirs
+                            )
+                            _uiState.update {
+                                it.copy(
+                                    projectDirectories = merged,
+                                    isLoadingProjectDirectories = false,
+                                    projectDirectoriesError = null
+                                )
+                            }
+                        }
+                        is SshResult.Failure -> {
+                            SafeLogger.w(TAG, "Gagal auto-detect direktori proyek: ${res.message}")
+                            _uiState.update { state ->
+                                state.copy(
+                                    projectDirectories = ProjectDirectoryResolver.mergeWithFallback(
+                                        discovered = state.projectDirectories,
+                                        knownRosterWorkdirs = lastRosterEntries.map { it.workdir } + createdHomeWorkdirs
+                                    ),
+                                    isLoadingProjectDirectories = false,
+                                    projectDirectoriesError = res.message
+                                )
+                            }
+                        }
+                    }
+                } finally {
+                    _uiState.update { it.copy(isLoadingProjectDirectories = false) }
+                }
+            }
+        }
+    }
+
+    /**
+     * Menutup dialog pembuatan sesi agen baru.
+     */
+    fun onDismissCreateSessionDialog() {
+        _uiState.update {
+            it.copy(
+                showCreateSessionDialog = false,
+                createDialogTargetSlotIndex = null,
+                createDialogInitialWorkdir = "~",
+                createProjectDirectoryError = null
+            )
+        }
+    }
+
+    /**
+     * Membuat sesi tmux baru di server remote dan menyimpan preferensi skin/palet/slot/direktorinya ke roster lokal.
+     */
+    fun onCreateAgentSession(
+        sessionName: String,
+        workdir: String = "~",
+        skin: CharacterSkin? = null,
+        paletteVariant: PaletteVariant? = null
+    ) {
+        val trimmed = sessionName.trim()
+        if (!WorldMovementMath.isValidSessionName(trimmed)) {
+            _uiState.update {
+                it.copy(
+                    bannerMessage = "Nama sesi harus 1-48 karakter (huruf, angka, '.', '_', '-').",
+                    isBannerError = true
+                )
+            }
+            return
+        }
+        val cleanDir = workdir.trim().ifEmpty { "~" }
+        val targetSlotIndex = _uiState.value.createDialogTargetSlotIndex
+        _uiState.update {
+            it.copy(
+                showCreateSessionDialog = false,
+                createDialogTargetSlotIndex = null,
+                createDialogInitialWorkdir = "~",
+                createProjectDirectoryError = null,
+                bannerMessage = null
+            )
+        }
+
+        viewModelScope.launch(dispatchers.io) {
+            when (val res = tmuxRepository.createAgentSession(trimmed, cleanDir)) {
+                is SshResult.Success -> {
+                    rosterDataStore.upsertEntryPreferences(
+                        sessionName = trimmed,
+                        assignedSkin = skin,
+                        paletteVariant = paletteVariant,
+                        isVisibleInRoom = true,
+                        preferredSlotIndex = targetSlotIndex,
+                        workdir = cleanDir
+                    )
+                    _uiState.update { state ->
+                        state.copy(
+                            activeBotSessionName = trimmed,
+                            projectDirectories = ProjectDirectoryResolver.mergeWithFallback(
+                                discovered = state.projectDirectories,
+                                knownRosterWorkdirs = (lastRosterEntries.map { it.workdir } + createdHomeWorkdirs + cleanDir)
+                            ),
+                            bannerMessage = "Sesi $trimmed dibuat di $cleanDir.",
+                            isBannerError = false
+                        )
+                    }
+                    _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+                    pollSessionsOnce()
+                }
+                is SshResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            bannerMessage = "Gagal membuat sesi $trimmed: ${res.message}",
+                            isBannerError = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Menghidupkan kembali sesi tmux yang berstatus `SESSION_MISSING` tanpa menghapus riwayat atau skin lokalnya.
+     */
+    fun onReviveMissingSession(sessionName: String, workdir: String = "~") {
+        viewModelScope.launch(dispatchers.io) {
+            val currentRoster = rosterDataStore.loadRoster()
+            when (val res = AgentReconciler.reviveMissingSession(
+                sessionName = sessionName,
+                persistedRoster = currentRoster,
+                tmuxRepository = tmuxRepository,
+                workdir = workdir.trim().ifEmpty { "~" }
+            )) {
+                is SshResult.Success -> {
+                    rosterDataStore.saveRoster(res.data)
+                    _uiState.update {
+                        it.copy(
+                            modalBotSessionName = null,
+                            bannerMessage = "Sesi $sessionName dihidupkan kembali.",
+                            isBannerError = false
+                        )
+                    }
+                    _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+                    pollSessionsOnce()
+                }
+                is SshResult.Failure -> {
+                    _uiState.update {
+                        it.copy(
+                            bannerMessage = "Gagal menghidupkan $sessionName: ${res.message}",
+                            isBannerError = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Menghapus entri sesi yang sudah tidak dibutuhkan dari roster lokal.
+     */
+    fun onRemoveMissingSession(sessionName: String) {
+        viewModelScope.launch(dispatchers.io) {
+            pollMutex.withLock {
+                removeAgentFromRosterLocked(
+                    sessionName = sessionName,
+                    bannerText = "Sesi $sessionName dihapus dari roster."
+                )
+            }
+        }
+    }
+
+    /**
+     * Menghentikan sesi `tmux` agen di server (bila terhubung dan sesi aktif) lalu menghapus agen
+     * dari roster lokal beserta bilik dunia 2D.
+     */
+    fun onDeleteAgent(sessionName: String) {
+        viewModelScope.launch(dispatchers.io) {
+            pollMutex.withLock {
+                val state = _uiState.value
+                val targetNode = state.agentNodes.firstOrNull { it.sessionName == sessionName }
+                val targetEntry = state.allRosterEntries.firstOrNull { it.sessionName == sessionName }
+                val isConnected = state.connectionState is ConnectionState.Connected
+                val isMissing = targetNode?.isSessionMissing ?: targetEntry?.isSessionMissing ?: true
+                val currentRoster = rosterDataStore.loadRoster()
+
+                when (
+                    val res = AgentReconciler.deleteAgentSession(
+                        sessionName = sessionName,
+                        persistedRoster = currentRoster,
+                        tmuxRepository = tmuxRepository,
+                        isConnected = isConnected,
+                        isSessionMissing = isMissing
+                    )
+                ) {
+                    is SshResult.Success -> {
+                        rosterDataStore.saveRoster(res.data)
+                        lastLiveSessions = lastLiveSessions.filterNot { it.sessionName == sessionName }
+                        previousStatuses.remove(sessionName)
+                        lastRosterEntries = res.data
+                        _uiState.update { current ->
+                            val updatedNodes = buildWorldAgentNodes(
+                                roster = res.data,
+                                liveSessions = lastLiveSessions,
+                                connectionState = current.connectionState
+                            )
+                            current.copy(
+                                allRosterEntries = res.data,
+                                agentNodes = updatedNodes,
+                                modalBotSessionName = if (current.modalBotSessionName == sessionName) null else current.modalBotSessionName,
+                                activeBotSessionName = if (current.activeBotSessionName == sessionName) null else current.activeBotSessionName,
+                                activeDoorSessionName = if (current.activeDoorSessionName == sessionName) null else current.activeDoorSessionName,
+                                isPlayerAtDoor = if (current.activeDoorSessionName == sessionName) false else current.isPlayerAtDoor,
+                                bannerMessage = "Agen $sessionName dihapus.",
+                                isBannerError = false
+                            )
+                        }
+                        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+                    }
+                    is SshResult.Failure -> {
+                        _uiState.update { current ->
+                            current.copy(
+                                bannerMessage = "Gagal menghapus agen $sessionName: ${res.message}",
+                                isBannerError = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun removeAgentFromRosterLocked(
+        sessionName: String,
+        bannerText: String
+    ) {
+        lastLiveSessions = lastLiveSessions.filterNot { it.sessionName == sessionName }
+        previousStatuses.remove(sessionName)
+        rosterDataStore.removeSession(sessionName)
+        val updatedRoster = lastRosterEntries.filterNot { it.sessionName == sessionName }
+        lastRosterEntries = updatedRoster
+        _uiState.update { current ->
+            val updatedNodes = buildWorldAgentNodes(
+                roster = updatedRoster,
+                liveSessions = lastLiveSessions,
+                connectionState = current.connectionState
+            )
+            current.copy(
+                allRosterEntries = updatedRoster,
+                agentNodes = updatedNodes,
+                modalBotSessionName = if (current.modalBotSessionName == sessionName) null else current.modalBotSessionName,
+                activeBotSessionName = if (current.activeBotSessionName == sessionName) null else current.activeBotSessionName,
+                activeDoorSessionName = if (current.activeDoorSessionName == sessionName) null else current.activeDoorSessionName,
+                isPlayerAtDoor = if (current.activeDoorSessionName == sessionName) false else current.isPlayerAtDoor,
+                bannerMessage = bannerText,
+                isBannerError = false
+            )
+        }
+    }
+
+    /**
+     * Mengubah skin karakter, varian palet, atau visibilitas agen di dalam dunia *Hell Kingdom*.
+     */
+    fun onChangeAgentAppearance(
+        sessionName: String,
+        assignedSkin: CharacterSkin? = null,
+        paletteVariant: PaletteVariant? = null,
+        isVisibleInRoom: Boolean? = null
+    ) {
+        viewModelScope.launch(dispatchers.io) {
+            rosterDataStore.updateEntryPreferences(
+                sessionName = sessionName,
+                assignedSkin = assignedSkin,
+                paletteVariant = paletteVariant,
+                isVisibleInRoom = isVisibleInRoom
+            )
+        }
+    }
+
+    /**
+     * Membuka lembaran manajemen roster seluruh agen beserta kustomisasi tampilannya.
+     */
+    fun onOpenRosterSheet() {
+        _uiState.update { it.copy(showRosterSheet = true) }
+    }
+
+    /**
+     * Menutup lembaran manajemen roster agen.
+     */
+    fun onDismissRosterSheet() {
+        _uiState.update { it.copy(showRosterSheet = false) }
+    }
+
+    /**
+     * Menukar posisi kontrol gerak dan tombol aksi untuk kenyamanan pengguna tangan kiri atau kanan.
+     */
+    fun onToggleLeftHandedDpad() {
+        _uiState.update { it.copy(leftHandedDpad = !it.leftHandedDpad) }
+    }
+
+    /**
+     * Mengaktifkan/menonaktifkan mode pengurangan kedipan visual aksesibilitas.
+     */
+    fun onToggleReduceFlashing() {
+        _uiState.update { it.copy(reduceFlashing = !it.reduceFlashing) }
+    }
+
+    /**
+     * Mengaktifkan/menonaktifkan getaran trauma kamera saat kejadian error atau interaksi kuat.
+     */
+    fun onToggleReduceCameraShake() {
+        _uiState.update { it.copy(reduceCameraShake = !it.reduceCameraShake) }
+    }
+
+    /**
+     * Memaksa sambung ulang segera ke profil SSH default yang tersimpan di Vault.
+     */
+    fun onRetryNow() {
+        viewModelScope.launch(dispatchers.io) {
+            val state = _uiState.value.connectionState
+            if (state is ConnectionState.Reconnecting || state is ConnectionState.Failed) {
+                connectionStateMachine.triggerRetryNow()
+                return@launch
+            }
+            val profile = vaultRepository.loadDefaultProfile()
+            if (profile == null) {
+                _uiState.update {
+                    it.copy(
+                        bannerMessage = "Profil SSH belum diatur. Buka Pengaturan terlebih dahulu.",
+                        isBannerError = true
+                    )
+                }
+            } else {
+                connectionStateMachine.connect(profile)
+            }
+        }
+    }
+
+    /**
+     * Mempercayai fingerprint host SSH baru (TOFU) lalu langsung menyambung ulang.
+     */
+    fun onTrustHostKey(pin: HostKeyPin) {
+        viewModelScope.launch(dispatchers.io) {
+            vaultRepository.saveHostKeyPin(pin)
+            _uiState.update { it.copy(pendingHostKeyPin = null) }
+            val profile = vaultRepository.loadDefaultProfile()
+            if (profile != null) {
+                connectionStateMachine.connect(profile)
+            } else {
+                connectionStateMachine.triggerRetryNow()
+            }
+        }
+    }
+
+    /**
+     * Menghapus pin kunci host yang tidak cocok setelah verifikasi eksplisit oleh pengguna.
+     */
+    fun onResetHostKeyPin(host: String, port: Int) {
+        viewModelScope.launch(dispatchers.io) {
+            vaultRepository.deleteHostKeyPin(host, port)
+            connectionStateMachine.disconnect()
+            _uiState.update {
+                it.copy(
+                    hostKeyMismatchInfo = null,
+                    bannerMessage = "Pin host $host:$port direset. Ketuk Sambung Ulang jika Anda yakin.",
+                    isBannerError = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Menutup dialog keamanan kunci host tanpa mengubah pin tersimpan.
+     */
+    fun onDismissHostKeyDialogs() {
+        viewModelScope.launch(dispatchers.io) {
+            connectionStateMachine.disconnect()
+            _uiState.update { it.copy(pendingHostKeyPin = null, hostKeyMismatchInfo = null) }
+        }
+    }
+
+    /**
+     * Menghapus pesan banner notifikasi di HUD atas.
+     */
+    fun onDismissBanner() {
+        _uiState.update { it.copy(bannerMessage = null) }
+    }
+
+    override fun onCleared() {
+        pollingJob?.cancel()
+        pollingJob = null
+        projectDirectoryJob?.cancel()
+        projectDirectoryJob = null
+        simulationState.inputController.clearAll()
+        super.onCleared()
+    }
+
+    private fun buildWorldAgentNodes(
+        roster: List<AgentRosterEntry>,
+        liveSessions: List<AgentSession>,
+        connectionState: ConnectionState
+    ): List<WorldAgentNode> {
+        val visibleRoster = roster.filter { it.isVisibleInRoom }
+        if (visibleRoster.isEmpty() && liveSessions.isEmpty()) {
+            val emptyCapacity = maxOf(RealmLayout.BASE_BOOTH_CAPACITY, roster.size)
+            val builtWorld = RealmLayout.build(emptyCapacity)
+            currentWorld = builtWorld
+            currentBoothSlots = builtWorld.booths
+            return emptyList()
+        }
+
+        val liveMap = HashMap<String, AgentSession>(liveSessions.size)
+        for (i in liveSessions.indices) {
+            liveMap[liveSessions[i].sessionName] = liveSessions[i]
+        }
+
+        val activeVisibleCount = if (visibleRoster.isNotEmpty()) visibleRoster.size else liveSessions.size
+        val targetCount = maxOf(
+            RealmLayout.BASE_BOOTH_CAPACITY,
+            maxOf(activeVisibleCount + 1, roster.size)
+        )
+        val builtWorld = RealmLayout.build(targetCount)
+        currentWorld = builtWorld
+        val booths = builtWorld.booths
+        currentBoothSlots = booths
+
+        val isConnected = connectionState is ConnectionState.Connected
+        val usedSlots = HashSet<Int>()
+        val result = ArrayList<WorldAgentNode>(activeVisibleCount)
+
+        if (visibleRoster.isNotEmpty()) {
+            val assignedSlots = arrayOfNulls<BoothSlot>(visibleRoster.size)
+            for (i in visibleRoster.indices) {
+                val explicitIdx = visibleRoster[i].preferredSlotIndex
+                if (explicitIdx != null) {
+                    assignedSlots[i] = RealmLayout.assignBoothSlot(
+                        indexInList = i,
+                        skin = visibleRoster[i].assignedSkin,
+                        usedSlotIndices = usedSlots,
+                        booths = booths,
+                        preferredSlotIndex = explicitIdx
+                    )
+                }
+            }
+            for (i in visibleRoster.indices) {
+                if (assignedSlots[i] == null) {
+                    assignedSlots[i] = RealmLayout.assignBoothSlot(
+                        indexInList = i,
+                        skin = visibleRoster[i].assignedSkin,
+                        usedSlotIndices = usedSlots,
+                        booths = booths
+                    )
+                }
+            }
+
+            for (i in visibleRoster.indices) {
+                val entry = visibleRoster[i]
+                val live = liveMap[entry.sessionName]
+                val slot = assignedSlots[i] ?: continue
+                val status = when {
+                    !isConnected -> AgentStatus.OFFLINE
+                    entry.isSessionMissing -> AgentStatus.OFFLINE
+                    live != null -> live.status
+                    else -> AgentStatus.OFFLINE
+                }
+                result.add(
+                    WorldAgentNode(
+                        sessionName = entry.sessionName,
+                        slotIndex = slot.slotIndex,
+                        pedestalX = slot.x,
+                        pedestalY = slot.y,
+                        assignedSkin = entry.assignedSkin,
+                        paletteVariant = entry.paletteVariant,
+                        status = status,
+                        currentCommand = live?.currentCommand ?: if (entry.isSessionMissing) "missing" else "offline",
+                        lastLineSnippet = live?.lastLineSnippet ?: "",
+                        isSessionMissing = entry.isSessionMissing,
+                        windowCount = live?.windowCount ?: 0,
+                        attachedClients = live?.attachedClients ?: 0,
+                        lastActivityEpochSeconds = live?.lastActivityEpochSeconds ?: entry.lastSeenEpochSeconds,
+                        doorX = slot.doorX,
+                        doorY = slot.doorY,
+                        workdir = live?.currentPath?.trim()?.takeIf { it.isNotEmpty() } ?: entry.workdir
+                    )
+                )
+            }
+        } else {
+            for (i in liveSessions.indices) {
+                val live = liveSessions[i]
+                val slot = RealmLayout.assignBoothSlot(i, live.assignedSkin, usedSlots, booths)
+                result.add(
+                    WorldAgentNode(
+                        sessionName = live.sessionName,
+                        slotIndex = slot.slotIndex,
+                        pedestalX = slot.x,
+                        pedestalY = slot.y,
+                        assignedSkin = live.assignedSkin,
+                        paletteVariant = PaletteVariant.DEFAULT,
+                        status = if (isConnected) live.status else AgentStatus.OFFLINE,
+                        currentCommand = live.currentCommand,
+                        lastLineSnippet = live.lastLineSnippet,
+                        isSessionMissing = false,
+                        windowCount = live.windowCount,
+                        attachedClients = live.attachedClients,
+                        lastActivityEpochSeconds = live.lastActivityEpochSeconds,
+                        doorX = slot.doorX,
+                        doorY = slot.doorY,
+                        workdir = live.currentPath.trim().ifEmpty { "~" }
+                    )
+                )
+            }
+        }
+        return result
+    }
+
+    private fun suggestSessionNameForBooth(booth: BoothSlot, existing: List<WorldAgentNode>): String {
+        val base = when (booth.slotIndex) {
+            0 -> "sloth-agent"
+            1 -> "greed-agent"
+            2 -> "commander"
+            else -> "agent"
+        }
+        var candidate = base
+        var suffix = 2
+        while (existing.any { it.sessionName == candidate }) {
+            candidate = "$base-$suffix"
+            suffix++
+        }
+        return candidate
+    }
+
+    companion object {
+        private const val TAG = "WorldViewModel"
+        const val ACTIVE_POLLING_INTERVAL_MS = 1_800L
+        const val IDLE_POLLING_INTERVAL_MS = 4_000L
+        const val IDLE_BACKOFF_THRESHOLD_MS = 60_000L
+        private const val BUTLER_INTERACT_RADIUS_PX = 40f
+        private const val BUTLER_VERTICAL_TOLERANCE_PX = 44f
+        private const val YGGDRASIL_INTERACT_RADIUS_PX = 44f
+        private const val YGGDRASIL_VERTICAL_TOLERANCE_PX = 48f
+
+        /**
+         * Membangun [ViewModelProvider.Factory] dengan injeksi dependensi tunggal milik aplikasi.
+         */
+        fun provideFactory(
+            tmuxRepository: TmuxRepository,
+            vaultRepository: VaultRepository,
+            connectionStateMachine: ConnectionStateMachine,
+            networkMonitor: NetworkMonitor,
+            rosterDataStore: RosterDataStore,
+            dispatchers: AppDispatchers = DefaultAppDispatchers,
+            customPlayerNameFlow: StateFlow<String> = MutableStateFlow(""),
+            onUpdateCustomPlayerName: (String) -> Unit = {},
+            homeDirectoryBrowser: HomeDirectoryBrowser? = null
+        ): ViewModelProvider.Factory {
+            return object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(WorldViewModel::class.java)) {
+                        "Kelas ViewModel tidak didukung: ${modelClass.name}"
+                    }
+                    return WorldViewModel(
+                        tmuxRepository = tmuxRepository,
+                        vaultRepository = vaultRepository,
+                        connectionStateMachine = connectionStateMachine,
+                        networkMonitor = networkMonitor,
+                        rosterDataStore = rosterDataStore,
+                        dispatchers = dispatchers,
+                        customPlayerNameFlow = customPlayerNameFlow,
+                        onUpdateCustomPlayerName = onUpdateCustomPlayerName,
+                        homeDirectoryBrowser = homeDirectoryBrowser
+                    ) as T
+                }
+            }
+        }
+    }
+}

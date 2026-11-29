@@ -1,0 +1,8 @@
+[Unit]
+Description=RoxTerm Unified Retention & Quota Cleanup (Inbox + Outbox + Export Cache)
+
+[Service]
+Type=oneshot
+Nice=19
+IOSchedulingClass=idle
+ExecStart=%h/RoxTerm/scripts/server/roxterm-inbox-cleanup.sh
