@@ -1,0 +1,96 @@
+name: Desktop Windows CI
+
+on:
+  push:
+    branches: [ main, 'feature/**', 'desktop/**' ]
+    tags: [ 'desktop-v*' ]
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/assets/**'
+      - 'app/src/main/res/raw/**'
+      - 'app/src/main/res/font/**'
+      - 'app/src/main/res/mipmap-xxxhdpi/**'
+      - '.github/workflows/desktop-windows.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'desktop/**'
+      - 'app/src/main/assets/**'
+      - 'app/src/main/res/raw/**'
+      - 'app/src/main/res/font/**'
+      - 'app/src/main/res/mipmap-xxxhdpi/**'
+      - '.github/workflows/desktop-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows-exe:
+    name: Build Windows x64 (.exe)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "desktop -> target"
+
+      - name: Run unit tests & embedded asset verification
+        working-directory: desktop
+        run: cargo test --locked
+
+      - name: Run Clippy static checks
+        working-directory: desktop
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Build release Windows executable (.exe)
+        working-directory: desktop
+        run: cargo build --release --locked
+
+      - name: Verify executable size and generate SHA-256
+        shell: pwsh
+        run: |
+          $exe = "desktop/target/release/yggdrasil-desktop.exe"
+          if (-not (Test-Path $exe)) {
+            Write-Error "Expected Windows executable not found at $exe"
+            exit 1
+          }
+          $item = Get-Item $exe
+          $sizeMb = [math]::Round($item.Length / 1MB, 2)
+          $hash = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  yggdrasil-desktop.exe" | Out-File -Encoding ascii -NoNewline "$exe.sha256"
+          Write-Host "Built yggdrasil-desktop.exe ($sizeMb MB) SHA256=$hash"
+
+      - name: Upload Windows .exe artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ygg-windows-exe
+          path: |
+            desktop/target/release/yggdrasil-desktop.exe
+            desktop/target/release/yggdrasil-desktop.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: success() && startsWith(github.ref, 'refs/tags/desktop-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            desktop/target/release/yggdrasil-desktop.exe
+            desktop/target/release/yggdrasil-desktop.exe.sha256
+          generate_release_notes: true

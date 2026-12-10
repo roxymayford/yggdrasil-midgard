@@ -271,7 +271,7 @@ class ServerExportScriptManager(
     }
 
     /**
-     * Membangun perintah POSIX terbatas sesuai `AGENT.md` Bagian 7.4:
+     * Membangun perintah POSIX terbatas sesuai `GEMINI.md` Bagian 7.4:
      * `systemd-run --user --scope -p MemoryMax=128M -p MemorySwapMax=0`, `timeout 15s`, `nice -n 19`, `ionice -c 3`.
      */
     fun buildConstrainedScriptCommand(scriptPath: String, subcommandArgs: String): String {

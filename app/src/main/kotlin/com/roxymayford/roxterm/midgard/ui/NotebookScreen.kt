@@ -68,6 +68,7 @@ import com.roxymayford.roxterm.midgard.kernel.MemoryPressureLevel
 import com.roxymayford.roxterm.midgard.kernel.MidgardKernelGateway
 import com.roxymayford.roxterm.midgard.kernel.MidgardMemoryStatus
 import com.roxymayford.roxterm.midgard.notebook.DatasetStore
+import com.roxymayford.roxterm.midgard.notebook.LocalDatasetSchema
 import com.roxymayford.roxterm.midgard.notebook.NotebookStore
 import com.roxymayford.roxterm.midgard.notebook.model.CellType
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
@@ -177,13 +178,13 @@ fun NotebookRoute(
                 runCatching {
                     context.contentResolver.openInputStream(uri)?.use { stream ->
                         stream.readBytes()
-                    } ?: error("Tidak dapat membaca berkas CSV.")
+                    } ?: error("Tidak dapat membaca berkas dataset.")
                 }
             }
             openResult.onSuccess { bytes ->
                 viewModel.importCsvFromStream(displayName, bytes.inputStream())
             }.onFailure { err ->
-                viewModel.showMessage("Gagal membaca CSV: ${err.message ?: err.javaClass.simpleName}")
+                viewModel.showMessage("Gagal membaca dataset: ${err.message ?: err.javaClass.simpleName}")
             }
         }
     }
@@ -226,7 +227,16 @@ fun NotebookRoute(
             exportIpynbLauncher.launch("$safeTitle.ipynb")
         },
         onImportCsv = {
-            importCsvLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "application/csv", "*/*"))
+            importCsvLauncher.launch(
+                arrayOf(
+                    "text/csv",
+                    "text/comma-separated-values",
+                    "application/csv",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    "application/vnd.ms-excel",
+                    "*/*"
+                )
+            )
         },
         modifier = modifier
     )
@@ -310,27 +320,38 @@ fun NotebookScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (selectedCodeCell != null) {
+                val applyCodeAssistSuggestion: (CodeAssistSuggestion) -> Unit = { suggestion ->
+                    val currentVal = editorValues[selectedCodeCell.id]?.takeIf {
+                        it.text == selectedCodeCell.source
+                    } ?: TextFieldValue(
+                        text = selectedCodeCell.source,
+                        selection = TextRange(selectedCodeCell.source.length)
+                    )
+                    val updated = PythonCodeAssistEngine.applySuggestion(currentVal, suggestion)
+                    editorValues[selectedCodeCell.id] = updated
+                    if (updated.text != selectedCodeCell.source) {
+                        onUpdateCellSource(selectedCodeCell.id, updated.text)
+                    }
+                    onEditorCursorOrTextChanged(
+                        selectedCodeCell.id,
+                        updated.text,
+                        updated.selection.start
+                    )
+                }
+                val activeEditorVal = editorValues[selectedCodeCell.id]?.takeIf {
+                    it.text == selectedCodeCell.source
+                } ?: TextFieldValue(
+                    text = selectedCodeCell.source,
+                    selection = TextRange(selectedCodeCell.source.length)
+                )
+                val canAcceptGhost = activeEditorVal.selection.collapsed &&
+                    uiState.codeAssist.ghostText.isNotEmpty() &&
+                    uiState.codeAssist.ghostSuggestion != null
+
                 Column(modifier = Modifier.fillMaxWidth()) {
                     CodeAssistBar(
                         assistState = uiState.codeAssist,
-                        onSelectSuggestion = { suggestion ->
-                            val currentVal = editorValues[selectedCodeCell.id]?.takeIf {
-                                it.text == selectedCodeCell.source
-                            } ?: TextFieldValue(
-                                text = selectedCodeCell.source,
-                                selection = TextRange(selectedCodeCell.source.length)
-                            )
-                            val updated = PythonCodeAssistEngine.applySuggestion(currentVal, suggestion)
-                            editorValues[selectedCodeCell.id] = updated
-                            if (updated.text != selectedCodeCell.source) {
-                                onUpdateCellSource(selectedCodeCell.id, updated.text)
-                            }
-                            onEditorCursorOrTextChanged(
-                                selectedCodeCell.id,
-                                updated.text,
-                                updated.selection.start
-                            )
-                        },
+                        onSelectSuggestion = applyCodeAssistSuggestion,
                         onSelectParamChip = { paramName, rStart, rEnd ->
                             val currentVal = editorValues[selectedCodeCell.id]?.takeIf {
                                 it.text == selectedCodeCell.source
@@ -358,6 +379,10 @@ fun NotebookScreen(
                     )
                     MidgardExtraKeysBar(
                         enabled = !selectedCodeCell.isRunning,
+                        hasGhostCompletion = canAcceptGhost,
+                        onAcceptGhostCompletion = {
+                            uiState.codeAssist.ghostSuggestion?.let(applyCodeAssistSuggestion)
+                        },
                         onInsertSnippet = { snippet, cursorBack ->
                             val currentVal = editorValues[selectedCodeCell.id]?.takeIf {
                                 it.text == selectedCodeCell.source
@@ -501,6 +526,17 @@ fun NotebookScreen(
                             )
                         }
 
+                        val activeGhost = if (cell.id == uiState.selectedCellId && editorValue.selection.collapsed) {
+                            uiState.codeAssist.ghostText
+                        } else {
+                            ""
+                        }
+                        val activeGhostOffset = if (activeGhost.isNotEmpty()) {
+                            uiState.codeAssist.ghostSuggestion?.replaceEnd ?: -1
+                        } else {
+                            -1
+                        }
+
                         CellItem(
                             cell = cell,
                             editorValue = editorValue,
@@ -529,7 +565,9 @@ fun NotebookScreen(
                             onMoveDown = { onMoveCellDown(cell.id) },
                             onToggleType = { onToggleCellType(cell.id) },
                             onClearOutput = { onClearCellOutput(cell.id) },
-                            onDeleteCell = { onDeleteCell(cell.id) }
+                            onDeleteCell = { onDeleteCell(cell.id) },
+                            ghostText = activeGhost,
+                            ghostOffset = activeGhostOffset
                         )
                     }
 
@@ -589,6 +627,7 @@ fun NotebookScreen(
     if (showDatasetsDialog) {
         LocalDatasetsDialog(
             datasets = uiState.availableDatasets,
+            schemas = uiState.localDatasetSchemas,
             onImportCsv = {
                 showDatasetsDialog = false
                 onImportCsv()
@@ -756,7 +795,7 @@ private fun NotebookToolbar(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Import CSV ke Data Lokal") },
+                            text = { Text("Import CSV / Excel") },
                             onClick = {
                                 showMenu = false
                                 onImportCsv()
@@ -849,6 +888,7 @@ private fun RenameNotebookDialog(
 @Composable
 private fun LocalDatasetsDialog(
     datasets: List<String>,
+    schemas: List<LocalDatasetSchema> = emptyList(),
     onImportCsv: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -858,21 +898,36 @@ private fun LocalDatasetsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Gunakan midgard.load_dataset(\"nama\") atau pd.read_csv(\"nama.csv\"):",
+                    text = "Gunakan pd.read_csv(\"nama.csv\"), pd.read_excel(\"nama.xlsx\"), atau midgard.load_dataset(\"nama\"):",
                     fontSize = 12.sp
                 )
-                if (datasets.isEmpty()) {
-                    Text("Belum ada file CSV lokal.", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                if (schemas.isNotEmpty()) {
+                    for (schema in schemas) {
+                        val colsPreview = if (schema.columns.isNotEmpty()) {
+                            val head = schema.columns.take(4).joinToString(", ") { it.name }
+                            val extra = if (schema.columns.size > 4) " (+${schema.columns.size - 4})" else ""
+                            " — $head$extra"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "• ${schema.fileName}$colsPreview",
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        )
+                    }
+                } else if (datasets.isEmpty()) {
+                    Text("Belum ada dataset lokal (CSV/Excel).", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                 } else {
                     for (ds in datasets) {
-                        Text("• $ds.csv", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        Text("• $ds", fontFamily = FontFamily.Monospace, fontSize = 12.sp)
                     }
                 }
             }
         },
         confirmButton = {
             TextButton(onClick = onImportCsv) {
-                Text("Import CSV")
+                Text("Import CSV/Excel")
             }
         },
         dismissButton = {

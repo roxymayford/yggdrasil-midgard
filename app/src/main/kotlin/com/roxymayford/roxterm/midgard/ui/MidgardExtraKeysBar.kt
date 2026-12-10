@@ -26,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roxymayford.roxterm.ui.theme.GrowtopiaTealTrim
+import com.roxymayford.roxterm.ui.theme.MidgardForestDeep
+import com.roxymayford.roxterm.ui.theme.MidgardLeafBright
 import com.roxymayford.roxterm.ui.theme.RoxBorderSubtle
 import com.roxymayford.roxterm.ui.theme.RoxTextPrimary
 
@@ -81,7 +83,9 @@ fun MidgardExtraKeysBar(
     onInsertSnippet: (snippet: String, cursorBack: Int) -> Unit,
     onUnindent: () -> Unit,
     onMoveCursor: (dCol: Int, dLine: Int) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasGhostCompletion: Boolean = false,
+    onAcceptGhostCompletion: (() -> Unit)? = null
 ) {
     Row(
         modifier = modifier
@@ -93,25 +97,40 @@ fun MidgardExtraKeysBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         for (item in MIDGARD_EXTRA_KEYS) {
+            val isGhostTab = item.label == "TAB" && hasGhostCompletion && onAcceptGhostCompletion != null
+            val displayLabel = if (isGhostTab) "TAB ↵" else item.label
+            val accessLabel = if (isGhostTab) "Terima saran foreshadow" else item.accessibility
+            val keyBg = if (isGhostTab) MidgardForestDeep else Color(0xFF212132)
+            val keyBorder = when {
+                !enabled -> RoxBorderSubtle
+                isGhostTab -> MidgardLeafBright
+                else -> GrowtopiaTealTrim.copy(alpha = 0.55f)
+            }
+            val keyTextColor = if (isGhostTab) MidgardLeafBright else RoxTextPrimary
+
             Surface(
                 onClick = {
-                    when (item) {
-                        is MidgardExtraKeyAction.Snippet -> onInsertSnippet(item.text, item.cursorBack)
-                        is MidgardExtraKeyAction.Unindent -> onUnindent()
-                        is MidgardExtraKeyAction.MoveCursor -> onMoveCursor(item.dCol, item.dLine)
+                    if (isGhostTab) {
+                        onAcceptGhostCompletion?.invoke()
+                    } else {
+                        when (item) {
+                            is MidgardExtraKeyAction.Snippet -> onInsertSnippet(item.text, item.cursorBack)
+                            is MidgardExtraKeyAction.Unindent -> onUnindent()
+                            is MidgardExtraKeyAction.MoveCursor -> onMoveCursor(item.dCol, item.dLine)
+                        }
                     }
                 },
                 enabled = enabled,
-                color = Color(0xFF212132),
-                contentColor = RoxTextPrimary,
+                color = keyBg,
+                contentColor = keyTextColor,
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, if (enabled) GrowtopiaTealTrim.copy(alpha = 0.55f) else RoxBorderSubtle),
+                border = BorderStroke(1.dp, keyBorder),
                 modifier = Modifier
                     .defaultMinSize(minWidth = 40.dp)
                     .height(40.dp)
                     .semantics {
                         role = Role.Button
-                        contentDescription = item.accessibility
+                        contentDescription = accessLabel
                     }
             ) {
                 Row(
@@ -120,7 +139,7 @@ fun MidgardExtraKeysBar(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = item.label,
+                        text = displayLabel,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold

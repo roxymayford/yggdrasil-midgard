@@ -23,12 +23,35 @@ interface NotebookStore {
 }
 
 /**
- * Kontrak pengelolaan folder dataset CSV lokal offline (`filesDir/midgard/data/`).
+ * Ringkasan nama kolom beserta contoh nilai awal untuk foreshadowing kode di Midgard.
+ */
+data class DatasetColumnPreview(
+    val name: String,
+    val sampleValues: List<String> = emptyList()
+)
+
+/**
+ * Skema ringan dataset lokal (CSV / Excel) yang diekstrak di Android tanpa memuat seluruh isi berkas.
+ */
+data class LocalDatasetSchema(
+    val fileName: String,
+    val columns: List<DatasetColumnPreview> = emptyList()
+) {
+    val stem: String
+        get() = fileName.substringBeforeLast('.')
+
+    val extension: String
+        get() = fileName.substringAfterLast('.', "").lowercase()
+}
+
+/**
+ * Kontrak pengelolaan folder dataset lokal offline (`filesDir/midgard/data/`).
  */
 interface DatasetStore {
     suspend fun ensureBundledDatasetsCopied()
     suspend fun listLocalCsvFiles(): List<String>
     suspend fun importCsvFromStream(displayName: String, input: InputStream): Result<String>
+    suspend fun listLocalDatasetSchemas(): List<LocalDatasetSchema> = emptyList()
 }
 
 /**

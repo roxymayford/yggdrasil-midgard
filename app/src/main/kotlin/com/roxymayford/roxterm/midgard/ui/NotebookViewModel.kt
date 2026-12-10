@@ -13,6 +13,7 @@ import com.roxymayford.roxterm.midgard.kernel.KernelRichPayload
 import com.roxymayford.roxterm.midgard.kernel.KernelStatus
 import com.roxymayford.roxterm.midgard.kernel.MidgardKernelGateway
 import com.roxymayford.roxterm.midgard.notebook.DatasetStore
+import com.roxymayford.roxterm.midgard.notebook.LocalDatasetSchema
 import com.roxymayford.roxterm.midgard.notebook.NotebookStore
 import com.roxymayford.roxterm.midgard.notebook.model.CellOutput
 import com.roxymayford.roxterm.midgard.notebook.model.CellType
@@ -51,6 +52,7 @@ data class NotebookUiState(
     val snackbarMessage: String? = null,
     val canUndoDelete: Boolean = false,
     val availableDatasets: List<String> = emptyList(),
+    val localDatasetSchemas: List<LocalDatasetSchema> = emptyList(),
     val codeAssist: CodeAssistState = CodeAssistState(),
     val idleSleepBanner: String? = null,
     val isAssistDismissedForCursor: Boolean = false
@@ -88,6 +90,7 @@ class NotebookViewModel(
     private var assistJob: Job? = null
     private var latestStaticAssist: CodeAssistState = CodeAssistState()
     private var latestAssistSnapshot: AssistCursorSnapshot? = null
+    private var cachedDatasetSchemas: List<LocalDatasetSchema> = emptyList()
 
     init {
         viewModelScope.launch {
@@ -125,9 +128,12 @@ class NotebookViewModel(
             withContext(dispatchers.io) {
                 runCatching { datasetStore.ensureBundledDatasetsCopied() }
             }
-            val datasets = withContext(dispatchers.io) {
-                runCatching { datasetStore.listLocalCsvFiles() }.getOrDefault(emptyList())
+            val (datasets, schemas) = withContext(dispatchers.io) {
+                val names = runCatching { datasetStore.listLocalCsvFiles() }.getOrDefault(emptyList())
+                val parsedSchemas = runCatching { datasetStore.listLocalDatasetSchemas() }.getOrDefault(emptyList())
+                names to parsedSchemas
             }
+            cachedDatasetSchemas = schemas
             val loaded = withContext(dispatchers.io) {
                 notebookStore.loadNotebook(notebookId)
             }
@@ -141,6 +147,7 @@ class NotebookViewModel(
                     hasUnsavedChanges = false,
                     lastSavedAtEpochMs = loaded?.updatedAtEpochMs,
                     availableDatasets = datasets,
+                    localDatasetSchemas = schemas,
                     snackbarMessage = if (loaded == null) "Notebook tidak ditemukan." else null
                 )
             }
@@ -149,10 +156,18 @@ class NotebookViewModel(
 
     fun refreshDatasets() {
         viewModelScope.launch {
-            val datasets = withContext(dispatchers.io) {
-                runCatching { datasetStore.listLocalCsvFiles() }.getOrDefault(emptyList())
+            val (datasets, schemas) = withContext(dispatchers.io) {
+                val names = runCatching { datasetStore.listLocalCsvFiles() }.getOrDefault(emptyList())
+                val parsedSchemas = runCatching { datasetStore.listLocalDatasetSchemas() }.getOrDefault(emptyList())
+                names to parsedSchemas
             }
-            _uiState.update { it.copy(availableDatasets = datasets) }
+            cachedDatasetSchemas = schemas
+            _uiState.update {
+                it.copy(
+                    availableDatasets = datasets,
+                    localDatasetSchemas = schemas
+                )
+            }
         }
     }
 
@@ -188,7 +203,8 @@ class NotebookViewModel(
         val staticAssist = PythonCodeAssistEngine.analyze(
             code = code,
             cursor = cursor,
-            notebookCellsCode = otherCells
+            notebookCellsCode = otherCells,
+            datasetSchemas = cachedDatasetSchemas
         )
         latestStaticAssist = staticAssist
         _uiState.update { state ->
@@ -543,18 +559,32 @@ class NotebookViewModel(
                 datasetStore.importCsvFromStream(displayName, inputStream)
             }
             result.onSuccess { fileName ->
-                val refreshed = withContext(dispatchers.io) {
-                    runCatching { datasetStore.listLocalCsvFiles() }.getOrDefault(emptyList())
+                val (refreshed, refreshedSchemas) = withContext(dispatchers.io) {
+                    val names = runCatching { datasetStore.listLocalCsvFiles() }.getOrDefault(emptyList())
+                    val schemas = runCatching { datasetStore.listLocalDatasetSchemas() }.getOrDefault(emptyList())
+                    names to schemas
+                }
+                cachedDatasetSchemas = refreshedSchemas
+                val importedCols = refreshedSchemas.firstOrNull { it.fileName == fileName }?.columns?.size ?: 0
+                val readyMsg = if (importedCols > 0) {
+                    "Dataset '$fileName' diimport ($importedCols kolom siap foreshadow)."
+                } else {
+                    "Dataset '$fileName' diimport ke folder lokal."
                 }
                 _uiState.update {
                     it.copy(
                         availableDatasets = refreshed,
-                        snackbarMessage = "Dataset '$fileName' diimport ke folder lokal."
+                        localDatasetSchemas = refreshedSchemas,
+                        snackbarMessage = readyMsg
                     )
+                }
+                val activeSnap = latestAssistSnapshot
+                if (activeSnap != null && activeSnap.cellId == _uiState.value.selectedCellId) {
+                    onEditorCursorOrTextChanged(activeSnap.cellId, activeSnap.code, activeSnap.cursor)
                 }
             }.onFailure { err ->
                 _uiState.update {
-                    it.copy(snackbarMessage = "Gagal import CSV: ${err.message ?: err.javaClass.simpleName}")
+                    it.copy(snackbarMessage = "Gagal import dataset: ${err.message ?: err.javaClass.simpleName}")
                 }
             }
         }

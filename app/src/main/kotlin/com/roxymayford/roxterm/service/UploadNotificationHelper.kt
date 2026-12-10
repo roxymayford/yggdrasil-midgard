@@ -1,18 +1,14 @@
 package com.roxymayford.roxterm.service
 
-import android.Manifest
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.work.ForegroundInfo
 import com.roxymayford.roxterm.R
-import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.core.text.ShellQuoteEscaper
 import com.roxymayford.roxterm.ui.MainActivity
 
@@ -27,7 +23,6 @@ object UploadNotificationHelper {
     const val UPLOAD_RESULT_NOTIFICATION_ID = 4202
     const val INDETERMINATE_PROGRESS = -1
     private const val REQUEST_OPEN_UPLOAD = 4210
-    private const val TAG = "UploadNotify"
 
     /**
      * Memastikan channel notifikasi upload tersedia (`IMPORTANCE_LOW` agar tidak berbunyi tiap progres chunk).
@@ -81,26 +76,23 @@ object UploadNotificationHelper {
     ): ForegroundInfo {
         ensureChannel(context)
         val safeAgent = sanitizeNotificationAgentLabel(targetAgent)
-        val isIndeterminate = percent < 0
-        val clampedPct = percent.coerceIn(0, 100)
+        val clampedTotal = totalCount.coerceAtLeast(1)
+        val clampedIndex = currentIndex.coerceIn(1, clampedTotal)
+        val resolvedPercent = if (percent < 0) INDETERMINATE_PROGRESS else percent.coerceIn(0, 100)
 
-        val contentText = formatProgressText(
-            currentIndex = currentIndex,
-            totalCount = totalCount,
-            percent = percent,
-            stageLabel = stageLabel
+        val notification = YggNotifier.build(
+            ctx = context,
+            id = UPLOAD_FG_NOTIFICATION_ID,
+            kind = TransferKind.UPLOAD,
+            name = context.getString(R.string.notification_upload_progress_title, safeAgent),
+            percent = resolvedPercent,
+            theme = YggTheme.TREE,
+            channelId = CHANNEL_ID,
+            info = "File $clampedIndex/$clampedTotal",
+            stageLabel = stageLabel,
+            state = TransferState.PROGRESS,
+            contentIntent = createOpenAppPendingIntent(context)
         )
-        val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_roxterm)
-            .setContentTitle(context.getString(R.string.notification_upload_progress_title, safeAgent))
-            .setContentText(contentText)
-            .setProgress(100, if (isIndeterminate) 0 else clampedPct, isIndeterminate)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_PROGRESS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(createOpenAppPendingIntent(context))
-            .build()
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
@@ -125,16 +117,8 @@ object UploadNotificationHelper {
         waitingWifiCount: Int
     ) {
         if (deliveredCount <= 0 && failedCount <= 0 && waitingWifiCount <= 0) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
 
-        ensureChannel(context)
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val safeAgent = sanitizeNotificationAgentLabel(targetAgentLabel)
-
         val title = if (failedCount > 0) {
             context.getString(R.string.notification_upload_failed_title, safeAgent)
         } else {
@@ -148,21 +132,16 @@ object UploadNotificationHelper {
         }
         val body = summaryParts.joinToString(" • ")
 
-        val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_roxterm)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(createOpenAppPendingIntent(context))
-            .build()
-
-        try {
-            manager.notify(UPLOAD_RESULT_NOTIFICATION_ID, notification)
-        } catch (se: SecurityException) {
-            SafeLogger.w(TAG, "POST_NOTIFICATIONS denied while posting upload summary", se)
-        }
+        YggNotifier.showTransferSummary(
+            ctx = context,
+            id = UPLOAD_RESULT_NOTIFICATION_ID,
+            kind = TransferKind.UPLOAD,
+            title = title,
+            body = body,
+            hasFailed = failedCount > 0,
+            hasCompleted = deliveredCount > 0,
+            contentIntent = createOpenAppPendingIntent(context)
+        )
     }
 
     private fun sanitizeNotificationAgentLabel(rawAgent: String): String {
@@ -170,7 +149,7 @@ object UploadNotificationHelper {
         return clean.ifBlank { "agent" }
     }
 
-    private fun createOpenAppPendingIntent(context: Context): PendingIntent {
+    internal fun createOpenAppPendingIntent(context: Context): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

@@ -12,8 +12,12 @@ import com.roxymayford.roxterm.midgard.kernel.KernelSignatureInfo
 import com.roxymayford.roxterm.midgard.kernel.KernelStatus
 import com.roxymayford.roxterm.midgard.kernel.MidgardKernelGateway
 import com.roxymayford.roxterm.midgard.kernel.MidgardRuntimeProbe
+import com.roxymayford.roxterm.midgard.notebook.DatasetColumnPreview
+import com.roxymayford.roxterm.midgard.notebook.DatasetStore
 import com.roxymayford.roxterm.midgard.notebook.InMemoryNotebookStore
+import com.roxymayford.roxterm.midgard.notebook.LocalDatasetSchema
 import com.roxymayford.roxterm.midgard.notebook.NoOpDatasetStore
+import java.io.InputStream
 import com.roxymayford.roxterm.midgard.notebook.model.CellOutput
 import com.roxymayford.roxterm.midgard.notebook.model.CellType
 import kotlinx.coroutines.CoroutineDispatcher
@@ -291,6 +295,63 @@ class NotebookViewModelTest {
 
             vm.runCell(codeCellId)
             assertEquals(null, vm.uiState.value.idleSleepBanner)
+        } finally {
+            vm.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun `dataset import refreshes schemas and column foreshadowing in active cell`() = runTest {
+        val store = InMemoryNotebookStore()
+        val fakeKernel = FakeKernelGateway()
+        val schemas = mutableListOf(
+            LocalDatasetSchema(
+                fileName = "iris.csv",
+                columns = listOf(DatasetColumnPreview("sepal_length", listOf("5.1")))
+            )
+        )
+        val fakeDatasetStore = object : DatasetStore {
+            override suspend fun ensureBundledDatasetsCopied() = Unit
+            override suspend fun listLocalCsvFiles(): List<String> = schemas.map { it.stem }
+            override suspend fun listLocalDatasetSchemas(): List<LocalDatasetSchema> = schemas.toList()
+            override suspend fun importCsvFromStream(displayName: String, input: InputStream): Result<String> {
+                schemas.add(
+                    LocalDatasetSchema(
+                        fileName = displayName,
+                        columns = listOf(
+                            DatasetColumnPreview("Produk", listOf("Kopi")),
+                            DatasetColumnPreview("Qty", listOf("3"))
+                        )
+                    )
+                )
+                return Result.success(displayName)
+            }
+        }
+        val vm = NotebookViewModel(
+            notebookStore = store,
+            datasetStore = fakeDatasetStore,
+            kernelGateway = fakeKernel,
+            dispatchers = dispatchers,
+            autosaveDebounceMs = 50L
+        )
+        try {
+            vm.loadNotebook("getting_started")
+            val codeCellId = vm.uiState.value.notebook?.cells?.get(1)?.id ?: ""
+            vm.selectCell(codeCellId)
+
+            val excelCode = "df = pd.read_excel('pen"
+            vm.onEditorCursorOrTextChanged(codeCellId, excelCode, excelCode.length)
+            assertTrue(vm.uiState.value.codeAssist.suggestions.none { it.label == "penjualan.xlsx" })
+
+            vm.importCsvFromStream("penjualan.xlsx", "dummy".byteInputStream())
+            assertEquals(2, vm.uiState.value.localDatasetSchemas.size)
+            assertEquals("penjualan.xlsx", vm.uiState.value.codeAssist.suggestions.first().label)
+            assertEquals("jualan.xlsx'", vm.uiState.value.codeAssist.ghostText)
+
+            val colCode = "df = pd.read_excel('penjualan.xlsx')\ndf['Pr"
+            vm.onEditorCursorOrTextChanged(codeCellId, colCode, colCode.length)
+            assertEquals("Produk", vm.uiState.value.codeAssist.suggestions.first().label)
+            assertEquals("oduk'", vm.uiState.value.codeAssist.ghostText)
         } finally {
             vm.viewModelScope.cancel()
         }

@@ -245,6 +245,62 @@ class MidgardKernelTest(unittest.TestCase):
         check_res = json.loads(kernel.run_cell("c_check", "len(side_calls)"))
         self.assertEqual(check_res["result"]["text_plain"], "0")
 
+    def test_code_assist_foreshadowing_for_csv_excel_and_live_columns(self):
+        csv_path = os.path.join(self.data_dir, "pelanggan.csv")
+        with open(csv_path, "w", encoding="utf-8") as fh:
+            fh.write("nama,kota\nBudi,Jakarta\n")
+        xlsx_path = os.path.join(self.data_dir, "laporan_2026.xlsx")
+        with open(xlsx_path, "wb") as fh:
+            fh.write(b"PK\x03\x04dummy")
+
+        self.assertEqual(datasets.list_datasets(), ["laporan_2026", "pelanggan"])
+        self.assertEqual(datasets.resolve_dataset_path("laporan_2026"), os.path.realpath(xlsx_path))
+        self.assertEqual(datasets.resolve_dataset_path("laporan_2026.xlsx"), os.path.realpath(xlsx_path))
+
+        csv_assist = json.loads(kernel.assist("pd.read_csv('pel", len("pd.read_csv('pel"), request_id=13))
+        self.assertEqual(csv_assist["items"][0]["label"], "pelanggan.csv")
+        self.assertEqual(csv_assist["items"][0]["insert_text"], "pelanggan.csv'")
+        self.assertEqual(csv_assist["items"][0]["kind"], "file")
+
+        xlsx_quoted = "pd.read_excel('lap')"
+        xlsx_assist = json.loads(kernel.assist(xlsx_quoted, len("pd.read_excel('lap"), request_id=14))
+        self.assertEqual(xlsx_assist["items"][0]["label"], "laporan_2026.xlsx")
+        self.assertEqual(xlsx_assist["items"][0]["insert_text"], "laporan_2026.xlsx")
+
+        # Objek DataFrame tiruan tanpa memicu side-effect fungsi agar test lolos tanpa pandas sistem
+        df_setup = (
+            "class _FakeSeries:\n"
+            "    def __init__(self, vals):\n"
+            "        self.iloc = vals\n"
+            "    def __getitem__(self, idx):\n"
+            "        return self.iloc[idx]\n"
+            "class _FakeDF:\n"
+            "    columns = ['Produk', 'Total Harga', 'Qty']\n"
+            "    dtypes = {'Produk': 'object', 'Total Harga': 'int64', 'Qty': 'int64'}\n"
+            "    iloc = True\n"
+            "    _data = {'Produk': _FakeSeries(['Kopi', 'Teh']), 'Total Harga': _FakeSeries([45000, 30000]), 'Qty': _FakeSeries([3, 2])}\n"
+            "    def __getitem__(self, k):\n"
+            "        return self._data[k]\n"
+            "df = _FakeDF()\n"
+        )
+        setup_ok = json.loads(kernel.run_cell("c_df", df_setup))
+        self.assertTrue(setup_ok["ok"])
+
+        bracket_code = "df['Pr']"
+        bracket_assist = json.loads(kernel.assist(bracket_code, len("df['Pr"), request_id=15))
+        top_col = bracket_assist["items"][0]
+        self.assertEqual(top_col["label"], "Produk")
+        self.assertEqual(top_col["insert_text"], "Produk")
+        self.assertEqual(top_col["kind"], "col")
+        self.assertIn("object", top_col["detail"])
+        self.assertIn("Kopi", top_col["detail"])
+
+        sns_code = "sns.barplot(data=df, x='To"
+        sns_assist = json.loads(kernel.assist(sns_code, len(sns_code), request_id=16))
+        self.assertEqual(sns_assist["items"][0]["label"], "Total Harga")
+        self.assertEqual(sns_assist["items"][0]["insert_text"], "Total Harga'")
+        self.assertIn("45000", sns_assist["items"][0]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

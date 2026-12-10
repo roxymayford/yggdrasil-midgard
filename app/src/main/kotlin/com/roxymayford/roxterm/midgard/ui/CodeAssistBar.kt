@@ -162,6 +162,8 @@ fun CodeAssistBar(
         }
 
         if (suggestions.isNotEmpty()) {
+            val primaryGhost = assistState.ghostSuggestion
+            val hasGhost = assistState.ghostText.isNotEmpty() && primaryGhost != null
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -169,9 +171,11 @@ fun CodeAssistBar(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                for (item in suggestions) {
+                suggestions.forEachIndexed { idx, item ->
+                    val isGhostChip = hasGhost && idx == 0 && item == primaryGhost
                     SuggestionChip(
                         item = item,
+                        isPrimaryGhost = isGhostChip,
                         onClick = { onSelectSuggestion(item) }
                     )
                 }
@@ -183,6 +187,7 @@ fun CodeAssistBar(
 @Composable
 private fun SuggestionChip(
     item: CodeAssistSuggestion,
+    isPrimaryGhost: Boolean = false,
     onClick: () -> Unit
 ) {
     val (tagText, tagColor) = when (item.kind) {
@@ -190,16 +195,20 @@ private fun SuggestionChip(
         "fn" -> "FN" to GrowtopiaTealTrim
         "cls" -> "CLS" to RoxStatusApproval
         "col" -> "COL" to MidgardLeafBright
+        "file" -> "FILE" to GrowtopiaGoldBorder
         "param" -> "ARG" to MidgardLeafBright
         "kw" -> "KW" to RoxTextSecondary
         else -> "VAR" to RoxTextPrimary
     }
 
+    val chipBg = if (isPrimaryGhost) MidgardForestDeep.copy(alpha = 0.72f) else Color(0xFF1A202E)
+    val chipBorder = if (isPrimaryGhost) MidgardLeafBright else tagColor.copy(alpha = 0.5f)
+
     Surface(
         onClick = onClick,
-        color = Color(0xFF1A202E),
+        color = chipBg,
         shape = RoundedCornerShape(6.dp),
-        border = BorderStroke(1.dp, tagColor.copy(alpha = 0.5f))
+        border = BorderStroke(1.dp, chipBorder)
     ) {
         Row(
             modifier = Modifier.padding(PaddingValues(horizontal = 8.dp, vertical = 5.dp)),
@@ -222,8 +231,9 @@ private fun SuggestionChip(
                 maxLines = 1
             )
             if (item.detail.isNotBlank()) {
-                val shortDetail = if (item.detail.length > 26) {
-                    item.detail.take(23) + "..."
+                val maxLen = if (item.kind == "col" || item.kind == "file") 34 else 26
+                val shortDetail = if (item.detail.length > maxLen) {
+                    item.detail.take(maxLen - 3) + "..."
                 } else {
                     item.detail
                 }
@@ -233,6 +243,15 @@ private fun SuggestionChip(
                     fontFamily = FontFamily.SansSerif,
                     fontSize = 10.sp,
                     maxLines = 1
+                )
+            }
+            if (isPrimaryGhost) {
+                Text(
+                    text = "↵",
+                    color = MidgardLeafBright,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
         }

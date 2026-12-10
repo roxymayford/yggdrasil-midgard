@@ -1,5 +1,6 @@
 package com.roxymayford.roxterm.midgard.ui
 
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -69,5 +70,36 @@ class CodeEditorLogicTest {
         assertTrue(tokens.any { it.kind == PythonTokenKind.STRING && code.substring(it.start, it.endExclusive) == "\"for 123\"" })
         assertTrue(tokens.any { it.kind == PythonTokenKind.BUILTIN && code.substring(it.start, it.endExclusive) == "len" })
         assertTrue(tokens.any { it.kind == PythonTokenKind.NUMBER && code.substring(it.start, it.endExclusive) == "42" })
+    }
+
+    @Test
+    fun `PythonSyntaxVisualTransformation renders ghost text and preserves monotonic OffsetMapping`() {
+        val raw = "df['sep']"
+        val ghostText = "al_length"
+        val ghostOffset = 7
+        val transformed = PythonSyntaxVisualTransformation(
+            ghostText = ghostText,
+            ghostOffset = ghostOffset
+        ).filter(AnnotatedString(raw))
+
+        assertEquals("df['sepal_length']", transformed.text.text)
+
+        var prevTransformed = -1
+        for (i in 0..raw.length) {
+            val mapped = transformed.offsetMapping.originalToTransformed(i)
+            assertTrue(mapped in 0..transformed.text.length)
+            assertTrue(mapped >= prevTransformed)
+            prevTransformed = mapped
+        }
+        assertEquals(ghostOffset, transformed.offsetMapping.originalToTransformed(ghostOffset))
+
+        var prevOriginal = -1
+        for (j in 0..transformed.text.length) {
+            val orig = transformed.offsetMapping.transformedToOriginal(j)
+            assertTrue(orig in 0..raw.length)
+            assertTrue(orig >= prevOriginal)
+            prevOriginal = orig
+        }
+        assertEquals(ghostOffset, transformed.offsetMapping.transformedToOriginal(ghostOffset + ghostText.length))
     }
 }

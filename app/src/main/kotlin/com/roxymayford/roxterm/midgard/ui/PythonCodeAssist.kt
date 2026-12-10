@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import com.roxymayford.roxterm.midgard.kernel.KernelAssistResponse
+import com.roxymayford.roxterm.midgard.notebook.LocalDatasetSchema
 
 /**
  * Satu rekomendasi pelengkapan kode (*autocomplete*) pada editor notebook Midgard.
@@ -50,7 +51,9 @@ data class SignatureGuide(
 data class CodeAssistState(
     val suggestions: List<CodeAssistSuggestion> = emptyList(),
     val signature: SignatureGuide? = null,
-    val source: String = "static"
+    val source: String = "static",
+    val ghostText: String = "",
+    val ghostSuggestion: CodeAssistSuggestion? = null
 )
 
 private data class CuratedEntry(
@@ -70,6 +73,27 @@ private data class CallContext(
     val commaCount: Int,
     val argSlice: String,
     val lastArgStart: Int
+)
+
+private data class BracketFrame(
+    val ch: Char,
+    val openPos: Int,
+    var commas: Int,
+    var lastArgStart: Int
+)
+
+private data class ScanSnapshot(
+    val stack: List<BracketFrame>,
+    val activeQuote: Char?,
+    val quoteOpenPos: Int,
+    val quoteContentStart: Int,
+    val inComment: Boolean
+)
+
+private data class ColumnCandidate(
+    val name: String,
+    val samples: List<String>,
+    val fileName: String
 )
 
 /**
@@ -97,6 +121,34 @@ object PythonCodeAssistEngine {
     private val paramAssignedRegex = Regex("""^\s*([A-Za-z_]\w*)\s*=""")
     private val defOrClassRegex = Regex("""^\s*(?:def|class)\s+([A-Za-z_]\w*)""")
     private val assignRegex = Regex("""^\s*([A-Za-z_]\w*)\s*=\s*(.+)$""")
+    private val firstStringArgRegex = Regex("""\(\s*['"]([^'"]+)['"]""")
+    private val dfPassthroughRegex = Regex(
+        """^([A-Za-z_]\w*)(?:\s*\[|\s*\.\s*(?:copy|dropna|fillna|head|tail|sort_values|reset_index|query|assign|loc|iloc)\b)"""
+    )
+    private val pythonIdentRegex = Regex("""^[A-Za-z_][A-Za-z0-9_]*$""")
+    private val tailExprRegex = Regex("""([A-Za-z_][\w]*(?:\.[A-Za-z_]\w*)*)\s*$""")
+    private val kwAssignHeadRegex = Regex("""^\s*([A-Za-z_]\w*)\s*=\s*$""")
+    private val dataKwArgRegex = Regex("""\bdata\s*=\s*([A-Za-z_][\w.]*)""")
+    private val pythonKeywords = setOf(
+        "and", "as", "assert", "async", "await", "break", "class", "continue",
+        "def", "del", "elif", "else", "except", "False", "finally", "for",
+        "from", "global", "if", "import", "in", "is", "lambda", "None",
+        "nonlocal", "not", "or", "pass", "raise", "return", "True", "try",
+        "while", "with", "yield"
+    )
+    private val nonDataFrameHeads = setOf("np", "pd", "sns", "plt", "sp", "stats", "os", "json", "re", "math")
+    private val dataLoadCalls = setOf("read_csv", "read_excel", "load_dataset")
+    private val fileParamNames = setOf("filepath_or_buffer", "io", "name")
+    private val columnKwNames = setOf(
+        "columns", "usecols", "subset", "x", "y", "hue", "size", "style",
+        "col", "row", "by", "on", "left_on", "right_on", "index",
+        "values", "vars", "id_vars", "value_vars", "target"
+    )
+    private val firstArgColumnMethods = setOf(
+        "groupby", "sort_values", "drop", "set_index",
+        "value_counts", "nlargest", "nsmallest", "pivot_table", "melt"
+    )
+    private val knownDataFrameNames = setOf("df", "data", "train", "test", "iris", "tips", "penguins")
 
     private val defaultAliases = mapOf(
         "np" to "numpy",
@@ -158,7 +210,8 @@ object PythonCodeAssistEngine {
     fun analyze(
         code: String,
         cursor: Int,
-        notebookCellsCode: List<String> = emptyList()
+        notebookCellsCode: List<String> = emptyList(),
+        datasetSchemas: List<LocalDatasetSchema> = emptyList()
     ): CodeAssistState {
         val clampedCursor = cursor.coerceIn(0, code.length)
         val before = code.substring(0, clampedCursor)
@@ -183,7 +236,7 @@ object PythonCodeAssistEngine {
                         allowCallParens = false
                     )
                 }
-            return CodeAssistState(suggestions = entries, signature = null, source = "static")
+            return buildAssistState(code, clampedCursor, entries, signature = null, source = "static")
         }
 
         val fromDotMatch = fromModuleDotRegex.matchEntire(currentLine)
@@ -203,7 +256,7 @@ object PythonCodeAssistEngine {
                         allowCallParens = false
                     )
                 }
-            return CodeAssistState(suggestions = entries, signature = null, source = "static")
+            return buildAssistState(code, clampedCursor, entries, signature = null, source = "static")
         }
 
         val importMatch = importRegex.matchEntire(currentLine)
@@ -240,47 +293,108 @@ object PythonCodeAssistEngine {
                         )
                     }
             }
-            return CodeAssistState(suggestions = suggestions, signature = null, source = "static")
+            return buildAssistState(code, clampedCursor, suggestions, signature = null, source = "static")
         }
 
-        val callCtx = scanCallContext(code, clampedCursor)
+        val scan = scanEditorSnapshot(code, clampedCursor)
+        val callCtx = extractCallContext(code, clampedCursor, scan)
         val signatureGuide = callCtx?.let { ctx ->
             buildSignatureGuide(ctx = ctx, cursor = clampedCursor, parsed = parsed)
         }
 
-        val dotMatch = dotAttrRegex.find(before)
+        val fileSuggestions = tryBuildFileSuggestions(
+            code = code,
+            cursor = clampedCursor,
+            nextChar = nextChar,
+            scan = scan,
+            datasetSchemas = datasetSchemas
+        )
+        if (fileSuggestions.isNotEmpty() || scan.activeQuote != null) {
+            val contextual = if (fileSuggestions.isNotEmpty()) {
+                fileSuggestions
+            } else {
+                tryBuildColumnSuggestions(
+                    code = code,
+                    cursor = clampedCursor,
+                    nextChar = nextChar,
+                    scan = scan,
+                    parsed = parsed,
+                    datasetSchemas = datasetSchemas
+                )
+            }
+            if (contextual.isNotEmpty() || scan.activeQuote != null) {
+                return buildAssistState(
+                    code = code,
+                    cursor = clampedCursor,
+                    suggestions = contextual.take(MAX_SUGGESTIONS),
+                    signature = signatureGuide,
+                    source = "static"
+                )
+            }
+        }
+
+        val dotMatch = if (!scan.inComment) dotAttrRegex.find(before) else null
         if (dotMatch != null) {
             val expr = dotMatch.groupValues[1]
             val partial = dotMatch.groupValues[2]
             val replaceStart = clampedCursor - partial.length
-            val entries = resolveStaticDotMembers(expr = expr, partial = partial, parsed = parsed)
-                .take(MAX_SUGGESTIONS)
-                .map { toSuggestion(it, replaceStart, clampedCursor, nextChar = nextChar) }
-            return CodeAssistState(
-                suggestions = entries,
+            val colEntries = resolveDotDatasetColumnEntries(
+                expr = expr,
+                partial = partial,
+                parsed = parsed,
+                datasetSchemas = datasetSchemas
+            )
+            val memberEntries = resolveStaticDotMembers(expr = expr, partial = partial, parsed = parsed)
+            val seenNames = HashSet<String>()
+            val combined = buildList {
+                for (entry in colEntries + memberEntries) {
+                    if (seenNames.add(entry.name)) {
+                        add(toSuggestion(entry, replaceStart, clampedCursor, nextChar = nextChar))
+                    }
+                    if (size >= MAX_SUGGESTIONS) break
+                }
+            }
+            return buildAssistState(
+                code = code,
+                cursor = clampedCursor,
+                suggestions = combined,
                 signature = signatureGuide,
                 source = "static"
             )
         }
 
+        val unquotedCols = tryBuildColumnSuggestions(
+            code = code,
+            cursor = clampedCursor,
+            nextChar = nextChar,
+            scan = scan,
+            parsed = parsed,
+            datasetSchemas = datasetSchemas
+        )
+
         val collected = mutableListOf<CodeAssistSuggestion>()
-        var replaceStart = clampedCursor
+        if (unquotedCols.isNotEmpty()) {
+            collected.addAll(unquotedCols)
+        }
+
         if (callCtx != null && signatureGuide != null) {
             val kwPrefixMatch = paramKwPrefixRegex.matchEntire(callCtx.argSlice)
             if (kwPrefixMatch != null) {
                 val kwPartial = kwPrefixMatch.groupValues[1]
-                replaceStart = clampedCursor - kwPartial.length
+                val kwReplaceStart = clampedCursor - kwPartial.length
+                val existingLabels = collected.mapTo(mutableSetOf()) { it.label }
                 for (param in signatureGuide.parameters) {
                     val clean = param.name.trimStart('*')
-                    if (!param.name.startsWith("*") && clean.startsWith(kwPartial)) {
+                    val label = "$clean="
+                    if (!param.name.startsWith("*") && clean.startsWith(kwPartial) && label !in existingLabels) {
                         val detail = param.defaultValue?.let { "default=$it" } ?: "required"
                         collected.add(
                             CodeAssistSuggestion(
-                                label = "$clean=",
-                                insertText = "$clean=",
+                                label = label,
+                                insertText = label,
                                 kind = "param",
                                 detail = detail,
-                                replaceStart = replaceStart,
+                                replaceStart = kwReplaceStart,
                                 replaceEnd = clampedCursor,
                                 cursorBack = 0
                             )
@@ -290,13 +404,10 @@ object PythonCodeAssistEngine {
             }
         }
 
-        val identMatch = identTailRegex.find(before)
+        val identMatch = if (!scan.inComment) identTailRegex.find(before) else null
         if (identMatch != null) {
             val partial = identMatch.groupValues[1]
             val identReplaceStart = clampedCursor - partial.length
-            if (collected.isEmpty()) {
-                replaceStart = identReplaceStart
-            }
             val seen = collected.mapTo(mutableSetOf()) { it.label }
 
             for (name in parsed.definedSymbols) {
@@ -339,10 +450,71 @@ object PythonCodeAssistEngine {
             }
         }
 
-        return CodeAssistState(
+        return buildAssistState(
+            code = code,
+            cursor = clampedCursor,
             suggestions = collected.take(MAX_SUGGESTIONS),
             signature = signatureGuide,
             source = "static"
+        )
+    }
+
+    /**
+     * Menghitung preview inline *ghost-text* dari saran teratas yang melengkapi teks sebelum kursor.
+     */
+    fun computeGhostCompletion(
+        code: String,
+        cursor: Int,
+        suggestions: List<CodeAssistSuggestion>
+    ): Pair<String, CodeAssistSuggestion?> {
+        val clamped = cursor.coerceIn(0, code.length)
+        val top = suggestions.firstOrNull() ?: return "" to null
+        if (top.replaceStart !in 0..clamped || top.replaceEnd != clamped) {
+            return "" to null
+        }
+        if (clamped < code.length) {
+            val next = code[clamped]
+            val safeNext = next.isWhitespace() ||
+                next == ')' ||
+                next == ']' ||
+                next == '}' ||
+                next == ',' ||
+                next == '\'' ||
+                next == '"' ||
+                next == ':' ||
+                next == ';'
+            if (!safeNext) {
+                return "" to null
+            }
+        }
+        val typed = code.substring(top.replaceStart, clamped)
+        val suffix = when {
+            top.insertText.startsWith(typed) -> top.insertText.substring(typed.length)
+            typed.isNotEmpty() && top.insertText.startsWith(typed, ignoreCase = true) -> {
+                top.insertText.substring(typed.length)
+            }
+            else -> ""
+        }
+        if (suffix.isEmpty() || '\n' in suffix) {
+            return "" to null
+        }
+        return suffix to top
+    }
+
+    private fun buildAssistState(
+        code: String,
+        cursor: Int,
+        suggestions: List<CodeAssistSuggestion>,
+        signature: SignatureGuide?,
+        source: String
+    ): CodeAssistState {
+        val (ghostText, ghostSuggestion) = computeGhostCompletion(code, cursor, suggestions)
+        return CodeAssistState(
+            suggestions = suggestions,
+            signature = signature,
+            source = source,
+            ghostText = ghostText,
+            ghostSuggestion = ghostSuggestion
         )
     }
 
@@ -360,12 +532,22 @@ object PythonCodeAssistEngine {
         val replaceStart = kernelResponse.replaceStart.coerceIn(0, clampedCursor)
         val replaceEnd = kernelResponse.replaceEnd.coerceIn(replaceStart, clampedCursor)
 
+        val staticByLabel = staticState.suggestions.associateBy { it.label }
         val liveSuggestions = kernelResponse.items.map { item ->
+            val staticDetail = staticByLabel[item.label]?.detail.orEmpty()
+            val mergedDetail = if (item.kind == "file" &&
+                staticDetail.contains(" kol:") &&
+                !item.detail.contains(" kol:")
+            ) {
+                staticDetail
+            } else {
+                item.detail
+            }
             CodeAssistSuggestion(
                 label = item.label,
                 insertText = item.insertText,
                 kind = item.kind,
-                detail = item.detail,
+                detail = mergedDetail,
                 replaceStart = replaceStart,
                 replaceEnd = replaceEnd,
                 cursorBack = item.cursorBack
@@ -400,10 +582,17 @@ object PythonCodeAssistEngine {
             )
         } ?: staticState.signature
 
-        return CodeAssistState(
+        val mergedSource = if (liveSuggestions.isNotEmpty() || kernelResponse.signature != null) {
+            "kernel+static"
+        } else {
+            staticState.source
+        }
+        return buildAssistState(
+            code = code,
+            cursor = clampedCursor,
             suggestions = mergedSuggestions,
             signature = mergedSignature,
-            source = if (liveSuggestions.isNotEmpty() || kernelResponse.signature != null) "kernel+static" else staticState.source
+            source = mergedSource
         )
     }
 
@@ -427,7 +616,17 @@ object PythonCodeAssistEngine {
         }
 
         val updatedText = text.substring(0, start) + insertion + trailing
-        val nextCursor = (start + insertion.length - back).coerceIn(0, updatedText.length)
+        var nextCursor = (start + insertion.length - back).coerceIn(0, updatedText.length)
+        if ((suggestion.kind == "col" || suggestion.kind == "file") &&
+            back == 0 &&
+            start > 0 &&
+            (text[start - 1] == '\'' || text[start - 1] == '"')
+        ) {
+            val openQuote = text[start - 1]
+            if (!insertion.endsWith(openQuote) && trailing.startsWith(openQuote)) {
+                nextCursor = (nextCursor + 1).coerceIn(0, updatedText.length)
+            }
+        }
         return TextFieldValue(
             text = updatedText,
             selection = TextRange(nextCursor)
@@ -583,11 +782,383 @@ object PythonCodeAssistEngine {
         }
     }
 
+    private fun resolveDotDatasetColumnEntries(
+        expr: String,
+        partial: String,
+        parsed: ParsedCellMeta,
+        datasetSchemas: List<LocalDatasetSchema>
+    ): List<CuratedEntry> {
+        if (datasetSchemas.isEmpty()) return emptyList()
+        val head = expr.substringBefore('.').lowercase()
+        if (head in nonDataFrameHeads) return emptyList()
+        val isKnownDf = head in parsed.dataFrameVars ||
+            head in parsed.dfFileBindings ||
+            head in knownDataFrameNames
+        if (!isKnownDf) return emptyList()
+
+        val targetSchemas = resolveSchemasForHint(expr, parsed, datasetSchemas)
+        val seen = HashSet<String>()
+        val results = mutableListOf<CuratedEntry>()
+        for (schema in targetSchemas) {
+            for (col in schema.columns) {
+                if (pythonIdentRegex.matches(col.name) &&
+                    col.name.startsWith(partial, ignoreCase = true) &&
+                    seen.add(col.name)
+                ) {
+                    results.add(
+                        CuratedEntry(
+                            name = col.name,
+                            kind = "col",
+                            detail = formatColumnDetail(col.sampleValues, schema.fileName)
+                        )
+                    )
+                }
+            }
+        }
+        return results
+    }
+
+    private fun tryBuildFileSuggestions(
+        code: String,
+        cursor: Int,
+        nextChar: String,
+        scan: ScanSnapshot,
+        datasetSchemas: List<LocalDatasetSchema>
+    ): List<CodeAssistSuggestion> {
+        if (scan.inComment || datasetSchemas.isEmpty()) return emptyList()
+        val top = scan.stack.lastOrNull() ?: return emptyList()
+        if (top.ch != '(') return emptyList()
+
+        val prefixBeforeParen = code.substring(0, top.openPos)
+        val callableMatch = callableBeforeParenRegex.find(prefixBeforeParen) ?: return emptyList()
+        val methodName = callableMatch.groupValues[1].substringAfterLast('.')
+        if (methodName !in dataLoadCalls) return emptyList()
+
+        val quoteChar = scan.activeQuote
+        val argPrefix = if (quoteChar != null) {
+            if (scan.quoteOpenPos < top.lastArgStart) return emptyList()
+            code.substring(top.lastArgStart, scan.quoteOpenPos).trim()
+        } else {
+            code.substring(top.lastArgStart, cursor).trim()
+        }
+
+        val isFileArg = if (argPrefix.isEmpty()) {
+            top.commas == 0
+        } else {
+            kwAssignHeadRegex.matchEntire(argPrefix)?.groupValues?.getOrNull(1) in fileParamNames
+        }
+        if (!isFileArg) return emptyList()
+
+        val typed = if (quoteChar != null) code.substring(scan.quoteContentStart, cursor) else ""
+        val replaceStart = if (quoteChar != null) scan.quoteContentStart else cursor
+
+        val filteredSchemas = when (methodName) {
+            "read_csv" -> datasetSchemas.filter { it.extension == "csv" }
+            "read_excel" -> datasetSchemas.filter { it.extension == "xlsx" || it.extension == "xls" }
+            else -> datasetSchemas
+        }
+
+        val scored = filteredSchemas.mapNotNull { schema ->
+            val value = if (methodName == "load_dataset") schema.stem else schema.fileName
+            val rank = matchRank(value, typed)
+            if (rank < 0) null else Triple(rank, schema, value)
+        }.sortedWith(compareBy<Triple<Int, LocalDatasetSchema, String>> { it.first }.thenBy { it.third.lowercase() })
+
+        val seen = HashSet<String>()
+        return scored.mapNotNull { (_, schema, value) ->
+            if (!seen.add(value)) return@mapNotNull null
+            buildQuotedOrRawSuggestion(
+                label = value,
+                rawValue = value,
+                kind = "file",
+                detail = formatFileDetail(schema),
+                quoteChar = quoteChar,
+                nextChar = nextChar,
+                replaceStart = replaceStart,
+                replaceEnd = cursor
+            )
+        }
+    }
+
+    private fun tryBuildColumnSuggestions(
+        code: String,
+        cursor: Int,
+        nextChar: String,
+        scan: ScanSnapshot,
+        parsed: ParsedCellMeta,
+        datasetSchemas: List<LocalDatasetSchema>
+    ): List<CodeAssistSuggestion> {
+        if (scan.inComment || datasetSchemas.isEmpty()) return emptyList()
+        val stack = scan.stack
+        if (stack.isEmpty()) return emptyList()
+
+        val quoteChar = scan.activeQuote
+        val typed = if (quoteChar != null) code.substring(scan.quoteContentStart, cursor) else ""
+        val replaceStart = if (quoteChar != null) scan.quoteContentStart else cursor
+        val argCheckPos = if (quoteChar != null) scan.quoteOpenPos else cursor
+
+        val top = stack.last()
+        val (isColCtx, targetHint) = resolveColumnContextFromStack(
+            code = code,
+            stack = stack,
+            topIndex = stack.lastIndex,
+            argCheckPos = argCheckPos,
+            hasQuote = quoteChar != null,
+            parsed = parsed
+        )
+        if (!isColCtx) return emptyList()
+
+        if (quoteChar != null && top.lastArgStart <= scan.quoteOpenPos) {
+            val betweenCommaAndQuote = code.substring(top.lastArgStart, scan.quoteOpenPos).trim()
+            val validQuoteLead = betweenCommaAndQuote.isEmpty() ||
+                betweenCommaAndQuote.endsWith("=") ||
+                betweenCommaAndQuote.endsWith(":")
+            if (!validQuoteLead) return emptyList()
+        }
+
+        val targetSchemas = resolveSchemasForHint(targetHint, parsed, datasetSchemas)
+        val candidates = mutableListOf<Triple<Int, ColumnCandidate, String>>()
+        val seenCols = HashSet<String>()
+        for (schema in targetSchemas) {
+            for (col in schema.columns) {
+                if (!seenCols.add(col.name)) continue
+                val rank = matchRank(col.name, typed)
+                if (rank >= 0) {
+                    candidates.add(
+                        Triple(
+                            rank,
+                            ColumnCandidate(col.name, col.sampleValues, schema.fileName),
+                            col.name
+                        )
+                    )
+                }
+            }
+        }
+
+        return candidates
+            .sortedWith(compareBy<Triple<Int, ColumnCandidate, String>> { it.first }.thenBy { it.third.lowercase() })
+            .take(MAX_SUGGESTIONS)
+            .map { (_, colInfo, _) ->
+                buildQuotedOrRawSuggestion(
+                    label = colInfo.name,
+                    rawValue = colInfo.name,
+                    kind = "col",
+                    detail = formatColumnDetail(colInfo.samples, colInfo.fileName),
+                    quoteChar = quoteChar,
+                    nextChar = nextChar,
+                    replaceStart = replaceStart,
+                    replaceEnd = cursor
+                )
+            }
+    }
+
+    private fun resolveColumnContextFromStack(
+        code: String,
+        stack: List<BracketFrame>,
+        topIndex: Int,
+        argCheckPos: Int,
+        hasQuote: Boolean,
+        parsed: ParsedCellMeta
+    ): Pair<Boolean, String?> {
+        val top = stack[topIndex]
+        if (top.ch == '[') {
+            if (!hasQuote) {
+                val slice = code.substring(top.lastArgStart, argCheckPos)
+                if (slice.isNotBlank()) return false to null
+            }
+            var baseBracketIdx = topIndex
+            while (baseBracketIdx > 0 && stack[baseBracketIdx - 1].ch == '[') {
+                val prevEnd = stack[baseBracketIdx].openPos
+                val prevStart = stack[baseBracketIdx - 1].lastArgStart
+                if (code.substring(prevStart, prevEnd).isBlank()) {
+                    baseBracketIdx--
+                } else {
+                    break
+                }
+            }
+            val baseBracket = stack[baseBracketIdx]
+            val beforeBracket = code.substring(0, baseBracket.openPos)
+            val tailExpr = tailExprRegex.find(beforeBracket)?.groupValues?.getOrNull(1)
+            if (tailExpr != null) {
+                val head = tailExpr.substringBefore('.')
+                val lowerHead = head.lowercase()
+                if (head !in pythonKeywords && lowerHead !in nonDataFrameHeads) {
+                    val isExplicitDf = lowerHead in parsed.dataFrameVars ||
+                        lowerHead in parsed.dfFileBindings ||
+                        lowerHead in knownDataFrameNames ||
+                        tailExpr.endsWith(".loc")
+                    if (isExplicitDf || hasQuote) {
+                        val cleanedHint = if (tailExpr.endsWith(".loc") || tailExpr.endsWith(".iloc")) {
+                            tailExpr.substringBeforeLast('.')
+                        } else {
+                            tailExpr
+                        }
+                        return true to cleanedHint
+                    }
+                }
+            }
+            if (baseBracketIdx > 0 && stack[baseBracketIdx - 1].ch == '(') {
+                return resolveColumnContextFromCallFrame(
+                    code = code,
+                    callFrame = stack[baseBracketIdx - 1],
+                    argCheckPos = baseBracket.openPos,
+                    hasQuote = hasQuote,
+                    parsed = parsed
+                )
+            }
+            return false to null
+        }
+
+        if (top.ch == '(') {
+            return resolveColumnContextFromCallFrame(
+                code = code,
+                callFrame = top,
+                argCheckPos = argCheckPos,
+                hasQuote = hasQuote,
+                parsed = parsed
+            )
+        }
+        return false to null
+    }
+
+    private fun resolveColumnContextFromCallFrame(
+        code: String,
+        callFrame: BracketFrame,
+        argCheckPos: Int,
+        hasQuote: Boolean,
+        parsed: ParsedCellMeta
+    ): Pair<Boolean, String?> {
+        val beforeParen = code.substring(0, callFrame.openPos)
+        val callableName = callableBeforeParenRegex.find(beforeParen)?.groupValues?.getOrNull(1)
+            ?: return false to null
+        val beforeCallable = beforeParen.substring(0, beforeParen.length - callableName.length).trimEnd()
+        if (beforeCallable.endsWith("def") || beforeCallable.endsWith("class")) {
+            return false to null
+        }
+
+        val argPrefix = code.substring(callFrame.lastArgStart, argCheckPos)
+        val kwMatch = kwAssignHeadRegex.matchEntire(argPrefix)
+        val methodName = callableName.substringAfterLast('.')
+        val receiver = if ('.' in callableName) callableName.substringBeforeLast('.') else null
+        val callBodyUntilCursor = code.substring(callFrame.openPos + 1, argCheckPos)
+
+        if (kwMatch != null) {
+            val kwName = kwMatch.groupValues[1]
+            if (kwName in columnKwNames) {
+                val hint = resolveHintFromCall(methodName, receiver, callBodyUntilCursor, parsed)
+                return true to hint
+            }
+            return false to null
+        }
+
+        if (callFrame.commas == 0 && argPrefix.isBlank() && methodName in firstArgColumnMethods) {
+            val hint = resolveHintFromCall(methodName, receiver, callBodyUntilCursor, parsed)
+            return true to hint
+        }
+
+        // Untuk bracket `[` langsung setelah `(`: mis. `usecols=['...` atau `df.groupby(['...` sudah ditangani di atas,
+        // kecuali bila `argPrefix` tidak kosong dan berakhir `:`, bukan kolom.
+        if (hasQuote && callFrame.commas == 0 && argPrefix.trim().isEmpty() && methodName in firstArgColumnMethods) {
+            val hint = resolveHintFromCall(methodName, receiver, callBodyUntilCursor, parsed)
+            return true to hint
+        }
+
+        return false to null
+    }
+
+    private fun resolveHintFromCall(
+        methodName: String,
+        receiver: String?,
+        callBodyUntilCursor: String,
+        parsed: ParsedCellMeta
+    ): String? {
+        dataKwArgRegex.find(callBodyUntilCursor)?.groupValues?.getOrNull(1)?.let { return it }
+        if (methodName in dataLoadCalls) {
+            val wrapped = "($callBodyUntilCursor)"
+            firstStringArgRegex.find(wrapped)?.groupValues?.getOrNull(1)?.let { return it }
+        }
+        val recvHead = receiver?.substringBefore('.')?.lowercase()
+        if (recvHead != null && (recvHead in parsed.dfFileBindings || recvHead in parsed.dataFrameVars || recvHead in knownDataFrameNames)) {
+            return receiver
+        }
+        return null
+    }
+
+    private fun resolveSchemasForHint(
+        hint: String?,
+        parsed: ParsedCellMeta,
+        datasetSchemas: List<LocalDatasetSchema>
+    ): List<LocalDatasetSchema> {
+        if (datasetSchemas.isEmpty()) return emptyList()
+        if (hint.isNullOrBlank()) return datasetSchemas
+
+        val headKey = hint.substringBefore('.').lowercase()
+        val fileRef = parsed.dfFileBindings[headKey] ?: hint
+        val normalizedRef = fileRef.substringAfterLast('/').substringAfterLast('\\').trim().lowercase()
+        val matched = datasetSchemas.filter { schema ->
+            schema.fileName.lowercase() == normalizedRef || schema.stem.lowercase() == normalizedRef
+        }
+        return if (matched.isNotEmpty()) matched else datasetSchemas
+    }
+
+    private fun buildQuotedOrRawSuggestion(
+        label: String,
+        rawValue: String,
+        kind: String,
+        detail: String,
+        quoteChar: Char?,
+        nextChar: String,
+        replaceStart: Int,
+        replaceEnd: Int
+    ): CodeAssistSuggestion {
+        val insertText = if (quoteChar != null) {
+            val quoteStr = quoteChar.toString()
+            if (nextChar == quoteStr) rawValue else "$rawValue$quoteStr"
+        } else {
+            "'$rawValue'"
+        }
+        return CodeAssistSuggestion(
+            label = label,
+            insertText = insertText,
+            kind = kind,
+            detail = detail,
+            replaceStart = replaceStart,
+            replaceEnd = replaceEnd,
+            cursorBack = 0
+        )
+    }
+
+    private fun matchRank(candidate: String, typed: String): Int {
+        if (typed.isEmpty()) return 0
+        if (candidate.startsWith(typed)) return 0
+        if (candidate.startsWith(typed, ignoreCase = true)) return 1
+        if (candidate.contains(typed, ignoreCase = true)) return 2
+        return -1
+    }
+
+    private fun formatFileDetail(schema: LocalDatasetSchema): String {
+        if (schema.columns.isEmpty()) {
+            return "berkas ${schema.extension.uppercase()}"
+        }
+        val previewCols = schema.columns.take(3).joinToString(", ") { it.name }
+        val ellipsis = if (schema.columns.size > 3) "..." else ""
+        return "${schema.columns.size} kol: $previewCols$ellipsis"
+    }
+
+    private fun formatColumnDetail(samples: List<String>, fileName: String): String {
+        return if (samples.isNotEmpty()) {
+            "${samples.joinToString(", ")} • $fileName"
+        } else {
+            "kolom $fileName"
+        }
+    }
+
     private data class ParsedCellMeta(
         val aliases: Map<String, String>,
         val definedSymbols: Set<String>,
         val symbolKinds: Map<String, String>,
         val dataFrameVars: Set<String>,
+        val dfFileBindings: Map<String, String>,
         val estimatorVars: Set<String>
     )
 
@@ -596,6 +1167,7 @@ object PythonCodeAssistEngine {
         val defined = linkedSetOf<String>()
         val kinds = mutableMapOf<String, String>()
         val dfVars = mutableSetOf<String>()
+        val dfFileBindings = mutableMapOf<String, String>()
         val estVars = mutableSetOf<String>()
 
         for (cellCode in cells) {
@@ -650,34 +1222,44 @@ object PythonCodeAssistEngine {
                         val rhs = m.groupValues[2]
                         defined.add(varName)
                         kinds.putIfAbsent(varName, "var")
-                        if ("read_csv" in rhs || "DataFrame" in rhs || "load_dataset" in rhs) {
-                            dfVars.add(varName.lowercase())
+                        val lowerVar = varName.lowercase()
+                        if ("read_csv" in rhs || "read_excel" in rhs || "DataFrame" in rhs || "load_dataset" in rhs) {
+                            dfVars.add(lowerVar)
+                            if ("read_csv" in rhs || "read_excel" in rhs || "load_dataset" in rhs) {
+                                val fileArg = firstStringArgRegex.find(rhs)?.groupValues?.getOrNull(1)
+                                if (!fileArg.isNullOrBlank()) {
+                                    dfFileBindings[lowerVar] = fileArg
+                                }
+                            }
+                        } else {
+                            val passMatch = dfPassthroughRegex.find(rhs)
+                            val srcVar = passMatch?.groupValues?.getOrNull(1)?.lowercase()
+                            if (srcVar != null && srcVar in dfVars) {
+                                dfVars.add(lowerVar)
+                                dfFileBindings[srcVar]?.let { boundFile ->
+                                    dfFileBindings[lowerVar] = boundFile
+                                }
+                            }
                         }
                         if ("Classifier" in rhs || "Regressor" in rhs || "Scaler" in rhs ||
                             "KMeans" in rhs || "PCA" in rhs || "Regression" in rhs
                         ) {
-                            estVars.add(varName.lowercase())
+                            estVars.add(lowerVar)
                         }
                     }
                 }
             }
         }
-        return ParsedCellMeta(aliases, defined, kinds, dfVars, estVars)
+        return ParsedCellMeta(aliases, defined, kinds, dfVars, dfFileBindings, estVars)
     }
 
-    private fun scanCallContext(code: String, cursor: Int): CallContext? {
-        data class BracketFrame(
-            val ch: Char,
-            val openPos: Int,
-            var commas: Int,
-            var lastArgStart: Int
-        )
-
+    private fun scanEditorSnapshot(code: String, cursor: Int): ScanSnapshot {
         val stack = ArrayDeque<BracketFrame>()
         val limit = cursor.coerceIn(0, code.length)
         var i = 0
-        var inSingle = false
-        var inDouble = false
+        var activeQuote: Char? = null
+        var quoteOpenPos = -1
+        var quoteContentStart = -1
         var inTripleSingle = false
         var inTripleDouble = false
         var inComment = false
@@ -705,21 +1287,21 @@ object PythonCodeAssistEngine {
                         i++
                     }
                 }
-                inSingle -> {
+                activeQuote == '\'' -> {
                     when (ch) {
                         '\\' -> i += 2
                         '\'' -> {
-                            inSingle = false
+                            activeQuote = null
                             i++
                         }
                         else -> i++
                     }
                 }
-                inDouble -> {
+                activeQuote == '"' -> {
                     when (ch) {
                         '\\' -> i += 2
                         '"' -> {
-                            inDouble = false
+                            activeQuote = null
                             i++
                         }
                         else -> i++
@@ -737,12 +1319,10 @@ object PythonCodeAssistEngine {
                     inTripleDouble = true
                     i += 3
                 }
-                ch == '\'' -> {
-                    inSingle = true
-                    i++
-                }
-                ch == '"' -> {
-                    inDouble = true
+                ch == '\'' || ch == '"' -> {
+                    activeQuote = ch
+                    quoteOpenPos = i
+                    quoteContentStart = i + 1
                     i++
                 }
                 ch == '(' || ch == '[' || ch == '{' -> {
@@ -774,22 +1354,41 @@ object PythonCodeAssistEngine {
             }
         }
 
-        if (inSingle || inDouble || inTripleSingle || inTripleDouble || inComment) {
+        val normalizedQuote = if (inTripleSingle || inTripleDouble) null else activeQuote
+        return ScanSnapshot(
+            stack = stack.toList(),
+            activeQuote = normalizedQuote,
+            quoteOpenPos = quoteOpenPos,
+            quoteContentStart = quoteContentStart,
+            inComment = inComment || inTripleSingle || inTripleDouble
+        )
+    }
+
+    private fun extractCallContext(
+        code: String,
+        cursor: Int,
+        scan: ScanSnapshot
+    ): CallContext? {
+        if (scan.inComment) {
             return null
         }
-        val top = stack.lastOrNull() ?: return null
-        if (top.ch != '(') return null
-
+        val limit = cursor.coerceIn(0, code.length)
+        val top = scan.stack.lastOrNull { it.ch == '(' } ?: return null
         val prefixBeforeParen = code.substring(0, top.openPos)
         val callableMatch = callableBeforeParenRegex.find(prefixBeforeParen) ?: return null
         val beforeCallable = prefixBeforeParen.substring(0, callableMatch.range.first).trimEnd()
         if (beforeCallable.endsWith("def") || beforeCallable.endsWith("class")) {
             return null
         }
+        val argEnd = if (scan.activeQuote != null && scan.quoteOpenPos >= top.lastArgStart) {
+            scan.quoteOpenPos
+        } else {
+            limit
+        }
         return CallContext(
             callableName = callableMatch.groupValues[1],
             commaCount = top.commas,
-            argSlice = code.substring(top.lastArgStart, limit),
+            argSlice = code.substring(top.lastArgStart, argEnd.coerceAtLeast(top.lastArgStart)),
             lastArgStart = top.lastArgStart
         )
     }
@@ -913,6 +1512,7 @@ object PythonCodeAssistEngine {
             ),
             "pandas" to listOf(
                 CuratedEntry("read_csv", "fn", "Baca file CSV menjadi DataFrame"),
+                CuratedEntry("read_excel", "fn", "Baca file Excel (.xlsx/.xls) -> DataFrame"),
                 CuratedEntry("DataFrame", "cls", "Buat tabel DataFrame baru"),
                 CuratedEntry("Series", "cls", "Buat array 1D berlabel"),
                 CuratedEntry("merge", "fn", "Gabung DataFrame berdasarkan kunci"),
@@ -1086,6 +1686,14 @@ object PythonCodeAssistEngine {
                 params = listOf(
                     "filepath_or_buffer" to null, "sep" to "','", "header" to "'infer'",
                     "names" to "None", "usecols" to "None", "nrows" to "None", "encoding" to "None"
+                )
+            ),
+            SignatureSpec(
+                canonicalName = "pandas.read_excel",
+                summary = "Read an Excel (.xlsx/.xls) file into a pandas DataFrame.",
+                params = listOf(
+                    "io" to null, "sheet_name" to "0", "header" to "0",
+                    "names" to "None", "usecols" to "None", "nrows" to "None", "dtype" to "None"
                 )
             ),
             SignatureSpec(

@@ -5,8 +5,8 @@
 <h1>Yggdrasil &amp; Midgard</h1>
 
 <p>
-  <strong>Two developer worlds inside one Android app:</strong>
-  a 2D pixel art SSH companion for persistent <code>tmux</code> sessions alongside a 100% offline Python scientific notebook.
+  <strong>Multiplatform developer suite across Android and Windows Desktop:</strong>
+  a 2D pixel art SSH control room for persistent <code>tmux</code> sessions alongside a 100% offline Python scientific notebook on Android.
 </p>
 
 <p>
@@ -14,7 +14,10 @@
     <img src="https://img.shields.io/github/v/release/roxymayford/yggdrasil-midgard?style=for-the-badge&label=Release&color=2E7D32" alt="Latest Release" />
   </a>
   <a href="https://github.com/roxymayford/yggdrasil-midgard/actions/workflows/android-ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/roxymayford/yggdrasil-midgard/android-ci.yml?branch=main&style=for-the-badge&label=CI" alt="Android CI Status" />
+    <img src="https://img.shields.io/github/actions/workflow/status/roxymayford/yggdrasil-midgard/android-ci.yml?branch=main&style=for-the-badge&label=Android%20CI" alt="Android CI Status" />
+  </a>
+  <a href="https://github.com/roxymayford/yggdrasil-midgard/actions/workflows/desktop-windows.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/roxymayford/yggdrasil-midgard/desktop-windows.yml?branch=main&style=for-the-badge&label=Windows%20CI" alt="Windows Desktop CI Status" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge&logo=opensourceinitiative&logoColor=white" alt="MIT License" />
@@ -23,10 +26,11 @@
 
 <p>
   <img src="https://img.shields.io/badge/Android-10%2B_(arm64)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 10+ arm64" />
+  <img src="https://img.shields.io/badge/Windows-10%2B_(x64)-0078D6?style=flat-square&logo=windows&logoColor=white" alt="Windows 10+ x64" />
   <img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" />
-  <img src="https://img.shields.io/badge/Jetpack_Compose-Material_3-4285F4?style=flat-square&logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/Rust-egui_%2B_russh-EA580C?style=flat-square&logo=rust&logoColor=white" alt="Rust Desktop" />
   <img src="https://img.shields.io/badge/Python-3.10_Offline-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10 Offline" />
-  <img src="https://img.shields.io/badge/Package_Version-v1.3.0-1F2937?style=flat-square" alt="Version 1.3.0" />
+  <img src="https://img.shields.io/badge/Release_Version-v1.3.1-1F2937?style=flat-square" alt="Version 1.3.1" />
 </p>
 
 <p>
@@ -34,7 +38,9 @@
   &nbsp;&middot;&nbsp;
   <a href="#architecture"><strong>Architecture</strong></a>
   &nbsp;&middot;&nbsp;
-  <a href="#yggdrasil"><strong>Yggdrasil</strong></a>
+  <a href="#yggdrasil"><strong>Yggdrasil Android</strong></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#desktop"><strong>Windows Desktop</strong></a>
   &nbsp;&middot;&nbsp;
   <a href="#midgard"><strong>Midgard</strong></a>
   &nbsp;&middot;&nbsp;
@@ -49,43 +55,42 @@
 
 <a id="overview"></a>
 
-## Two Realms, One Active Runtime
+## Two Realms Across Mobile and Desktop
 
-**Yggdrasil &amp; Midgard** opens at **Bifrost Gate**, an animated pixel art portal hub where you choose which realm to enter on launch (with an optional toggle to remember your last choice). Both realms share strict **single realm mutual exclusion** so mid range Android hardware never runs heavy SSH background services and a full CPython runtime at the same time.
+**Yggdrasil &amp; Midgard** pairs a persistent remote SSH control room with an offline mobile Python workspace. On Android, launch begins at **Bifrost Gate**, where you choose either **Yggdrasil** or **Midgard** under strict single realm mutual exclusion so memory hungry runtimes never compete. On Windows PC, **Yggdrasil Desktop** delivers native 60 FPS desktop speed with split pane workflows, keyboard and mouse navigation, and direct clipboard screenshot uploads.
 
 <table>
   <thead>
     <tr>
-      <th>Dimension</th>
-      <th>Yggdrasil Realm</th>
-      <th>Midgard Realm</th>
+      <th>Platform &amp; Realm</th>
+      <th>Primary Role</th>
+      <th>Execution Runtime</th>
+      <th>Network Requirement</th>
     </tr>
   </thead>
   <tbody>
     <tr>
-      <td><strong>Primary Role</strong></td>
+      <td><strong>Yggdrasil (Android)</strong></td>
       <td>Remote SSH client &amp; 2D pixel art <code>tmux</code> control room</td>
-      <td>100% offline Python <code>3.10</code> Jupyter style notebook</td>
-    </tr>
-    <tr>
-      <td><strong>Where Code Runs</strong></td>
-      <td>Your remote Linux server inside persistent <code>tmux</code> sessions</td>
-      <td>Locally on device inside isolated process <code>:midgard_kernel</code></td>
-    </tr>
-    <tr>
-      <td><strong>Network Requirement</strong></td>
+      <td>Remote Linux host inside persistent <code>tmux</code> sessions</td>
       <td>SSH over direct IP or Tailscale</td>
-      <td>Zero internet required</td>
     </tr>
     <tr>
-      <td><strong>Mutual Exclusion</strong></td>
-      <td>Activating SSH automatically shuts down <code>:midgard_kernel</code></td>
-      <td>Starting Midgard automatically disconnects active SSH tunnels</td>
+      <td><strong>Yggdrasil Desktop (Windows x64)</strong></td>
+      <td>Native desktop control room, split terminal, SFTP Inbox/Outbox, and Butler</td>
+      <td>Remote Linux host over native async SSH (<code>russh</code>) + local SQLite</td>
+      <td>SSH over direct IP or Tailscale</td>
+    </tr>
+    <tr>
+      <td><strong>Midgard (Android)</strong></td>
+      <td>100% offline Python <code>3.10</code> Jupyter style scientific notebook</td>
+      <td>Locally on device inside isolated process <code>:midgard_kernel</code></td>
+      <td>Zero internet required</td>
     </tr>
   </tbody>
 </table>
 
-> **Thin Window Design for Remote Work:** Yggdrasil never keeps remote shell state solely inside the phone UI. Long running builds, watchers, and shells live inside persistent `tmux` sessions on your Linux host, staying alive even if you lock your screen, drop mobile signal, or swipe the Android app away.
+> **Thin Window Design for Remote Work:** Neither mobile nor desktop keeps remote shell state solely inside the UI. Long running builds, watchers, and AI agent sessions live inside persistent `tmux` sessions on your Linux host, staying alive even if you close the app, lock your screen, or switch networks.
 
 <a id="architecture"></a>
 
@@ -93,9 +98,10 @@
 
 ```mermaid
 flowchart TD
-    Gate["Bifrost Gate Launcher"] ==> Coord["RealmExclusivityCoordinator"]
-    Coord ==>|Enter Remote Realm| Ygg["Yggdrasil Workspace"]
+    Gate["Bifrost Gate Launcher (Android)"] ==> Coord["RealmExclusivityCoordinator"]
+    Coord ==>|Enter Remote Realm| Ygg["Yggdrasil Android"]
     Coord ==>|Enter Offline Realm| Mid["Midgard Workspace"]
+    Win["Yggdrasil Desktop (Windows x64)"] ==>|Native Async SSH| SshWin["russh + russh_sftp"]
     Ygg ==> Ssh["SSHJ Transport and tmux PTY"]
     Ygg ==>|Stops Runtime| StopK["Shutdown :midgard_kernel"]
     Mid ==> Kernel["Chaquopy :midgard_kernel"]
@@ -104,19 +110,19 @@ flowchart TD
 
 <a id="yggdrasil"></a>
 
-## Yggdrasil: Remote SSH &amp; `tmux` Control Room
+## Yggdrasil: Android SSH &amp; `tmux` Control Room
 
 ### Interactive 2D Pixel Art `tmux` World
 * **Three Realms 60 FPS Platformer:** Explore Hell, Earth, and Heaven zones rendered from deterministic `32x32` tile maps and pixel art sprite sheets.
 * **Arcade &amp; Direct Touch Controls:** Move with customizable multitouch controls (directional pad, `JUMP`, `ACT`, and left handed mode toggle) or tap portals and characters directly on canvas.
-* **Live `tmux` Session Monitoring:** Each booth reflects a live `tmux` session on your host server, surfacing ANSI stripped pane output inside white comic speech bubbles, real time status shapes (`IDLE`, `WORKING`, `WAITING_APPROVAL`, `ERROR`, `OFFLINE`), quick command replies, and instant portal transitions into the attached shell.
+* **Live `tmux` Session Monitoring:** Each booth reflects a live `tmux` session on your host server, surfacing ANSI stripped pane output inside white comic speech bubbles, real time status shapes (`IDLE`, `WORKING`, `WAITING_APPROVAL`, `ERROR`), quick command replies, and instant portal transitions into the attached shell.
 
 ### Full Termux Terminal (`tmux attach`)
 * Integrates Termux `terminal-view` and `terminal-emulator` (`v0.118.3`) wired directly to an interactive SSH PTY channel.
 * Ships with a customizable Extra Keys toolbar (`Esc`, `Ctrl`, `Alt`, `Tab`, arrows, common symbols), pinch to zoom typography, scrollback history, and clipboard copy and paste.
 
 ### World Tree &amp; Nine Realms Git Explorer
-* **Nine Realms Overview:** Inspect Git repositories across your server alongside current branch, dirty file count, and ahead/behind indicators.
+* **Nine Realms Overview:** Inspect Git repositories across your server alongside current branch, dirty file count, and ahead or behind indicators.
 * **World Tree Visualization:** Render branches visually as an organic tree rooted at `main` with active branches extending upward.
 * **Remote Git Actions:** Trigger `Fetch`, `Pull`, `Push`, and `Clone` operations safely over your existing authenticated SSH channel.
 
@@ -126,13 +132,26 @@ flowchart TD
 * **Task &amp; Reminder Organizer:** Maintain local Room checklists, scheduled reminders, and daily briefing notifications anchored to your `tmux` workflows.
 * **Strong Cryptography &amp; Keepalive:** Supports Ed25519 and RSA keys stored in Android Keystore + Google Tink (`1.24.0`), Trust On First Use (TOFU) host key pinning, configurable 20 second keepalive heartbeats inside a persistent `specialUse` foreground service, optional WakeLock control, and seamless Tailscale support.
 
+<a id="desktop"></a>
+
+## Yggdrasil Desktop (Windows x64)
+
+Built natively in **Rust** (`eframe` / `egui` / `glow`) sharing the exact 2D sprite sheets, tile sets, and Growtopia visual styling of the Android client.
+
+* **Native 60 FPS Game &amp; Split View Terminal:** Walk and jump with keyboard (`WASD` / arrows / `Space`) or click any booth directly on canvas to jump straight into its interactive `vt100` SSH PTY terminal, alongside an adjustable Split View pane, Extra Keys bar, and responsive HUD.
+* **Crisp Modern Typography:** Renders UI menus, status pills, buttons, and terminal cells using **Plus Jakarta Sans** and **JetBrains Mono** with complete Unicode glyph fallbacks.
+* **Instant `Ctrl+V` Screenshot Upload:** Capture any screenshot (`Win+Shift+S` or Copy Image) and press `Ctrl+V` anywhere inside the app (or click **Tempel SS** inside Inbox) to save it temporarily as PNG and queue it directly for SFTP upload to any `tmux` agent without triggering stray terminal paste bytes.
+* **Friendly SSH &amp; Session Management Cards:** Auto connects on startup when credentials are ready, organizes server profiles inside collapsible cards with a native private key file picker, saves passphrases safely via Windows Credential Manager, enforces TOFU host key pinning, and displays active `tmux` sessions with matching character portraits.
+* **Outbox Explorer &amp; Royal Butler Organizer:** Browse remote server outbox folders with safe bounded text and image previews plus SHA256 checks, and manage tasks backed by local SQLite (`rusqlite`) with bidirectional `~/roxterm-butler` server sync, priority badges, reminders, and XP progression.
+* **Clean Desktop Integration:** Registers an explicit `Yggdrasil` identity for anti spam native Windows Toast notifications, system tray controls, automatic Desktop shortcut creation, and clean `Yggdrasil` naming inside Windows Task Manager.
+
 <a id="midgard"></a>
 
-## Midgard: 100% Offline Python Notebook
+## Midgard: 100% Offline Python Notebook (Android)
 
 Midgard bundles an on device CPython `3.10` environment powered by Chaquopy (`17.2.0`) so you can run data science scripts, explore CSV tables, train classical ML models, and inspect charts completely offline.
 
-### Bundled Scientific Python Stack (`arm64-v8a`)
+### Bundled Scientific Python Stack (`arm64`)
 
 <table>
   <thead>
@@ -190,39 +209,49 @@ Midgard bundles an on device CPython `3.10` environment powered by Chaquopy (`17
 
 <a id="install"></a>
 
-## Quick Start &amp; Installation
+## Quick Start &amp; Installation (Android &amp; Windows)
 
-1. Ensure your device runs **Android 10+** (`minSdk 29`) with **`arm64-v8a`** CPU architecture.
-2. Download the latest APK and checksum manifest from GitHub Releases:
+Both the **Android APK** (`v1.3.1`) and the **Windows Desktop EXE** (`v1.3.1`) are published together on the **GitHub Releases** page with SHA256 checksums (`SHA256SUMS.txt`).
 
 <p align="left">
   <a href="https://github.com/roxymayford/yggdrasil-midgard/releases/latest">
-    <img src="https://img.shields.io/badge/Download_APK-v1.3.0_(arm64)-16A34A?style=for-the-badge&logo=android&logoColor=white" alt="Download Yggdrasil & Midgard APK" />
+    <img src="https://img.shields.io/badge/Download_Latest-Release_v1.3.1-16A34A?style=for-the-badge&logo=github&logoColor=white" alt="Download Yggdrasil & Midgard Releases" />
   </a>
 </p>
 
-3. Verify the APK checksum locally (optional):
+### 1. Android (`v1.3.1`, Android 10+ `arm64`)
+1. Download **`yggdrasil_midgard_v1.3.1_android_arm64.apk`** and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/roxymayford/yggdrasil-midgard/releases/latest).
+2. Verify integrity locally (optional):
 
 ```bash
 sha256sum -c SHA256SUMS.txt
 ```
 
-4. Install directly via Android (enable "Install unknown apps" when prompted) or over USB/ADB:
+3. Install directly on your Android phone (allow "Install unknown apps" when prompted) or via USB/ADB:
 
 ```bash
-adb install -r yggdrasil-midgard-v1.3.0-arm64-v8a.apk
+adb install -r yggdrasil_midgard_v1.3.1_android_arm64.apk
 ```
+
+### 2. Windows Desktop (`v1.3.1`, Windows 10/11 x64)
+1. Download **`yggdrasil_desktop_v1.3.1_windows_x64.exe`** and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/roxymayford/yggdrasil-midgard/releases/latest).
+2. Optionally verify its SHA256 hash in PowerShell:
+
+```powershell
+(Get-FileHash .\yggdrasil_desktop_v1.3.1_windows_x64.exe -Algorithm SHA256).Hash
+```
+
+3. Double click **`yggdrasil_desktop_v1.3.1_windows_x64.exe`** to launch directly (portable single executable; automatically creates your Desktop shortcut on first run).
 
 <a id="build"></a>
 
 ## Building from Source
 
 ### Prerequisites
-* **JDK 17** (Eclipse Temurin or OpenJDK 17)
-* **Android SDK:** `compileSdk 37`, `platforms;android-37.0`, and `build-tools;37.0.0`
-* **Python 3.10:** Required by Chaquopy `buildPython` during APK builds and for running Python tests
+* **For Android:** JDK 17, Android SDK (`compileSdk 37`, `platforms;android-37.0`, `build-tools;37.0.0`), and Python `3.10`.
+* **For Windows Desktop:** Stable Rust toolchain (Edition `2024`) with Cargo.
 
-### Build &amp; Verification Commands
+### Android Build &amp; Verification Commands
 
 ```bash
 # 1. Clone the repository
@@ -243,9 +272,18 @@ python3 -m unittest -v scripts/server/test_roxterm_export.py
 ./gradlew assembleRelease
 ```
 
-`assembleRelease` outputs `app/build/outputs/apk/release/app-release-unsigned.apk` because no private signing keystore is committed to this repository. Sign the release APK with your own keystore via `apksigner` before installing release builds on a device.
+### Windows Desktop Build &amp; Verification Commands
 
-GitHub Actions (`.github/workflows/android-ci.yml`) runs every check automatically on push and pull request targeting `main`, including `sshd-integration` which spins up an ephemeral OpenSSH server to validate SFTP outbox transfers end to end.
+```bash
+cd desktop
+cargo test --locked
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --release --locked
+```
+
+The release Windows binary is written to `desktop/target/release/yggdrasil-desktop.exe`.
+
+GitHub Actions automatically runs Android verification (`.github/workflows/android-ci.yml`) and Windows executable compilation (`.github/workflows/desktop-windows.yml`) on every push targeting `main`.
 
 <details>
 <summary><strong>Technology Stack &amp; Repository Layout</strong></summary>
@@ -261,28 +299,24 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs every check automatical
   </thead>
   <tbody>
     <tr>
-      <td>Language &amp; UI</td>
+      <td>Android Language &amp; UI</td>
       <td>Kotlin <code>2.4.21</code>, Jetpack Compose BOM <code>2026.09.00</code>, Material 3, Navigation Compose <code>2.10.2</code></td>
     </tr>
     <tr>
-      <td>Build Tooling</td>
-      <td>Android Gradle Plugin <code>9.5.1</code>, KSP <code>2.3.14</code>, Chaquopy <code>17.2.0</code></td>
+      <td>Android Tooling &amp; Python</td>
+      <td>Android Gradle Plugin <code>9.5.1</code>, KSP <code>2.3.14</code>, Chaquopy <code>17.2.0</code> (Python <code>3.10</code>)</td>
     </tr>
     <tr>
-      <td>Storage &amp; Jobs</td>
-      <td>Room <code>2.8.5</code>, DataStore Preferences <code>1.3.0</code>, WorkManager <code>2.12.0</code>, Kotlinx Serialization <code>1.8.0</code></td>
+      <td>Android Storage &amp; SSH</td>
+      <td>Room <code>2.8.5</code>, DataStore <code>1.3.0</code>, WorkManager <code>2.12.0</code>, SSHJ <code>0.41.2</code>, Tink <code>1.24.0</code></td>
     </tr>
     <tr>
-      <td>SSH &amp; Security</td>
-      <td>SSHJ <code>0.41.2</code>, BouncyCastle <code>1.87</code>, EdDSA <code>0.3.0</code>, Google Tink <code>1.24.0</code></td>
-    </tr>
-    <tr>
-      <td>Terminal Engine</td>
+      <td>Android Terminal Engine</td>
       <td>Termux <code>terminal-view</code> &amp; <code>terminal-emulator</code> (<code>v0.118.3</code>)</td>
     </tr>
     <tr>
-      <td>Test Tooling</td>
-      <td>JUnit Jupiter <code>5.11.4</code>, Kotlinx Coroutines Test <code>1.11.0</code>, Turbine <code>1.2.0</code>, AndroidX Work Testing, Python <code>unittest</code></td>
+      <td>Windows Desktop Stack</td>
+      <td>Rust Edition <code>2024</code>, <code>eframe</code> <code>0.38.0</code> (<code>glow</code>), <code>russh</code> <code>0.66.1</code>, <code>russh-sftp</code> <code>4.0.0</code>, <code>vt100</code>, <code>rusqlite</code>, <code>arboard</code></td>
     </tr>
   </tbody>
 </table>
@@ -297,27 +331,23 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs every check automatical
   <tbody>
     <tr>
       <td><code>.github/workflows/android-ci.yml</code></td>
-      <td>CI workflow for Python checks, Kotlin lint, unit tests, APK builds, and OpenSSH integration suite</td>
+      <td>Android CI for Python checks, Kotlin lint, unit tests, APK builds, and OpenSSH integration suite</td>
     </tr>
     <tr>
-      <td><code>app/build.gradle.kts</code></td>
-      <td>Android SDK config, dependencies, R8 release settings, and Chaquopy Python <code>3.10</code> wheels</td>
+      <td><code>.github/workflows/desktop-windows.yml</code></td>
+      <td>Windows x64 CI for Rust unit tests, Clippy strict checks, and release executable packaging</td>
     </tr>
     <tr>
-      <td><code>app/src/main/kotlin/</code></td>
-      <td>Bifrost Gate launcher, 2D world engine, SSH client, Git explorer, and Midgard notebook host</td>
+      <td><code>app/</code></td>
+      <td>Android application source, Chaquopy Python <code>3.10</code> kernel, pixel art assets, and unit tests</td>
     </tr>
     <tr>
-      <td><code>app/src/main/python/</code></td>
-      <td>Offline kernel loop, rich display hooks, dataset loader, and AST code assist engine</td>
-    </tr>
-    <tr>
-      <td><code>app/src/main/assets/</code></td>
-      <td>Runtime pixel art sprite sheets, tilesets, parallax backgrounds, sample CSV datasets, and server helper</td>
+      <td><code>desktop/</code></td>
+      <td>Windows Desktop Rust workspace, <code>build.rs</code> Windows resource metadata, fonts, and engine modules</td>
     </tr>
     <tr>
       <td><code>gradle/libs.versions.toml</code></td>
-      <td>Centralized version catalog for plugins and dependencies</td>
+      <td>Centralized version catalog for Android plugins and dependencies</td>
     </tr>
     <tr>
       <td><code>scripts/server/</code></td>
@@ -345,7 +375,7 @@ GitHub Actions (`.github/workflows/android-ci.yml`) runs every check automatical
 
 ## Background Note on Naming
 
-This codebase originated under the early project name RoxTerm prior to evolving into the twin workspace suite of Yggdrasil and Midgard. To maintain upgrade compatibility with existing Android installs and server scripts, the application ID (`com.roxymayford.roxterm`) and helper filenames inside `scripts/server/` preserve that package and prefix convention.
+This codebase originated under the early project name RoxTerm prior to evolving into the twin workspace suite of Yggdrasil and Midgard. To maintain upgrade compatibility with existing Android installs and server scripts, the Android package ID (`com.roxymayford.roxterm`) and helper filenames inside `scripts/server/` preserve that prefix convention.
 
 <a id="license"></a>
 
@@ -359,7 +389,7 @@ This codebase originated under the early project name RoxTerm prior to evolving 
     <img src="https://img.shields.io/badge/Font_License-SIL_OFL_1.1-3B82F6?style=for-the-badge" alt="SIL OFL 1.1" />
   </a>
   <a href="app/src/main/assets/midgard/datasets/README.md">
-    <img src="https://img.shields.io/badge/Sample_Datasets-BSD_3_Clause_%2F_CC0-6366F1?style=for-the-badge" alt="BSD-3-Clause / CC0" />
+    <img src="https://img.shields.io/badge/Sample_Datasets-BSD_3_Clause_%2F_CC0-6366F1?style=for-the-badge" alt="BSD 3 Clause / CC0" />
   </a>
 </p>
 
@@ -410,14 +440,29 @@ This project is open source software licensed under the **MIT License**. See [LI
       <td><a href="licenses/PIXELIFY_SANS_OFL.txt"><code>licenses/PIXELIFY_SANS_OFL.txt</code></a></td>
     </tr>
     <tr>
+      <td><strong>Plus Jakarta Sans</strong> &amp; <strong>JetBrains Mono</strong> Desktop Fonts</td>
+      <td>SIL Open Font License 1.1</td>
+      <td><a href="desktop/assets/fonts/"><code>desktop/assets/fonts/</code></a></td>
+    </tr>
+    <tr>
+      <td><strong>DejaVu Sans</strong> &amp; <strong>DejaVu Sans Mono</strong> Fallback Glyphs</td>
+      <td>BitStream Vera / DejaVu Permissive License</td>
+      <td><a href="desktop/assets/fonts/"><code>desktop/assets/fonts/</code></a></td>
+    </tr>
+    <tr>
       <td>Sample Datasets (<code>iris.csv</code>, <code>tips.csv</code>, <code>penguins.csv</code>)</td>
-      <td><code>BSD-3-Clause</code> / MIT / CC0 1.0 Public Domain (via <code>mwaskom/seaborn-data</code>)</td>
+      <td>BSD 3 Clause / MIT / CC0 1.0 Public Domain (via <code>seaborn</code>)</td>
       <td><a href="app/src/main/assets/midgard/datasets/README.md"><code>datasets/README.md</code></a></td>
     </tr>
     <tr>
       <td>Termux Terminal Libraries (<code>terminal-view</code>, <code>terminal-emulator</code>)</td>
       <td>Upstream Termux Open Source Licenses (<code>v0.118.3</code>)</td>
       <td><a href="gradle/libs.versions.toml"><code>gradle/libs.versions.toml</code></a></td>
+    </tr>
+    <tr>
+      <td>Desktop Rust Crates (<code>eframe</code>, <code>russh</code>, <code>vt100</code>, <code>rusqlite</code>, <code>arboard</code>)</td>
+      <td>MIT / Apache 2.0</td>
+      <td><a href="desktop/Cargo.toml"><code>desktop/Cargo.toml</code></a></td>
     </tr>
   </tbody>
 </table>

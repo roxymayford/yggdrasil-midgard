@@ -133,6 +133,58 @@ class UploadManager(
     }
 
     /**
+     * Membatalkan seluruh tugas unggahan yang masih aktif (`QUEUED`/`PREPARING`/`UPLOADING`/`VERIFYING`)
+     * sekaligus menghentikan penjadwalan `UploadWorker`.
+     */
+    suspend fun cancelActiveTasks(): Int = withContext(dispatchers.io) {
+        val activeTasks = queueDataStore.getTasksSnapshot().filter {
+            it.state == UploadState.QUEUED ||
+                it.state == UploadState.PREPARING ||
+                it.state == UploadState.UPLOADING ||
+                it.state == UploadState.VERIFYING
+        }
+        for (task in activeTasks) {
+            cancelTask(task.taskId)
+        }
+        runCatching {
+            val wm = workManagerProvider?.invoke() ?: WorkManager.getInstance(appContext)
+            wm.cancelUniqueWork(UploadWorker.UNIQUE_WORK_CONNECTED)
+            wm.cancelUniqueWork(UploadWorker.UNIQUE_WORK_UNMETERED)
+        }
+        activeTasks.size
+    }
+
+    /**
+     * Mengantrekan ulang tugas unggahan berstatus `FAILED` atau `CANCELLED` yang berkas staging-nya masih tersedia.
+     */
+    suspend fun retryFailedOrCancelledTasks(): Boolean = withContext(dispatchers.io) {
+        val retryableTasks = queueDataStore.getTasksSnapshot().filter {
+            (it.state == UploadState.FAILED || it.state == UploadState.CANCELLED) &&
+                localFileStager.resolveExistingStagingFile(it.localStagingPath) != null
+        }
+        var firstRequeuedAgent: String? = null
+        var anyRequeued = false
+        val now = clockMs()
+        for (task in retryableTasks) {
+            val updated = queueDataStore.markQueuedForRetry(
+                taskId = task.taskId,
+                forceBypassWifiOnly = false,
+                nowMs = now
+            )
+            if (updated != null) {
+                anyRequeued = true
+                if (firstRequeuedAgent == null) {
+                    firstRequeuedAgent = updated.targetAgent
+                }
+            }
+        }
+        if (anyRequeued) {
+            schedulePendingWork(hintAgent = firstRequeuedAgent)
+        }
+        anyRequeued
+    }
+
+    /**
      * Menghapus satu entri dari daftar antrean (membatalkan lebih dulu jika masih aktif) dan staging lokalnya.
      */
     suspend fun removeTask(taskId: String) = withContext(dispatchers.io) {

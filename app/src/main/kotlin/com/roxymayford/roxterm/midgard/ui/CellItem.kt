@@ -77,7 +77,9 @@ fun CellItem(
     onToggleType: () -> Unit,
     onClearOutput: () -> Unit,
     onDeleteCell: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ghostText: String = "",
+    ghostOffset: Int = -1
 ) {
     val borderColor = when {
         cell.isRunning -> RoxStatusApproval
@@ -118,7 +120,9 @@ fun CellItem(
                 isSelected = isSelected,
                 enabled = !cell.isRunning,
                 onValueChange = onCodeValueChange,
-                onFocused = onSelectCell
+                onFocused = onSelectCell,
+                ghostText = ghostText,
+                ghostOffset = ghostOffset
             )
             CellOutputList(outputs = cell.outputs)
         } else {

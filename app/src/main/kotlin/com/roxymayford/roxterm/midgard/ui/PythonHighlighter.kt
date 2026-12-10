@@ -89,27 +89,90 @@ object PythonHighlighterLogic {
     }
 }
 
-class PythonSyntaxVisualTransformation : VisualTransformation {
+data class PythonSyntaxVisualTransformation(
+    private val ghostText: String = "",
+    private val ghostOffset: Int = -1
+) : VisualTransformation {
 
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
         val tokens = PythonHighlighterLogic.tokenize(raw)
-        if (tokens.isEmpty()) {
+        val hasGhost = ghostText.isNotEmpty() && ghostOffset in 0..raw.length
+        if (!hasGhost && tokens.isEmpty()) {
             return TransformedText(text, OffsetMapping.Identity)
         }
-        val builder = AnnotatedString.Builder(raw)
-        for (token in tokens) {
-            val style = when (token.kind) {
-                PythonTokenKind.COMMENT -> COMMENT_STYLE
-                PythonTokenKind.STRING -> STRING_STYLE
-                PythonTokenKind.DECORATOR -> DECORATOR_STYLE
-                PythonTokenKind.KEYWORD -> KEYWORD_STYLE
-                PythonTokenKind.BUILTIN -> BUILTIN_STYLE
-                PythonTokenKind.NUMBER -> NUMBER_STYLE
+        if (!hasGhost) {
+            val builder = AnnotatedString.Builder(raw)
+            for (token in tokens) {
+                builder.addStyle(styleForKind(token.kind), token.start, token.endExclusive)
             }
-            builder.addStyle(style, token.start, token.endExclusive)
+            return TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
         }
-        return TransformedText(builder.toAnnotatedString(), OffsetMapping.Identity)
+
+        val ghostLen = ghostText.length
+        val transformedText = buildString(raw.length + ghostLen) {
+            append(raw, 0, ghostOffset)
+            append(ghostText)
+            append(raw, ghostOffset, raw.length)
+        }
+        val builder = AnnotatedString.Builder(transformedText)
+        for (token in tokens) {
+            val style = styleForKind(token.kind)
+            when {
+                token.endExclusive <= ghostOffset -> {
+                    builder.addStyle(style, token.start, token.endExclusive)
+                }
+                token.start >= ghostOffset -> {
+                    builder.addStyle(style, token.start + ghostLen, token.endExclusive + ghostLen)
+                }
+                else -> {
+                    if (token.start < ghostOffset) {
+                        builder.addStyle(style, token.start, ghostOffset)
+                    }
+                    if (ghostOffset < token.endExclusive) {
+                        builder.addStyle(style, ghostOffset + ghostLen, token.endExclusive + ghostLen)
+                    }
+                }
+            }
+        }
+        builder.addStyle(GHOST_STYLE, ghostOffset, ghostOffset + ghostLen)
+        return TransformedText(
+            text = builder.toAnnotatedString(),
+            offsetMapping = GhostOffsetMapping(
+                rawLength = raw.length,
+                ghostOffset = ghostOffset,
+                ghostLength = ghostLen
+            )
+        )
+    }
+
+    private fun styleForKind(kind: PythonTokenKind): SpanStyle = when (kind) {
+        PythonTokenKind.COMMENT -> COMMENT_STYLE
+        PythonTokenKind.STRING -> STRING_STYLE
+        PythonTokenKind.DECORATOR -> DECORATOR_STYLE
+        PythonTokenKind.KEYWORD -> KEYWORD_STYLE
+        PythonTokenKind.BUILTIN -> BUILTIN_STYLE
+        PythonTokenKind.NUMBER -> NUMBER_STYLE
+    }
+
+    private class GhostOffsetMapping(
+        private val rawLength: Int,
+        private val ghostOffset: Int,
+        private val ghostLength: Int
+    ) : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int {
+            val clamped = offset.coerceIn(0, rawLength)
+            return if (clamped <= ghostOffset) clamped else clamped + ghostLength
+        }
+
+        override fun transformedToOriginal(offset: Int): Int {
+            val clamped = offset.coerceIn(0, rawLength + ghostLength)
+            return when {
+                clamped <= ghostOffset -> clamped
+                clamped <= ghostOffset + ghostLength -> ghostOffset
+                else -> clamped - ghostLength
+            }
+        }
     }
 
     private companion object {
@@ -119,5 +182,6 @@ class PythonSyntaxVisualTransformation : VisualTransformation {
         val KEYWORD_STYLE = SpanStyle(color = Color(0xFFE94560), fontWeight = FontWeight.Bold)
         val BUILTIN_STYLE = SpanStyle(color = Color(0xFF54A8FF))
         val NUMBER_STYLE = SpanStyle(color = Color(0xFFFFC82E))
+        val GHOST_STYLE = SpanStyle(color = Color(0xFF7A869A), fontStyle = FontStyle.Italic)
     }
 }

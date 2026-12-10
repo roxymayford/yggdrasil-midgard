@@ -321,6 +321,56 @@ class DownloadManager(
         }
     }
 
+    /**
+     * Membatalkan seluruh tugas unduhan yang masih aktif (`QUEUED`/`DOWNLOADING`/`VERIFYING`)
+     * sekaligus menghentikan penjadwalan `DownloadWorker`.
+     */
+    suspend fun cancelActiveTasks(): Int = withContext(dispatchers.io) {
+        val activeTasks = queueDataStore.getTasksSnapshot().filter {
+            it.state == DownloadState.QUEUED ||
+                it.state == DownloadState.DOWNLOADING ||
+                it.state == DownloadState.VERIFYING
+        }
+        for (task in activeTasks) {
+            cancelTask(task.taskId)
+        }
+        runCatching {
+            val wm = workManagerProvider?.invoke() ?: WorkManager.getInstance(appContext)
+            wm.cancelUniqueWork(DownloadWorker.UNIQUE_WORK_CONNECTED)
+            wm.cancelUniqueWork(DownloadWorker.UNIQUE_WORK_UNMETERED)
+        }
+        activeTasks.size
+    }
+
+    /**
+     * Mengantrekan ulang seluruh tugas unduhan yang berstatus `FAILED` atau `CANCELLED`.
+     */
+    suspend fun retryFailedOrCancelledTasks(): Boolean = withContext(dispatchers.io) {
+        val retryableTasks = queueDataStore.getTasksSnapshot().filter {
+            it.state == DownloadState.FAILED || it.state == DownloadState.CANCELLED
+        }
+        var firstRequeuedAgent: String? = null
+        var anyRequeued = false
+        val now = clockMs()
+        for (task in retryableTasks) {
+            val updated = queueDataStore.markQueuedForRetry(
+                taskId = task.taskId,
+                forceBypassWifiOnly = false,
+                nowMs = now
+            )
+            if (updated != null) {
+                anyRequeued = true
+                if (firstRequeuedAgent == null) {
+                    firstRequeuedAgent = updated.agentSession
+                }
+            }
+        }
+        if (anyRequeued) {
+            schedulePendingWork(hintAgent = firstRequeuedAgent)
+        }
+        anyRequeued
+    }
+
     suspend fun removeTask(taskId: String) = withContext(dispatchers.io) {
         queueProcessor.cancelRunningTask(taskId)
         val removed = queueDataStore.removeTask(taskId)

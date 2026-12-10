@@ -1,18 +1,14 @@
 package com.roxymayford.roxterm.service
 
-import android.Manifest
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.work.ForegroundInfo
 import com.roxymayford.roxterm.R
-import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.core.text.ShellQuoteEscaper
 import com.roxymayford.roxterm.ui.MainActivity
 
@@ -26,7 +22,6 @@ object DownloadNotificationHelper {
     const val DOWNLOAD_FG_NOTIFICATION_ID = 4203
     const val DOWNLOAD_RESULT_NOTIFICATION_ID = 4204
     private const val REQUEST_OPEN_DOWNLOAD = 4211
-    private const val TAG = "DownloadNotify"
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -56,18 +51,18 @@ object DownloadNotificationHelper {
         val clampedIndex = currentIndex.coerceIn(1, clampedTotal)
         val clampedPct = percent.coerceIn(0, 100)
 
-        val contentText = "File $clampedIndex/$clampedTotal • $clampedPct% terunduh"
-        val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_roxterm)
-            .setContentTitle(context.getString(R.string.notification_download_progress_title, safeAgent))
-            .setContentText(contentText)
-            .setProgress(100, clampedPct, percent < 0)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setCategory(Notification.CATEGORY_PROGRESS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(createOpenAppPendingIntent(context))
-            .build()
+        val notification = YggNotifier.build(
+            ctx = context,
+            id = DOWNLOAD_FG_NOTIFICATION_ID,
+            kind = TransferKind.DOWNLOAD,
+            name = context.getString(R.string.notification_download_progress_title, safeAgent),
+            percent = if (percent < 0) -1 else clampedPct,
+            theme = YggTheme.CLOUD,
+            channelId = CHANNEL_ID,
+            info = "File $clampedIndex/$clampedTotal",
+            state = TransferState.PROGRESS,
+            contentIntent = createOpenAppPendingIntent(context)
+        )
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
@@ -89,16 +84,8 @@ object DownloadNotificationHelper {
         waitingWifiCount: Int
     ) {
         if (savedCount <= 0 && failedCount <= 0 && waitingWifiCount <= 0) return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
 
-        ensureChannel(context)
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val safeAgent = sanitizeNotificationAgentLabel(sourceAgentLabel)
-
         val title = if (failedCount > 0) {
             context.getString(R.string.notification_download_failed_title, safeAgent)
         } else {
@@ -113,21 +100,16 @@ object DownloadNotificationHelper {
         }
         val body = summaryParts.joinToString(" • ")
 
-        val notification = Notification.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_stat_roxterm)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setAutoCancel(true)
-            .setCategory(Notification.CATEGORY_STATUS)
-            .setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(createOpenAppPendingIntent(context))
-            .build()
-
-        try {
-            manager.notify(DOWNLOAD_RESULT_NOTIFICATION_ID, notification)
-        } catch (se: SecurityException) {
-            SafeLogger.w(TAG, "POST_NOTIFICATIONS denied while posting download summary", se)
-        }
+        YggNotifier.showTransferSummary(
+            ctx = context,
+            id = DOWNLOAD_RESULT_NOTIFICATION_ID,
+            kind = TransferKind.DOWNLOAD,
+            title = title,
+            body = body,
+            hasFailed = failedCount > 0,
+            hasCompleted = savedCount > 0,
+            contentIntent = createOpenAppPendingIntent(context)
+        )
     }
 
     private fun sanitizeNotificationAgentLabel(rawAgent: String): String {
@@ -135,7 +117,7 @@ object DownloadNotificationHelper {
         return clean.ifBlank { "outbox" }
     }
 
-    private fun createOpenAppPendingIntent(context: Context): PendingIntent {
+    internal fun createOpenAppPendingIntent(context: Context): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }

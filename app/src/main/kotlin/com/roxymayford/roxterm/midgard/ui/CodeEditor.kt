@@ -183,12 +183,27 @@ fun CodeEditor(
     enabled: Boolean,
     onValueChange: (TextFieldValue) -> Unit,
     onFocused: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    ghostText: String = "",
+    ghostOffset: Int = -1
 ) {
     val lineCount = remember(value.text) {
         value.text.count { it == '\n' } + 1
     }
-    val highlighter = remember { PythonSyntaxVisualTransformation() }
+    val showGhost = isSelected &&
+        enabled &&
+        ghostText.isNotEmpty() &&
+        value.selection.collapsed &&
+        ghostOffset == value.selection.start &&
+        ghostOffset in 0..value.text.length
+    val activeGhostText = if (showGhost) ghostText else ""
+    val activeGhostOffset = if (showGhost) ghostOffset else -1
+    val highlighter = remember(activeGhostText, activeGhostOffset) {
+        PythonSyntaxVisualTransformation(
+            ghostText = activeGhostText,
+            ghostOffset = activeGhostOffset
+        )
+    }
     val borderColor = if (isSelected) GrowtopiaTealTrim else RoxBorderSubtle
 
     Row(

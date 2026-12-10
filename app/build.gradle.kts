@@ -9,6 +9,21 @@ plugins {
     alias(libs.plugins.chaquopy)
 }
 
+val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+val resolvedVersionCode = providers.environmentVariable("YGG_VERSION_CODE").orNull?.toIntOrNull()
+    ?: if (ciRunNumber != null) 100 + ciRunNumber else 7
+val baseVersionName = "1.3.1"
+val resolvedVersionName = if (ciRunNumber != null) "$baseVersionName-b$ciRunNumber" else baseVersionName
+
+val signingStoreFilePath = providers.environmentVariable("SIGNING_KEYSTORE_PATH").orNull
+val signingStorePassword = providers.environmentVariable("SIGNING_KEYSTORE_PASSWORD").orNull
+val signingKeyAlias = providers.environmentVariable("SIGNING_KEY_ALIAS").orNull
+val signingKeyPassword = providers.environmentVariable("SIGNING_KEY_PASSWORD").orNull
+val persistentSigningFile = signingStoreFilePath
+    ?.takeIf { it.isNotBlank() }
+    ?.let { file(it) }
+    ?.takeIf { it.exists() }
+
 android {
     namespace = "com.roxymayford.roxterm"
     compileSdk = 37
@@ -17,8 +32,8 @@ android {
         applicationId = "com.roxymayford.roxterm"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.3.0"
+        versionCode = resolvedVersionCode
+        versionName = resolvedVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -27,10 +42,30 @@ android {
         }
     }
 
+    if (persistentSigningFile != null &&
+        !signingStorePassword.isNullOrBlank() &&
+        !signingKeyAlias.isNullOrBlank() &&
+        !signingKeyPassword.isNullOrBlank()
+    ) {
+        signingConfigs {
+            create("yggPersistent") {
+                storeFile = persistentSigningFile
+                storePassword = signingStorePassword
+                keyAlias = signingKeyAlias
+                keyPassword = signingKeyPassword
+                storeType = "PKCS12"
+            }
+        }
+    }
+
     buildTypes {
+        val persistentSigning = signingConfigs.findByName("yggPersistent")
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            if (persistentSigning != null) {
+                signingConfig = persistentSigning
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -39,6 +74,9 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            if (persistentSigning != null) {
+                signingConfig = persistentSigning
+            }
         }
     }
 
@@ -99,6 +137,8 @@ chaquopy {
             install("scikit-learn==1.3.2")
             install("matplotlib==3.6.0")
             install("seaborn==0.13.2")
+            install("openpyxl==3.1.2")
+            install("xlrd==2.0.1")
         }
     }
 }
