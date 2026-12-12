@@ -15,6 +15,11 @@ import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import java.io.IOException
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
 
@@ -73,13 +78,14 @@ data class LoadedFxAtlas(
 )
 
 /**
- * Bundel 3 lapisan latar parallax (`sky`, `far`, `near`) untuk satu zona alam.
+ * Bundel 3 lapisan latar parallax (`sky`, `far`, `near`) + langit atas untuk satu zona alam.
  */
 @Immutable
 data class LoadedZoneBackground(
     val sky: ImageBitmap,
     val far: ImageBitmap,
-    val near: ImageBitmap
+    val near: ImageBitmap,
+    val upperSky: ImageBitmap
 )
 
 /**
@@ -91,7 +97,9 @@ data class LoadedBackgroundAtlas(
     val hell: LoadedZoneBackground,
     val earth: LoadedZoneBackground,
     val heaven: LoadedZoneBackground,
-    val ditherSeamMask: ImageBitmap
+    val ditherSeamMask: ImageBitmap,
+    val celestialSun: LoadedCharacterAtlas? = null,
+    val celestialMoon: LoadedCharacterAtlas? = null
 )
 
 /**
@@ -105,15 +113,32 @@ data class WorldSpriteBundle(
     val fx: LoadedFxAtlas?,
     val characterIcons: Map<CharacterSkin, ImageBitmap>,
     val backgrounds: LoadedBackgroundAtlas? = null,
-    val yggdrasil: LoadedCharacterAtlas? = null
+    val yggdrasil: LoadedCharacterAtlas? = null,
+    val npcNest: LoadedCharacterAtlas? = null,
+    val npcDining: LoadedCharacterAtlas? = null
 ) {
-    /** Mengembalikan atlas karakter Butler kerajaan untuk papan To-Do & reminder. */
+    /** Mengembalikan atlas karakter Butler Ratatoskr untuk papan To-Do & reminder. */
     val butlerAtlas: LoadedCharacterAtlas?
         get() = characters["butler_npc"]
 
-    /** Mengembalikan atlas prop Pohon Yggdrasil (`64×96`) untuk visualisasi branch Git. */
+    /** Mengembalikan atlas karakter Erebus penjaga brankas file Outbox & transfer. */
+    val erebusAtlas: LoadedCharacterAtlas?
+        get() = characters["erebus_npc"]
+
+    /** Mengembalikan atlas hewan NPC (`bat_bot`, `cat_bot`, `dog_bot`, `dragon_bot`, `wild_dragon`). */
+    fun ambientAnimalAtlas(spriteId: String): LoadedCharacterAtlas? = characters[spriteId]
+
+    /** Mengembalikan atlas prop Pohon Dunia Raksasa Yggdrasil (`192×224`) untuk visualisasi branch Git. */
     val yggdrasilAtlas: LoadedCharacterAtlas?
         get() = yggdrasil
+
+    /** Mengembalikan atlas prop Sarang NPC (`192×72`) tempat seluruh hewan NPC tidur malam (23:00–06:00). */
+    val npcNestAtlas: LoadedCharacterAtlas?
+        get() = npcNest
+
+    /** Mengembalikan atlas prop Tempat Makan NPC (`160×64`) untuk sarapan pagi (06:00–06:30). */
+    val npcDiningAtlas: LoadedCharacterAtlas?
+        get() = npcDining
 
     /** Mengembalikan atlas karakter yang sesuai dengan [skin], atau fallback `devil`. */
     fun characterForSkin(skin: CharacterSkin): LoadedCharacterAtlas? = when (skin) {
@@ -121,6 +146,11 @@ data class WorldSpriteBundle(
         CharacterSkin.ENGINEER -> characters["sloth_bot"] ?: characters["devil"]
         CharacterSkin.CYBORG -> characters["greed_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
         CharacterSkin.COMMANDER -> characters["commander_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
+        CharacterSkin.GLUTTONY -> characters["gluttony_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
+        CharacterSkin.WRATH -> characters["wrath_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
+        CharacterSkin.ENVY -> characters["envy_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
+        CharacterSkin.LUST -> characters["lust_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
+        CharacterSkin.PRIDE -> characters["pride_bot"] ?: characters["sloth_bot"] ?: characters["devil"]
     }
 }
 
@@ -140,14 +170,36 @@ class SpriteAtlasLoader(
         val sloth = loadCharacterInternal(appContext, "sloth_bot")
         val greed = loadCharacterInternal(appContext, "greed_bot")
         val commander = loadCharacterOrFallback(appContext, "commander_bot", sloth)
+        val gluttony = loadCharacterOrFallback(appContext, "gluttony_bot", sloth)
+        val wrath = loadCharacterOrFallback(appContext, "wrath_bot", sloth)
+        val envy = loadCharacterOrFallback(appContext, "envy_bot", sloth)
+        val lust = loadCharacterOrFallback(appContext, "lust_bot", sloth)
+        val pride = loadCharacterOrFallback(appContext, "pride_bot", sloth)
         val butler = loadCharacterOrFallback(appContext, "butler_npc", commander)
+        val erebus = loadCharacterInternal(appContext, "erebus_npc")
+        val batBot = loadCharacterInternal(appContext, "bat_bot")
+        val catBot = loadCharacterInternal(appContext, "cat_bot")
+        val dogBot = loadCharacterInternal(appContext, "dog_bot")
+        val dragonBot = loadCharacterInternal(appContext, "dragon_bot")
+        val wildDragon = loadCharacterInternal(appContext, "wild_dragon")
 
         val characters = linkedMapOf(
             "devil" to devil,
             "sloth_bot" to sloth,
             "greed_bot" to greed,
             "commander_bot" to commander,
-            "butler_npc" to butler
+            "gluttony_bot" to gluttony,
+            "wrath_bot" to wrath,
+            "envy_bot" to envy,
+            "lust_bot" to lust,
+            "pride_bot" to pride,
+            "butler_npc" to butler,
+            "erebus_npc" to erebus,
+            "bat_bot" to batBot,
+            "cat_bot" to catBot,
+            "dog_bot" to dogBot,
+            "dragon_bot" to dragonBot,
+            "wild_dragon" to wildDragon
         )
 
         val icons = linkedMapOf<CharacterSkin, ImageBitmap>()
@@ -155,6 +207,11 @@ class SpriteAtlasLoader(
         sloth.iconBitmap?.let { icons[CharacterSkin.ENGINEER] = it }
         greed.iconBitmap?.let { icons[CharacterSkin.CYBORG] = it }
         (commander.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.COMMANDER] = it }
+        (gluttony.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.GLUTTONY] = it }
+        (wrath.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.WRATH] = it }
+        (envy.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.ENVY] = it }
+        (lust.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.LUST] = it }
+        (pride.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.PRIDE] = it }
 
         WorldSpriteBundle(
             characters = characters,
@@ -163,7 +220,9 @@ class SpriteAtlasLoader(
             fx = loadFxInternal(appContext),
             characterIcons = icons,
             backgrounds = loadBackgroundsInternal(appContext),
-            yggdrasil = loadPropAtlasInternal(appContext, "yggdrasil")
+            yggdrasil = loadPropAtlasInternal(appContext, "yggdrasil"),
+            npcNest = loadPropAtlasInternal(appContext, "npc_nest"),
+            npcDining = loadPropAtlasInternal(appContext, "npc_dining")
         )
     }
 
@@ -193,17 +252,24 @@ class SpriteAtlasLoader(
     }
 
     /**
-     * Memuat satu karakter (`devil`, `sloth_bot`, `greed_bot`, `commander_bot`, atau `butler_npc`)
-     * secara asinkron di `Dispatchers.IO` untuk `SpriteSandboxScreen` atau pemuatan bertarget.
+     * Memuat satu karakter (`devil`, `sloth_bot`, `greed_bot`, `commander_bot`, `gluttony_bot`,
+     * `wrath_bot`, `envy_bot`, `lust_bot`, `pride_bot`, `butler_npc`, atau `erebus_npc`)
+     * secara asinkron di `Dispatchers.IO`.
      */
     suspend fun loadCharacter(
         context: Context,
         characterId: String
     ): LoadedCharacterAtlas = withContext(dispatchers.io) {
         val appContext = context.applicationContext
-        if (characterId == "commander_bot") {
+        if (characterId == "commander_bot" ||
+            characterId == "gluttony_bot" ||
+            characterId == "wrath_bot" ||
+            characterId == "envy_bot" ||
+            characterId == "lust_bot" ||
+            characterId == "pride_bot"
+        ) {
             val sloth = loadCharacterInternal(appContext, "sloth_bot")
-            loadCharacterOrFallback(appContext, "commander_bot", sloth)
+            loadCharacterOrFallback(appContext, characterId, sloth)
         } else {
             loadCharacterInternal(appContext, characterId)
         }
@@ -341,7 +407,12 @@ class SpriteAtlasLoader(
                 val sky = decodeBitmapOrNull(context, "backgrounds/${entry.sky}", options)?.asImageBitmap() ?: return null
                 val far = decodeBitmapOrNull(context, "backgrounds/${entry.far}", options)?.asImageBitmap() ?: return null
                 val near = decodeBitmapOrNull(context, "backgrounds/${entry.near}", options)?.asImageBitmap() ?: return null
-                return LoadedZoneBackground(sky = sky, far = far, near = near)
+                val upperSky = buildUpperSkyBitmap(
+                    zoneKey = key,
+                    width = spec.width.coerceAtLeast(1),
+                    height = ParallaxBackgroundMath.UPPER_SKY_HEIGHT_PX
+                ).asImageBitmap()
+                return LoadedZoneBackground(sky = sky, far = far, near = near, upperSky = upperSky)
             }
 
             val hell = loadZone("hell") ?: return null
@@ -349,12 +420,16 @@ class SpriteAtlasLoader(
             val heaven = loadZone("heaven") ?: return null
             val maskW = spec.transitionWidthPx.coerceAtLeast(16)
             val ditherMask = buildBayerSeamMaskBitmap(width = maskW, height = spec.height).asImageBitmap()
+            val celestialSun = loadPropAtlasInternal(context, "celestial_sun")
+            val celestialMoon = loadPropAtlasInternal(context, "celestial_moon")
             LoadedBackgroundAtlas(
                 spec = spec,
                 hell = hell,
                 earth = earth,
                 heaven = heaven,
-                ditherSeamMask = ditherMask
+                ditherSeamMask = ditherMask,
+                celestialSun = celestialSun,
+                celestialMoon = celestialMoon
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -367,34 +442,257 @@ class SpriteAtlasLoader(
     private fun buildBayerSeamMaskBitmap(width: Int, height: Int): Bitmap {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(width * height)
-        val bayer4x4 = intArrayOf(
-            0, 8, 2, 10,
-            12, 4, 14, 6,
-            3, 11, 1, 9,
-            15, 7, 13, 5
-        )
         val halfSpan = width * 0.5f
         for (y in 0 until height) {
-            val waveShift = (kotlin.math.sin(y * 0.045) * 4.5 + kotlin.math.cos(y * 0.11) * 2.5).toFloat()
+            val waveShift = ParallaxBackgroundMath.bayerWaveShift(y = y, periodHeight = height)
             val rowOffset = y * width
-            val y4 = y and 3
-            val ySub = (y shr 2) and 1
             for (x in 0 until width) {
-                val x4 = x and 3
-                val xSub = (x shr 2) and 1
-                val quad = when {
-                    ySub == 0 && xSub == 0 -> 0
-                    ySub == 0 && xSub == 1 -> 2
-                    ySub == 1 && xSub == 0 -> 3
-                    else -> 1
-                }
-                val threshold = (4 * bayer4x4[y4 * 4 + x4] + quad + 0.5f) / 64f
+                val threshold = bayer8Threshold(x = x, y = y)
                 val t = ((x + 0.5f - (halfSpan + waveShift)) / (width * 0.72f) + 0.5f).coerceIn(0f, 1f)
                 pixels[rowOffset + x] = if (t > threshold) 0xFFFFFFFF.toInt() else 0x00000000
             }
         }
         bmp.setPixels(pixels, 0, width, 0, 0, width, height)
         return bmp
+    }
+
+    private fun buildUpperSkyBitmap(zoneKey: String, width: Int, height: Int): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(width * height)
+        when (zoneKey) {
+            "hell" -> fillHellUpperSky(pixels, width, height)
+            "heaven" -> fillHeavenUpperSky(pixels, width, height)
+            else -> fillEarthUpperSky(pixels, width, height)
+        }
+        bmp.setPixels(pixels, 0, width, 0, 0, width, height)
+        return bmp
+    }
+
+    private fun fillEarthUpperSky(pixels: IntArray, width: Int, height: Int) {
+        val topDeep = 0xFF121E48.toInt()
+        val upperMid = 0xFF162E6B.toInt()
+        val lowerMid = 0xFF1D4494.toInt()
+        val earthHorizon = 0xFF265BB8.toInt()
+        val starWhite = 0xFFF7F8FC.toInt()
+        val starIce = 0xFFC8EFFF.toInt()
+
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                pixels[rowOffset + x] = when {
+                    y < 148 -> bayerBand(x, y, 16, 144, topDeep, upperMid)
+                    y < 260 -> bayerBand(x, y, 152, 256, upperMid, lowerMid)
+                    y < 352 -> bayerBand(x, y, 264, 348, lowerMid, earthHorizon)
+                    else -> earthHorizon
+                }
+            }
+        }
+
+        for (idx in 0 until 28) {
+            val sx = (idx * 97 + 31) % width
+            val sy = 14 + ((idx * 53) % 128)
+            if (sy in 0 until height) {
+                pixels[sy * width + sx] = if (idx % 3 == 0) starWhite else starIce
+            }
+        }
+
+        val cloudPuffsWide = arrayOf(
+            intArrayOf(0, 0, 14),
+            intArrayOf(-14, 4, 10),
+            intArrayOf(15, 5, 11),
+            intArrayOf(26, 7, 8)
+        )
+        val cloudPuffsMid = arrayOf(
+            intArrayOf(0, 0, 13),
+            intArrayOf(-13, 4, 9),
+            intArrayOf(14, 4, 10)
+        )
+        val cloudPuffsSmall = arrayOf(
+            intArrayOf(0, 0, 11),
+            intArrayOf(-11, 3, 8),
+            intArrayOf(12, 4, 9)
+        )
+
+        drawPixelCloudWrapped(pixels, width, height, 68, 292, cloudPuffsWide, starIce, starWhite)
+        drawPixelCloudWrapped(pixels, width, height, 218, 224, cloudPuffsWide, starIce, starWhite)
+        drawPixelCloudWrapped(pixels, width, height, 388, 306, cloudPuffsMid, starIce, starWhite)
+        drawPixelCloudWrapped(pixels, width, height, 534, 240, cloudPuffsWide, starIce, starWhite)
+        drawPixelCloudWrapped(pixels, width, height, 148, 138, cloudPuffsSmall, starIce, starWhite)
+        drawPixelCloudWrapped(pixels, width, height, 462, 152, cloudPuffsSmall, starIce, starWhite)
+    }
+
+    private fun fillHellUpperSky(pixels: IntArray, width: Int, height: Int) {
+        val apexVoid = 0xFF08050D.toInt()
+        val midVoid = 0xFF0D0914.toInt()
+        val hellTop = 0xFF120D18.toInt()
+        val ashNebula = 0xFF211A2E.toInt()
+        val moonShadow = 0xFF4A0E2A.toInt()
+        val moonCrimson = 0xFF9E1638.toInt()
+        val moonHighlight = 0xFFE6253A.toInt()
+        val emberOrange = 0xFFFF6A1A.toInt()
+
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                var color = when {
+                    y < 210 -> bayerBand(x, y, 20, 204, apexVoid, midVoid)
+                    y < 352 -> bayerBand(x, y, 214, 348, midVoid, hellTop)
+                    else -> hellTop
+                }
+                if (y in 180..330) {
+                    val waveCenter = 252.0 +
+                        sin(x * 2.0 * PI / 320.0) * 18.0 +
+                        cos(x * 2.0 * PI / 160.0) * 10.0
+                    val dist = abs(y - waveCenter).toFloat()
+                    if (dist < 28f) {
+                        val density = (1f - dist / 28f) * 0.42f
+                        if (density > bayer8Threshold(x, y)) {
+                            color = ashNebula
+                        }
+                    }
+                }
+                pixels[rowOffset + x] = color
+            }
+        }
+
+        // Bulan merah di langit Neraka bagian atas kanan.
+        drawPixelCircleWrapped(pixels, width, height, 470, 176, 16, moonShadow)
+        drawPixelCircleWrapped(pixels, width, height, 469, 175, 14, moonCrimson)
+        drawPixelCircleWrapped(pixels, width, height, 466, 172, 9, moonHighlight)
+        drawPixelCircleWrapped(pixels, width, height, 474, 180, 3, moonShadow)
+
+        for (idx in 0 until 42) {
+            val ex = (idx * 79 + 19) % width
+            val ey = 26 + ((idx * 61) % 318)
+            if (ey in 0 until height) {
+                pixels[ey * width + ex] = when (idx % 4) {
+                    0 -> emberOrange
+                    1 -> moonHighlight
+                    else -> moonCrimson
+                }
+            }
+        }
+    }
+
+    private fun fillHeavenUpperSky(pixels: IntArray, width: Int, height: Int) {
+        val apexBlue = 0xFF1D4494.toInt()
+        val upperSkyBlue = 0xFF265BB8.toInt()
+        val midSkyBlue = 0xFF3B86E8.toInt()
+        val heavenHorizon = 0xFF54A8FF.toInt()
+        val rayCream = 0xFFFFF2CE.toInt()
+        val starGold = 0xFFFFF394.toInt()
+        val cloudShadow = 0xFFC8EFFF.toInt()
+        val cloudWhite = 0xFFF7F8FC.toInt()
+
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            val topFade = (y / 48f).coerceIn(0f, 1f)
+            val bottomFade = ((height - 16 - y) / 64f).coerceIn(0f, 1f)
+            for (x in 0 until width) {
+                var color = when {
+                    y < 135 -> bayerBand(x, y, 16, 130, apexBlue, upperSkyBlue)
+                    y < 250 -> bayerBand(x, y, 140, 245, upperSkyBlue, midSkyBlue)
+                    y < 352 -> bayerBand(x, y, 255, 348, midSkyBlue, heavenHorizon)
+                    else -> heavenHorizon
+                }
+                val diag = (((x + y - height) % 150) + 150) % 150
+                if (diag in 20..44) {
+                    val edgeDist = min(diag - 20, 44 - diag) / 12f
+                    val strength = min(1f, edgeDist) * topFade * bottomFade * 0.40f
+                    if (strength > bayer8Threshold(x, y)) {
+                        color = rayCream
+                    }
+                }
+                pixels[rowOffset + x] = color
+            }
+        }
+
+        for (idx in 0 until 26) {
+            val sx = (idx * 89 + 43) % width
+            val sy = 18 + ((idx * 47) % 126)
+            if (sy in 0 until height) {
+                pixels[sy * width + sx] = if (idx % 2 == 0) starGold else rayCream
+            }
+        }
+
+        val heavenPuffsA = arrayOf(
+            intArrayOf(0, 0, 14),
+            intArrayOf(-14, 4, 10),
+            intArrayOf(15, 4, 10)
+        )
+        val heavenPuffsB = arrayOf(
+            intArrayOf(0, 0, 12),
+            intArrayOf(-12, 3, 9),
+            intArrayOf(12, 4, 9)
+        )
+        drawPixelCloudWrapped(pixels, width, height, 112, 274, heavenPuffsA, cloudShadow, cloudWhite)
+        drawPixelCloudWrapped(pixels, width, height, 326, 214, heavenPuffsA, cloudShadow, cloudWhite)
+        drawPixelCloudWrapped(pixels, width, height, 514, 286, heavenPuffsB, cloudShadow, cloudWhite)
+        drawPixelCloudWrapped(pixels, width, height, 194, 152, heavenPuffsB, cloudShadow, rayCream)
+    }
+
+    private fun bayer8Threshold(x: Int, y: Int): Float {
+        val x4 = x and 3
+        val y4 = y and 3
+        val xSub = (x shr 2) and 1
+        val ySub = (y shr 2) and 1
+        val quad = when {
+            ySub == 0 && xSub == 0 -> 0
+            ySub == 0 && xSub == 1 -> 2
+            ySub == 1 && xSub == 0 -> 3
+            else -> 1
+        }
+        return (4 * BAYER_4X4[y4 * 4 + x4] + quad + 0.5f) / 64f
+    }
+
+    private fun bayerBand(x: Int, y: Int, yStart: Int, yEnd: Int, topArgb: Int, botArgb: Int): Int {
+        if (y <= yStart) return topArgb
+        if (y >= yEnd) return botArgb
+        val t = (y - yStart).toFloat() / (yEnd - yStart).coerceAtLeast(1)
+        return if (t > bayer8Threshold(x, y)) botArgb else topArgb
+    }
+
+    private fun drawPixelCloudWrapped(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        cx: Int,
+        cy: Int,
+        puffs: Array<IntArray>,
+        shadowArgb: Int,
+        bodyArgb: Int
+    ) {
+        for (i in puffs.indices) {
+            val puff = puffs[i]
+            drawPixelCircleWrapped(pixels, width, height, cx + puff[0], cy + puff[1] + 2, puff[2], shadowArgb)
+        }
+        for (i in puffs.indices) {
+            val puff = puffs[i]
+            drawPixelCircleWrapped(pixels, width, height, cx + puff[0], cy + puff[1], puff[2], bodyArgb)
+        }
+    }
+
+    private fun drawPixelCircleWrapped(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        cx: Int,
+        cy: Int,
+        radius: Int,
+        argb: Int
+    ) {
+        val r2 = radius * radius
+        for (dy in -radius..radius) {
+            val yy = cy + dy
+            if (yy !in 0 until height) continue
+            val rowOffset = yy * width
+            for (dx in -radius..radius) {
+                if (dx * dx + dy * dy <= r2) {
+                    val xx = ((cx + dx) % width + width) % width
+                    pixels[rowOffset + xx] = argb
+                }
+            }
+        }
     }
 
     private fun assetExists(context: Context, assetPath: String): Boolean {
@@ -490,9 +788,12 @@ class SpriteAtlasLoader(
         val canvas = Canvas(bmp)
         val outline = Paint().apply { color = 0xFF120D18.toInt() }
         val fillColor = when (characterId) {
-            "devil" -> 0xFFE6253A.toInt()
-            "sloth_bot" -> 0xFF52999B.toInt()
+            "devil", "wrath_bot" -> 0xFFE6253A.toInt()
+            "sloth_bot", "gluttony_bot" -> 0xFF52999B.toInt()
             "greed_bot" -> 0xFFFFC82E.toInt()
+            "envy_bot" -> 0xFF499E3D.toInt()
+            "lust_bot" -> 0xFFFF5CA8.toInt()
+            "pride_bot" -> 0xFFFFF2CE.toInt()
             else -> 0xFF8F5CE6.toInt()
         }
         val fill = Paint().apply { color = fillColor }
@@ -522,5 +823,11 @@ class SpriteAtlasLoader(
 
     companion object {
         private const val TAG = "SpriteAtlasLoader"
+        private val BAYER_4X4 = intArrayOf(
+            0, 8, 2, 10,
+            12, 4, 14, 6,
+            3, 11, 1, 9,
+            15, 7, 13, 5
+        )
     }
 }

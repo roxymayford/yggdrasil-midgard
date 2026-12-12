@@ -48,6 +48,7 @@ pub struct TerminalActions {
     pub font_size_changed: Option<f32>,
     pub header_hidden_changed: Option<bool>,
     pub extra_keys_changed: Option<bool>,
+    pub extra_key_pressed: bool,
 }
 
 impl TerminalView {
@@ -861,11 +862,13 @@ pub fn ui(
                                 .clicked()
                             {
                                 term.sticky_ctrl = !term.sticky_ctrl;
+                                actions.extra_key_pressed = true;
                             }
                             if draw_extra_key_chip(ui, "ALT", term.sticky_alt, false, 34.0)
                                 .clicked()
                             {
                                 term.sticky_alt = !term.sticky_alt;
+                                actions.extra_key_pressed = true;
                             }
                             for (lbl, final_ch) in [("←", 'D'), ("↓", 'B'), ("→", 'C')] {
                                 if draw_extra_key_chip(ui, lbl, false, true, 30.0).clicked() {
@@ -902,9 +905,11 @@ pub fn ui(
                         if draw_extra_key_chip(ui, "CTRL", term.sticky_ctrl, false, 42.0).clicked()
                         {
                             term.sticky_ctrl = !term.sticky_ctrl;
+                            actions.extra_key_pressed = true;
                         }
                         if draw_extra_key_chip(ui, "ALT", term.sticky_alt, false, 36.0).clicked() {
                             term.sticky_alt = !term.sticky_alt;
+                            actions.extra_key_pressed = true;
                         }
                         if draw_extra_key_chip(ui, "Ctrl+C", false, false, 50.0).clicked() {
                             pending_seq = Some(vec![0x03]);
@@ -960,6 +965,7 @@ pub fn ui(
                     term.sticky_ctrl = false;
                     term.sticky_alt = false;
                     term.reset_scrollback();
+                    actions.extra_key_pressed = true;
                     actions.input_chunks.push(seq);
                 }
             });

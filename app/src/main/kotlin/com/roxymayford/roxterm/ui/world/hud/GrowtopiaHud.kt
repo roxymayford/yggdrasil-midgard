@@ -357,6 +357,11 @@ object GrowtopiaHudLogic {
         CharacterSkin.ENGINEER -> CharacterSkinUiMeta(displayName = "Sloth Bot", shortName = "Sloth")
         CharacterSkin.CYBORG -> CharacterSkinUiMeta(displayName = "Greed Bot", shortName = "Greed")
         CharacterSkin.COMMANDER -> CharacterSkinUiMeta(displayName = "Commander", shortName = "Cmdr")
+        CharacterSkin.GLUTTONY -> CharacterSkinUiMeta(displayName = "Gluttony Bot", shortName = "Gluttony")
+        CharacterSkin.WRATH -> CharacterSkinUiMeta(displayName = "Wrath Bot", shortName = "Wrath")
+        CharacterSkin.ENVY -> CharacterSkinUiMeta(displayName = "Envy Bot", shortName = "Envy")
+        CharacterSkin.LUST -> CharacterSkinUiMeta(displayName = "Lust Bot", shortName = "Lust")
+        CharacterSkin.PRIDE -> CharacterSkinUiMeta(displayName = "Pride Bot", shortName = "Pride")
     }
 
     /**
@@ -669,9 +674,9 @@ fun RealmZoneTransitionBanner(
     ) {
         val accentColor = remember(zone) { GrowtopiaHudLogic.resolveZoneAccentColor(zone) }
         val subtitle = when (zone) {
-            WorldZone.HELL -> "OBSIDIAN & LAVA • BILIK GANJIL"
-            WorldZone.EARTH -> "WHITE DOOR LOBBY • DIRT LOCK"
-            WorldZone.HEAVEN -> "PEARLY GATE & AWAN • BILIK GENAP"
+            WorldZone.HELL -> "OBSIDIAN & LAVA • SAYAP NERAKA"
+            WorldZone.EARTH -> "LOBBY UTAMA • BILIK BOT & DIRT LOCK"
+            WorldZone.HEAVEN -> "PEARLY GATE & AWAN • SAYAP SURGA"
         }
         GrowtopiaFramePanel(
             containerColor = Color(0xE8161020),
@@ -1127,12 +1132,12 @@ fun GrowtopiaHeaderPopupMenu(
                         bottomShadowColor = GrowtopiaPanelBg,
                         rivetColor = if (butlerSummary.overdueCount > 0) GrowtopiaGoldTrim else GrowtopiaGoldBorder,
                         modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buka papan To-Do dan pengingat Butler"
+                        accessibilityLabel = "Buka papan To-Do dan pengingat Ratatoskr"
                     ) {
                         val butlerLabel = when {
-                            butlerSummary.overdueCount > 0 -> "To-Do Butler (${butlerSummary.overdueCount} telat!)"
-                            butlerSummary.pendingCount > 0 -> "To-Do Butler (${butlerSummary.pendingCount})"
-                            else -> "To-Do Butler"
+                            butlerSummary.overdueCount > 0 -> "To-Do Ratatoskr (${butlerSummary.overdueCount} telat!)"
+                            butlerSummary.pendingCount > 0 -> "To-Do Ratatoskr (${butlerSummary.pendingCount})"
+                            else -> "To-Do Ratatoskr"
                         }
                         GrowtopiaOutlinedPixelText(
                             text = butlerLabel,

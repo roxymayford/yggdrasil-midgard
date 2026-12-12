@@ -216,7 +216,7 @@ class SpriteAtlasTest {
     }
 
     @Test
-    fun `upgraded 128x128 devil atlas contract validates 35 frames, anchor 64x118, and 0 wearables`() {
+    fun `upgraded 128x128 devil atlas contract validates 51 frames, reactions, anchor 64x118, and 0 wearables`() {
         val devilAssetFile = listOf(
             File("src/main/assets/characters/devil/devil.json"),
             File("app/src/main/assets/characters/devil/devil.json")
@@ -234,10 +234,14 @@ class SpriteAtlasTest {
               "animations": {
                 "idle": { "frames": [0, 1, 2, 3, 4, 5], "durationsMs": [165, 170, 160, 150, 170, 155], "fps": 6.19, "loop": true },
                 "walk": { "frames": [6, 7, 8, 9, 10, 11, 12, 13], "durationsMs": [90, 90, 90, 90, 90, 90, 90, 90], "fps": 11.11, "loop": true },
-                "jump_up": { "frames": [14, 15, 16, 17], "durationsMs": [50, 65, 80, 95], "fps": 13.79, "loop": false },
-                "fall": { "frames": [18, 19, 20, 21, 22, 23], "durationsMs": [75, 75, 75, 85, 75, 75], "fps": 13.04, "loop": true },
+                "jump_up": { "frames": [14, 15, 16, 17], "durationsMs": [60, 80, 80, 85], "fps": 13.11, "loop": false },
+                "fall": { "frames": [18, 19, 20, 21, 22, 23], "durationsMs": [75, 75, 95, 90, 80, 80], "fps": 12.12, "loop": true },
                 "land": { "frames": [24, 25, 26], "durationsMs": [60, 70, 80], "fps": 14.29, "loop": false },
-                "action": { "frames": [27, 28, 29, 30, 31, 32, 33, 34], "durationsMs": [70, 60, 45, 55, 70, 70, 70, 80], "fps": 15.38, "loop": false }
+                "action": { "frames": [27, 28, 29, 30, 31, 32, 33, 34], "durationsMs": [70, 60, 45, 55, 70, 70, 70, 80], "fps": 15.38, "loop": false },
+                "shocked": { "frames": [35, 36, 37, 38], "durationsMs": [105, 105, 105, 105], "fps": 9.52, "loop": true },
+                "angry": { "frames": [39, 40, 41, 42], "durationsMs": [115, 115, 115, 115], "fps": 8.70, "loop": true },
+                "grossed": { "frames": [43, 44, 45, 46], "durationsMs": [125, 125, 125, 125], "fps": 8.0, "loop": true },
+                "happy": { "frames": [47, 48, 49, 50], "durationsMs": [140, 140, 140, 140], "fps": 7.14, "loop": true }
               },
               "wearables": []
             }
@@ -255,6 +259,15 @@ class SpriteAtlasTest {
         assertEquals(6, atlas.animations.getValue("fall").frames.size)
         assertEquals(3, atlas.animations.getValue("land").frames.size)
         assertEquals(8, atlas.animations.getValue("action").frames.size)
+        for (clip in listOf("shocked", "angry", "grossed", "happy")) {
+            val anim = atlas.animations.getValue(clip)
+            assertEquals(4, anim.frames.size, "$clip harus memiliki 4 frame")
+            assertTrue(anim.loop, "$clip harus loop")
+        }
+        assertEquals(listOf(35, 36, 37, 38), atlas.animations.getValue("shocked").frames)
+        assertEquals(listOf(39, 40, 41, 42), atlas.animations.getValue("angry").frames)
+        assertEquals(listOf(43, 44, 45, 46), atlas.animations.getValue("grossed").frames)
+        assertEquals(listOf(47, 48, 49, 50), atlas.animations.getValue("happy").frames)
         assertEquals(0, atlas.wearables.size)
         assertEquals(30, SpriteAtlasParser.resolveAnimationFrame(atlas.animations.getValue("action"), 180L))
     }
@@ -329,10 +342,14 @@ class SpriteAtlasTest {
         ).firstOrNull { it.isFile }
         assertNotNull(butlerFile, "butler_npc.json harus tersedia di direktori assets")
 
+        val resolvedButlerFile = requireNotNull(butlerFile) { "butler_npc.json harus tersedia" }
         val atlas = SpriteAtlasParser.parseCharacterAtlas(
-            requireNotNull(butlerFile) { "butler_npc.json harus tersedia" }.readText(Charsets.UTF_8)
+            resolvedButlerFile.readText(Charsets.UTF_8)
         )
         assertEquals("butler_npc", atlas.id)
+        assertEquals("sheet.png", atlas.image)
+        assertTrue(File(resolvedButlerFile.parentFile, atlas.image).isFile)
+        assertTrue(File(resolvedButlerFile.parentFile, "icon.png").isFile)
         assertEquals(48, atlas.frameWidth)
         assertEquals(48, atlas.frameHeight)
         assertEquals(8, atlas.columns)
@@ -347,26 +364,264 @@ class SpriteAtlasTest {
     }
 
     @Test
-    fun `parses yggdrasil prop sprite json with 64x96 frames and idle plus glow animations`() {
+    fun `parses erebus_npc character sheet json with 48x48 frames and 6 animations`() {
+        val erebusFile = listOf(
+            File("src/main/assets/characters/erebus_npc/erebus_npc.json"),
+            File("app/src/main/assets/characters/erebus_npc/erebus_npc.json")
+        ).firstOrNull { it.isFile }
+        assertNotNull(erebusFile, "erebus_npc.json harus tersedia di direktori assets")
+
+        val resolvedErebusFile = requireNotNull(erebusFile) { "erebus_npc.json harus tersedia" }
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedErebusFile.readText(Charsets.UTF_8),
+            expectedId = "erebus_npc"
+        )
+        assertEquals("erebus_npc", atlas.id)
+        assertEquals("sheet.png", atlas.image)
+        assertTrue(File(resolvedErebusFile.parentFile, atlas.image).isFile)
+        assertTrue(File(resolvedErebusFile.parentFile, "icon.png").isFile)
+        assertEquals(48, atlas.frameWidth)
+        assertEquals(48, atlas.frameHeight)
+        assertEquals(8, atlas.columns)
+        assertEquals(24, atlas.anchor.x)
+        assertEquals(46, atlas.anchor.y)
+        assertEquals(6, atlas.animations.getValue("idle").frames.size)
+        assertEquals(4, atlas.animations.getValue("greet").frames.size)
+        assertEquals(4, atlas.animations.getValue("working").frames.size)
+        assertEquals(4, atlas.animations.getValue("ready").frames.size)
+        assertEquals(4, atlas.animations.getValue("alert").frames.size)
+        assertEquals(2, atlas.animations.getValue("offline").frames.size)
+        assertEquals(0, atlas.wearables.size)
+    }
+
+    @Test
+    fun `parses yggdrasil prop sprite json with 192x224 frames and idle plus glow animations`() {
         val yggFile = listOf(
             File("src/main/assets/props/yggdrasil/yggdrasil.json"),
             File("app/src/main/assets/props/yggdrasil/yggdrasil.json")
         ).firstOrNull { it.isFile }
         assertNotNull(yggFile, "yggdrasil.json harus tersedia di direktori assets/props/yggdrasil")
 
+        val resolvedYggFile = requireNotNull(yggFile) { "yggdrasil.json harus tersedia" }
         val atlas = SpriteAtlasParser.parseCharacterAtlas(
-            requireNotNull(yggFile) { "yggdrasil.json harus tersedia" }.readText(Charsets.UTF_8),
+            resolvedYggFile.readText(Charsets.UTF_8),
             expectedId = "yggdrasil"
         )
         assertEquals("yggdrasil", atlas.id)
         assertEquals("sheet.png", atlas.image)
-        assertEquals(64, atlas.frameWidth)
-        assertEquals(96, atlas.frameHeight)
-        assertEquals(8, atlas.columns)
-        assertEquals(32, atlas.anchor.x)
-        assertEquals(94, atlas.anchor.y)
+        assertTrue(File(resolvedYggFile.parentFile, atlas.image).isFile)
+        assertTrue(File(resolvedYggFile.parentFile, "icon.png").isFile)
+        assertEquals(192, atlas.frameWidth)
+        assertEquals(224, atlas.frameHeight)
+        assertEquals(4, atlas.columns)
+        assertEquals(96, atlas.anchor.x)
+        assertEquals(220, atlas.anchor.y)
         assertEquals(4, atlas.animations.getValue("idle").frames.size)
         assertEquals(4, atlas.animations.getValue("glow").frames.size)
         assertEquals(0, atlas.wearables.size)
+    }
+
+    @Test
+    fun `parses gluttony_bot character sheet json with 48x48 frames and all 5 bot animations`() {
+        val jsonFile = listOf(
+            File("src/main/assets/characters/gluttony_bot/gluttony_bot.json"),
+            File("app/src/main/assets/characters/gluttony_bot/gluttony_bot.json")
+        ).firstOrNull { it.isFile }
+        assertNotNull(jsonFile, "gluttony_bot.json harus tersedia di direktori assets/characters")
+
+        val resolved = requireNotNull(jsonFile) { "gluttony_bot.json harus tersedia" }
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolved.readText(Charsets.UTF_8),
+            expectedId = "gluttony_bot"
+        )
+        assertEquals("gluttony_bot", atlas.id)
+        assertEquals("sheet.png", atlas.image)
+        assertTrue(File(resolved.parentFile, atlas.image).isFile)
+        assertTrue(File(resolved.parentFile, "icon.png").isFile)
+        assertEquals(48, atlas.frameWidth)
+        assertEquals(48, atlas.frameHeight)
+        assertEquals(8, atlas.columns)
+        assertEquals(24, atlas.anchor.x)
+        assertEquals(46, atlas.anchor.y)
+        assertEquals(2, atlas.animations.getValue("idle").frames.size)
+        assertEquals(4, atlas.animations.getValue("working").frames.size)
+        assertEquals(2, atlas.animations.getValue("waiting_input").frames.size)
+        assertEquals(3, atlas.animations.getValue("error").frames.size)
+        assertEquals(1, atlas.animations.getValue("disconnected").frames.size)
+        assertEquals(0, atlas.wearables.size)
+    }
+
+    @Test
+    fun `parses wrath_bot character sheet json with 48x48 frames and all 5 bot animations`() {
+        val jsonFile = listOf(
+            File("src/main/assets/characters/wrath_bot/wrath_bot.json"),
+            File("app/src/main/assets/characters/wrath_bot/wrath_bot.json")
+        ).firstOrNull { it.isFile }
+        assertNotNull(jsonFile, "wrath_bot.json harus tersedia di direktori assets/characters")
+
+        val resolved = requireNotNull(jsonFile) { "wrath_bot.json harus tersedia" }
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolved.readText(Charsets.UTF_8),
+            expectedId = "wrath_bot"
+        )
+        assertEquals("wrath_bot", atlas.id)
+        assertEquals("sheet.png", atlas.image)
+        assertTrue(File(resolved.parentFile, atlas.image).isFile)
+        assertTrue(File(resolved.parentFile, "icon.png").isFile)
+        assertEquals(48, atlas.frameWidth)
+        assertEquals(48, atlas.frameHeight)
+        assertEquals(8, atlas.columns)
+        assertEquals(24, atlas.anchor.x)
+        assertEquals(46, atlas.anchor.y)
+        assertEquals(2, atlas.animations.getValue("idle").frames.size)
+        assertEquals(4, atlas.animations.getValue("working").frames.size)
+        assertEquals(2, atlas.animations.getValue("waiting_input").frames.size)
+        assertEquals(3, atlas.animations.getValue("error").frames.size)
+        assertEquals(1, atlas.animations.getValue("disconnected").frames.size)
+        assertEquals(0, atlas.wearables.size)
+    }
+
+    @Test
+    fun `parses envy_bot lust_bot and pride_bot character sheet jsons with 48x48 frames and all 5 bot animations`() {
+        for (botId in listOf("envy_bot", "lust_bot", "pride_bot")) {
+            val jsonFile = listOf(
+                File("src/main/assets/characters/$botId/$botId.json"),
+                File("app/src/main/assets/characters/$botId/$botId.json")
+            ).firstOrNull { it.isFile }
+            assertNotNull(jsonFile, "$botId.json harus tersedia di direktori assets/characters")
+
+            val resolved = requireNotNull(jsonFile) { "$botId.json harus tersedia" }
+            val atlas = SpriteAtlasParser.parseCharacterAtlas(
+                resolved.readText(Charsets.UTF_8),
+                expectedId = botId
+            )
+            assertEquals(botId, atlas.id)
+            assertEquals("sheet.png", atlas.image)
+            assertTrue(File(resolved.parentFile, atlas.image).isFile)
+            assertTrue(File(resolved.parentFile, "icon.png").isFile)
+            assertEquals(48, atlas.frameWidth)
+            assertEquals(48, atlas.frameHeight)
+            assertEquals(8, atlas.columns)
+            assertEquals(24, atlas.anchor.x)
+            assertEquals(46, atlas.anchor.y)
+            assertEquals(2, atlas.animations.getValue("idle").frames.size)
+            assertEquals(4, atlas.animations.getValue("working").frames.size)
+            assertEquals(2, atlas.animations.getValue("waiting_input").frames.size)
+            assertEquals(3, atlas.animations.getValue("error").frames.size)
+            assertEquals(1, atlas.animations.getValue("disconnected").frames.size)
+            assertEquals(0, atlas.wearables.size)
+        }
+    }
+
+    @Test
+    fun `parses celestial_sun and celestial_moon prop jsons with 64x64 frames and 4 idle frames`() {
+        for (propId in listOf("celestial_sun", "celestial_moon")) {
+            val jsonFile = listOf(
+                File("src/main/assets/props/$propId/$propId.json"),
+                File("app/src/main/assets/props/$propId/$propId.json")
+            ).firstOrNull { it.isFile }
+            assertNotNull(jsonFile, "$propId.json harus tersedia di direktori assets/props")
+
+            val resolved = requireNotNull(jsonFile) { "$propId.json harus tersedia" }
+            val atlas = SpriteAtlasParser.parseCharacterAtlas(
+                resolved.readText(Charsets.UTF_8),
+                expectedId = propId
+            )
+            assertEquals(propId, atlas.id)
+            assertEquals("sheet.png", atlas.image)
+            assertTrue(File(resolved.parentFile, atlas.image).isFile)
+            assertTrue(File(resolved.parentFile, "icon.png").isFile)
+            assertEquals(64, atlas.frameWidth)
+            assertEquals(64, atlas.frameHeight)
+            assertEquals(4, atlas.columns)
+            assertEquals(32, atlas.anchor.x)
+            assertEquals(32, atlas.anchor.y)
+            assertEquals(listOf(0, 1, 2, 3), atlas.animations.getValue("idle").frames)
+            assertEquals(0, atlas.wearables.size)
+        }
+    }
+
+    @Test
+    fun `tiles json registers earth_door prop with wooden-mossy closed and open frames`() {
+        val tilesFile = listOf(
+            File("src/main/assets/tiles/tiles.json"),
+            File("app/src/main/assets/tiles/tiles.json")
+        ).firstOrNull { it.isFile }
+        val resolved = requireNotNull(tilesFile) { "tiles.json harus tersedia di assets/tiles" }
+        val tileset = SpriteAtlasParser.parseTilesetAtlas(resolved.readText(Charsets.UTF_8))
+        val earthDoor = requireNotNull(tileset.props["earth_door"]) { "earth_door harus terdaftar" }
+        assertEquals(listOf(6, 7), earthDoor.frames)
+        assertEquals(32, earthDoor.w)
+        assertEquals(48, earthDoor.h)
+        assertEquals(16, earthDoor.anchor.x)
+        assertEquals(48, earthDoor.anchor.y)
+        assertTrue(earthDoor.interactive)
+    }
+
+    @Test
+    fun `parses npc_nest and npc_dining sanctuary prop jsons with expected dimensions and clips`() {
+        val nestFile = listOf(
+            File("src/main/assets/props/npc_nest/npc_nest.json"),
+            File("app/src/main/assets/props/npc_nest/npc_nest.json")
+        ).firstOrNull { it.isFile }
+        val resolvedNest = requireNotNull(nestFile) { "npc_nest.json harus tersedia di assets/props/npc_nest" }
+        val nestAtlas = SpriteAtlasParser.parseCharacterAtlas(resolvedNest.readText(Charsets.UTF_8), expectedId = "npc_nest")
+        assertEquals("npc_nest", nestAtlas.id)
+        assertTrue(File(resolvedNest.parentFile, nestAtlas.image).isFile)
+        assertTrue(File(resolvedNest.parentFile, "icon.png").isFile)
+        assertEquals(192, nestAtlas.frameWidth)
+        assertEquals(72, nestAtlas.frameHeight)
+        assertEquals(4, nestAtlas.columns)
+        assertEquals(96, nestAtlas.anchor.x)
+        assertEquals(68, nestAtlas.anchor.y)
+        assertEquals(listOf(0, 1, 2, 3), nestAtlas.animations.getValue("idle").frames)
+        assertEquals(listOf(4, 5, 6, 7), nestAtlas.animations.getValue("night").frames)
+
+        val diningFile = listOf(
+            File("src/main/assets/props/npc_dining/npc_dining.json"),
+            File("app/src/main/assets/props/npc_dining/npc_dining.json")
+        ).firstOrNull { it.isFile }
+        val resolvedDining = requireNotNull(diningFile) { "npc_dining.json harus tersedia di assets/props/npc_dining" }
+        val diningAtlas = SpriteAtlasParser.parseCharacterAtlas(resolvedDining.readText(Charsets.UTF_8), expectedId = "npc_dining")
+        assertEquals("npc_dining", diningAtlas.id)
+        assertTrue(File(resolvedDining.parentFile, diningAtlas.image).isFile)
+        assertTrue(File(resolvedDining.parentFile, "icon.png").isFile)
+        assertEquals(160, diningAtlas.frameWidth)
+        assertEquals(64, diningAtlas.frameHeight)
+        assertEquals(4, diningAtlas.columns)
+        assertEquals(80, diningAtlas.anchor.x)
+        assertEquals(60, diningAtlas.anchor.y)
+        assertEquals(listOf(0, 1, 2, 3), diningAtlas.animations.getValue("idle").frames)
+        assertEquals(listOf(4, 5, 6, 7), diningAtlas.animations.getValue("meal").frames)
+    }
+
+    @Test
+    fun `parses all 5 roaming animal atlases with 36 frames including eat sleep run mischief and affection`() {
+        for (animalId in listOf("bat_bot", "cat_bot", "dog_bot", "dragon_bot", "wild_dragon")) {
+            val jsonFile = listOf(
+                File("src/main/assets/characters/$animalId/$animalId.json"),
+                File("app/src/main/assets/characters/$animalId/$animalId.json")
+            ).firstOrNull { it.isFile }
+            val resolved = requireNotNull(jsonFile) { "$animalId.json harus tersedia di assets/characters/$animalId" }
+            val atlas = SpriteAtlasParser.parseCharacterAtlas(
+                resolved.readText(Charsets.UTF_8),
+                expectedId = animalId
+            )
+            assertEquals(animalId, atlas.id)
+            assertTrue(File(resolved.parentFile, atlas.image).isFile)
+            assertTrue(File(resolved.parentFile, "icon.png").isFile)
+            assertEquals(8, atlas.columns)
+            val eat = atlas.animations.getValue("eat")
+            assertEquals(listOf(24, 25, 26, 27), eat.frames)
+            assertTrue(eat.loop)
+            val mischief = atlas.animations.getValue("mischief")
+            assertEquals(listOf(28, 29, 30, 31), mischief.frames)
+            assertTrue(mischief.loop)
+            val affection = atlas.animations.getValue("affection")
+            assertEquals(listOf(32, 33, 34, 35), affection.frames)
+            assertTrue(affection.loop)
+            assertEquals(listOf(20, 21, 22, 23), atlas.animations.getValue("sleep").frames)
+            assertEquals(4, atlas.animations.getValue("run").frames.size)
+        }
     }
 }

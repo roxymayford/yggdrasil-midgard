@@ -14,6 +14,61 @@ const EARTH_ZENITH: Color32 = Color32::from_rgb(0x26, 0x5B, 0xB8);
 const HEAVEN_ZENITH: Color32 = Color32::from_rgb(0x54, 0xA8, 0xFF);
 const BEDROCK_BOTTOM: Color32 = Color32::from_rgb(0x12, 0x0D, 0x18);
 const SHADOW: Color32 = Color32::from_rgba_premultiplied(0x03, 0x03, 0x06, 0x78);
+const SECONDS_PER_DAY: f32 = 86_400.0;
+const VISIBLE_ELEVATION_CUTOFF: f32 = -0.22;
+
+/// Menghitung sudut orbit 24 jam `(sun_angle_rad, moon_angle_rad)` dari detik lokal hari berjalan.
+pub fn celestial_angles(seconds_of_day: f32) -> (f32, f32) {
+    let wrapped = seconds_of_day.rem_euclid(SECONDS_PER_DAY);
+    let frac = wrapped / SECONDS_PER_DAY;
+    let sun_angle = (0.75 - frac) * std::f32::consts::TAU;
+    let moon_angle = sun_angle + std::f32::consts::PI;
+    (sun_angle, moon_angle)
+}
+
+const HORIZON_WORLD_Y: f32 = BG_WORLD_TOP_Y + 96.0;
+const ZENITH_WORLD_Y: f32 = BG_WORLD_TOP_Y - 120.0;
+const ORBIT_RADIUS_WORLD_Y: f32 = HORIZON_WORLD_Y - ZENITH_WORLD_Y;
+
+/// Menghitung posisi dunia `(world_x, world_y)` benda langit agar menyatu di langit dunia
+/// tanpa mengikuti pergerakan kamera/karakter.
+pub fn celestial_world_pos(angle_rad: f32, hell_end_world_x: f32, heaven_start_world_x: f32) -> (f32, f32) {
+    let earth_center_x = (hell_end_world_x + heaven_start_world_x) * 0.5;
+    let radius_x = ((heaven_start_world_x - hell_end_world_x) * 0.5 * 0.80).max(160.0);
+    let wx = earth_center_x + angle_rad.cos() * radius_x;
+    let wy = HORIZON_WORLD_Y - angle_rad.sin() * ORBIT_RADIUS_WORLD_Y;
+    (wx, wy)
+}
+
+/// Faktor malam penuh zona Bumi (`0.0` = siang cerah, `1.0` = tengah malam).
+pub fn earth_night_factor(sun_elevation: f32) -> f32 {
+    ((0.18 - sun_elevation) / 0.40).clamp(0.0, 1.0)
+}
+
+/// Faktor fajar/senja zona Bumi (`1.0` saat matahari terbit/terbenam, `0.0` saat siang/tengah malam).
+pub fn earth_twilight_factor(sun_elevation: f32) -> f32 {
+    (1.0 - sun_elevation.abs() / 0.28).clamp(0.0, 1.0)
+}
+
+/// Menghitung opasitas nuansa malam dan senja `(night_alpha, twilight_alpha)` pada langit Bumi.
+pub fn earth_sky_tints(sun_elevation: f32) -> (f32, f32) {
+    let night_alpha = earth_night_factor(sun_elevation) * 0.80;
+    let twilight_alpha = earth_twilight_factor(sun_elevation) * 0.34;
+    (night_alpha, twilight_alpha)
+}
+
+/// Intensitas cahaya obor/lentera (`0.0..1.0`) berdasarkan zona dan elevasi matahari.
+pub fn torch_light_intensity(zone: Zone, sun_elevation: f32) -> f32 {
+    match zone {
+        Zone::Earth => {
+            let nf = earth_night_factor(sun_elevation);
+            let tf = earth_twilight_factor(sun_elevation) * 0.65;
+            0.14 + 0.86 * nf.max(tf)
+        }
+        Zone::Hell => 0.58,
+        Zone::Heaven => 0.42,
+    }
+}
 
 /// Kamera + konversi koordinat. Semua hitungan dilakukan dalam piksel FISIK (bukan `points`)
 /// agar skala integer tetap tajam walau Windows display scaling 125%/150%.
@@ -94,7 +149,14 @@ fn blit_cell(
 
 // ---------------------------------------------------------------- background
 
-pub fn draw_background(painter: &Painter, view: &View, world: &RealmWorld, assets: &WorldAssets) {
+pub fn draw_background(
+    painter: &Painter,
+    view: &View,
+    world: &RealmWorld,
+    assets: &WorldAssets,
+    day_seconds: f32,
+    elapsed_ms: u64,
+) {
     painter.rect_filled(view.rect_px(0.0, 0.0, view.vw_px, view.vh_px), 0.0, BEDROCK_BOTTOM);
     let hell_seam =
         ((world.zones.hell_end_world_x() - view.cam_x) * view.scale).round().clamp(0.0, view.vw_px);
@@ -102,19 +164,25 @@ pub fn draw_background(painter: &Painter, view: &View, world: &RealmWorld, asset
         .round()
         .clamp(hell_seam, view.vw_px);
     let bg = &assets.backgrounds;
-    draw_zone_span(painter, view, &bg.hell, HELL_ZENITH, 0.0, hell_seam, assets);
-    draw_zone_span(painter, view, &bg.earth, EARTH_ZENITH, hell_seam, heaven_seam, assets);
-    draw_zone_span(painter, view, &bg.heaven, HEAVEN_ZENITH, heaven_seam, view.vw_px, assets);
+    let earth_world_x = (world.zones.hell_end_world_x(), world.zones.heaven_start_world_x());
+    draw_zone_span(painter, view, &bg.hell, HELL_ZENITH, false, earth_world_x, 0.0, hell_seam, assets, day_seconds, elapsed_ms);
+    draw_zone_span(painter, view, &bg.earth, EARTH_ZENITH, true, earth_world_x, hell_seam, heaven_seam, assets, day_seconds, elapsed_ms);
+    draw_zone_span(painter, view, &bg.heaven, HEAVEN_ZENITH, false, earth_world_x, heaven_seam, view.vw_px, assets, day_seconds, elapsed_ms);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_zone_span(
     painter: &Painter,
     view: &View,
     zone: &ZoneBackground,
     zenith: Color32,
+    is_earth: bool,
+    earth_world_x: (f32, f32),
     left: f32,
     right: f32,
     assets: &WorldAssets,
+    day_seconds: f32,
+    elapsed_ms: u64,
 ) {
     if right <= left {
         return;
@@ -127,21 +195,256 @@ fn draw_zone_span(
     }
     let sw = (spec.width * view.scale).round().max(1.0);
     let sh = (spec.height * view.scale).round().max(1.0);
+
+    // 1. Layer langit dasar (0x parallax)
+    draw_bg_tiled_layer(&clipped, view, &zone.sky, spec.parallax_speeds.sky, left, right, top, sw, sh);
+
+    // 2. Nuansa langit real-time + bintang dunia (Bumi) + orbit dunia Matahari & Bulan Robotik
+    let (sun_angle, moon_angle) = celestial_angles(day_seconds);
+    let sun_elev = sun_angle.sin();
+    let night_factor = earth_night_factor(sun_elev);
+    let twilight_factor = earth_twilight_factor(sun_elev);
+    if is_earth {
+        let (night_alpha, twilight_alpha) = earth_sky_tints(sun_elev);
+        if night_alpha > 0.005 {
+            let a = (night_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            clipped.rect_filled(
+                view.rect_px(left, 0.0, right - left, view.vh_px),
+                0.0,
+                Color32::from_rgba_unmultiplied(0x0A, 0x11, 0x28, a),
+            );
+        }
+        if twilight_alpha > 0.005 {
+            let a = (twilight_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+            clipped.rect_filled(
+                view.rect_px(left, 0.0, right - left, view.vh_px),
+                0.0,
+                Color32::from_rgba_unmultiplied(0xFF, 0x8A, 0x30, a),
+            );
+        }
+        if night_factor > 0.05 {
+            draw_earth_night_stars(&clipped, view, earth_world_x, left, right, night_factor, elapsed_ms);
+        }
+    }
+
+    let cull_margin = 96.0 * view.scale;
+    if sun_angle.sin() >= VISIBLE_ELEVATION_CUTOFF {
+        let (wx, wy) = celestial_world_pos(sun_angle, earth_world_x.0, earth_world_x.1);
+        let (cx, cy) = view.w2px(wx, wy);
+        if cx >= left - cull_margin && cx <= right + cull_margin {
+            draw_celestial_body(&clipped, view, &assets.celestial_sun, (0xFF, 0xD8, 0x4D), cx, cy, elapsed_ms);
+        }
+    }
+    if moon_angle.sin() >= VISIBLE_ELEVATION_CUTOFF {
+        let (wx, wy) = celestial_world_pos(moon_angle, earth_world_x.0, earth_world_x.1);
+        let (cx, cy) = view.w2px(wx, wy);
+        if cx >= left - cull_margin && cx <= right + cull_margin {
+            draw_celestial_body(&clipped, view, &assets.celestial_moon, (0x7F, 0xD9, 0xFF), cx, cy, elapsed_ms);
+        }
+    }
+
+    // 3. Layer gunung/pulau jauh (0.2x) dan pepohonan/tebing dekat (0.5x)
     for (layer, speed) in [
-        (&zone.sky, spec.parallax_speeds.sky),
         (&zone.far, spec.parallax_speeds.far),
         (&zone.near, spec.parallax_speeds.near),
     ] {
-        let scroll = (view.cam_x * speed * view.scale).round();
-        let mut x = -(scroll.rem_euclid(sw));
-        while x < right {
-            if x + sw > left {
-                let src = Rect::from_min_size(Pos2::ZERO, vec2(layer.w, layer.h));
-                blit(&clipped, view, layer, src, Rect::from_min_size(pos2(x, top), vec2(sw, sh)), false);
-            }
-            x += sw;
+        draw_bg_tiled_layer(&clipped, view, layer, speed, left, right, top, sw, sh);
+    }
+
+    if is_earth {
+        if night_factor > 0.01 {
+            let a = (night_factor * 0.44 * 255.0).round().clamp(0.0, 255.0) as u8;
+            clipped.rect_filled(
+                view.rect_px(left, 0.0, right - left, view.vh_px),
+                0.0,
+                Color32::from_rgba_unmultiplied(0x06, 0x0B, 0x20, a),
+            );
+        }
+        if twilight_factor > 0.01 {
+            let a = (twilight_factor * 0.12 * 255.0).round().clamp(0.0, 255.0) as u8;
+            clipped.rect_filled(
+                view.rect_px(left, 0.0, right - left, view.vh_px),
+                0.0,
+                Color32::from_rgba_unmultiplied(0xFF, 0x7A, 0x26, a),
+            );
         }
     }
+}
+
+fn draw_earth_night_stars(
+    painter: &Painter,
+    view: &View,
+    earth_world_x: (f32, f32),
+    left: f32,
+    right: f32,
+    night_factor: f32,
+    elapsed_ms: u64,
+) {
+    let earth_start = earth_world_x.0;
+    let earth_span_w = (earth_world_x.1 - earth_start).max(320.0);
+    let min_wy = BG_WORLD_TOP_Y - 220.0;
+    let span_wh = (HORIZON_WORLD_Y - 24.0 - min_wy).max(120.0);
+    let time_s = elapsed_ms as f32 * 0.004;
+    for idx in 0..48u32 {
+        let wx = earth_start + ((idx * 137 + 41) % 997) as f32 / 997.0 * earth_span_w;
+        let wy = min_wy + ((idx * 251 + 19) % 887) as f32 / 887.0 * span_wh;
+        let (sx, sy) = view.w2px(wx, wy);
+        if sx < left - 4.0 || sx > right + 4.0 || sy < -4.0 || sy > view.vh_px + 4.0 {
+            continue;
+        }
+        let twinkle = 0.45 + 0.55 * (0.5 + 0.5 * (time_s + idx as f32 * 1.37).sin());
+        let alpha = (night_factor * twinkle * 0.88).clamp(0.0, 1.0);
+        if alpha <= 0.02 {
+            continue;
+        }
+        let a = (alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+        let col = if idx.is_multiple_of(3) {
+            Color32::from_rgba_unmultiplied(0xC8, 0xEF, 0xFF, a)
+        } else {
+            Color32::from_rgba_unmultiplied(0xF7, 0xF8, 0xFC, a)
+        };
+        let sz = if idx.is_multiple_of(5) { 2.0 } else { 1.0 } * view.scale;
+        painter.rect_filled(view.rect_px(sx.round(), sy.round(), sz, sz), 0.0, col);
+    }
+}
+
+/// Menggambar selubung gelap malam Bumi serta pendaran cahaya obor & lentera yang berkedip hangat.
+pub fn draw_night_and_torch_lighting(
+    painter: &Painter,
+    view: &View,
+    world: &RealmWorld,
+    day_seconds: f32,
+    elapsed_ms: u64,
+) {
+    let (sun_angle, _) = celestial_angles(day_seconds);
+    let sun_elev = sun_angle.sin();
+    let night_factor = earth_night_factor(sun_elev);
+    let twilight_factor = earth_twilight_factor(sun_elev);
+
+    let earth_left =
+        ((world.zones.hell_end_world_x() - view.cam_x) * view.scale).round().clamp(0.0, view.vw_px);
+    let earth_right = ((world.zones.heaven_start_world_x() - view.cam_x) * view.scale)
+        .round()
+        .clamp(earth_left, view.vw_px);
+    if earth_right > earth_left {
+        if night_factor > 0.02 {
+            let a = (night_factor * 0.42 * 255.0).round().clamp(0.0, 255.0) as u8;
+            painter.rect_filled(
+                view.rect_px(earth_left, 0.0, earth_right - earth_left, view.vh_px),
+                0.0,
+                Color32::from_rgba_unmultiplied(0x05, 0x09, 0x1A, a),
+            );
+        }
+        if twilight_factor > 0.04 {
+            let a = (twilight_factor * 0.07 * 255.0).round().clamp(0.0, 255.0) as u8;
+            painter.rect_filled(
+                view.rect_px(earth_left, 0.0, earth_right - earth_left, view.vh_px),
+                0.0,
+                Color32::from_rgba_unmultiplied(0xFF, 0x7A, 0x26, a),
+            );
+        }
+    }
+
+    if night_factor > 0.05 {
+        let (dx, dy) = view.w2px(world.spawn_x, world.spawn_y - 22.0);
+        let door_pt = view.p(dx, dy);
+        let r_pt = (52.0 * view.scale) / view.ppp;
+        let a = (night_factor * 0.14 * 255.0).round().clamp(0.0, 255.0) as u8;
+        painter.circle_filled(door_pt, r_pt, Color32::from_rgba_unmultiplied(0xFF, 0xE5, 0x99, a));
+    }
+
+    let glow_margin = 120.0 * view.scale;
+    for (idx, torch) in world.torches.iter().enumerate() {
+        let intensity = torch_light_intensity(torch.zone, sun_elev);
+        if intensity <= 0.05 {
+            continue;
+        }
+        let (cx, cy) = view.w2px(torch.x, torch.y - 10.0);
+        if cx < -glow_margin || cx > view.vw_px + glow_margin || cy < -glow_margin || cy > view.vh_px + glow_margin {
+            continue;
+        }
+        let t = elapsed_ms as f32;
+        let flicker = 1.0
+            + 0.06 * (t * 0.011 + idx as f32 * 1.9).sin()
+            + 0.03 * (t * 0.019 + idx as f32 * 0.7).cos();
+        let center_pt = view.p(cx, cy);
+        let is_heaven = torch.zone == Zone::Heaven;
+        let outer = if is_heaven { (0x9A, 0xDB, 0xF8) } else { (0xFF, 0x6A, 0x1A) };
+        let mid = if is_heaven { (0xFF, 0xE5, 0x8F) } else { (0xFF, 0xB2, 0x38) };
+        let core = if is_heaven { (0xF7, 0xF8, 0xFC) } else { (0xFF, 0xF3, 0x94) };
+        for (rgb, rad_world, base_alpha) in [
+            (outer, 96.0_f32, 0.16_f32),
+            (mid, 58.0_f32, 0.24_f32),
+            (core, 26.0_f32, 0.30_f32),
+        ] {
+            let r_pt = (rad_world * view.scale * flicker) / view.ppp;
+            let a = (base_alpha * intensity * 255.0).round().clamp(0.0, 255.0) as u8;
+            painter.circle_filled(center_pt, r_pt, Color32::from_rgba_unmultiplied(rgb.0, rgb.1, rgb.2, a));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_bg_tiled_layer(
+    painter: &Painter,
+    view: &View,
+    layer: &Sheet,
+    speed: f32,
+    left: f32,
+    right: f32,
+    top: f32,
+    sw: f32,
+    sh: f32,
+) {
+    let scroll = (view.cam_x * speed * view.scale).round();
+    let mut x = -(scroll.rem_euclid(sw));
+    while x < right {
+        if x + sw > left {
+            let src = Rect::from_min_size(Pos2::ZERO, vec2(layer.w, layer.h));
+            blit(painter, view, layer, src, Rect::from_min_size(pos2(x, top), vec2(sw, sh)), false);
+        }
+        x += sw;
+    }
+}
+
+fn draw_celestial_body(
+    painter: &Painter,
+    view: &View,
+    atlas: &CharacterAtlas,
+    halo_rgb: (u8, u8, u8),
+    cx_px: f32,
+    cy_px: f32,
+    elapsed_ms: u64,
+) {
+    let spec = &atlas.spec;
+    let frame = atlas.clip("idle").map(|c| c.frame_at(elapsed_ms)).unwrap_or(0);
+    let dw = (spec.frame_width * view.scale).round().max(1.0);
+    let dh = (spec.frame_height * view.scale).round().max(1.0);
+    let ax = (spec.anchor.x * view.scale).round();
+    let ay = (spec.anchor.y * view.scale).round();
+    let center_pt = view.p(cx_px.round(), cy_px.round());
+    let base_r_pt = (dw * 0.42) / view.ppp;
+    let (hr, hg, hb) = halo_rgb;
+    painter.circle_filled(
+        center_pt,
+        base_r_pt * 1.35,
+        Color32::from_rgba_unmultiplied(hr, hg, hb, 31),
+    );
+    painter.circle_filled(
+        center_pt,
+        base_r_pt * 0.92,
+        Color32::from_rgba_unmultiplied(hr, hg, hb, 56),
+    );
+    let dst = Rect::from_min_size(pos2(cx_px.round() - ax, cy_px.round() - ay), vec2(dw, dh));
+    blit_cell(
+        painter,
+        view,
+        &atlas.sheet,
+        frame,
+        (spec.columns.max(1), spec.frame_width, spec.frame_height),
+        dst,
+        false,
+    );
 }
 
 // ---------------------------------------------------------------- tiles
@@ -739,6 +1042,55 @@ pub fn draw_empty_booth_bubble(
     Some(rect)
 }
 
+/// Bilah progres pelepasan diri (*tap/hold to break free*) di atas Devil saat digigit naga.
+pub fn draw_escape_bar(
+    painter: &Painter,
+    view: &View,
+    wx: f32,
+    wy: f32,
+    head_clearance: f32,
+    progress: f32,
+) {
+    let clamped = progress.clamp(0.0, 1.0);
+    let galley = painter.layout_no_wrap(
+        "SAYAP DIGIGIT! TAP / TAHAN [SPACE] / [E]".to_owned(),
+        theme::pixel_font(11.0),
+        Color32::from_rgb(0xFF, 0xC8, 0x2E),
+    );
+    let pad_x = 8.0;
+    let pad_y = 4.0;
+    let bar_h = 6.0;
+    let box_w = (galley.size().x + pad_x * 2.0).max(170.0);
+    let box_h = pad_y * 2.0 + galley.size().y + 4.0 + bar_h;
+    let (sx, sy) = view.w2px(wx, wy - head_clearance);
+    let anchor = view.p(sx, sy);
+    let left = (anchor.x - box_w * 0.5).round();
+    let top = (anchor.y - box_h - 32.0).max(6.0).round();
+    let box_rect = Rect::from_min_size(pos2(left, top), vec2(box_w, box_h));
+
+    painter.rect_filled(box_rect.expand(2.0), 0.0, theme::OUTLINE);
+    painter.rect_filled(box_rect, 0.0, Color32::from_rgb(0x4A, 0x14, 0x20));
+    painter.rect_stroke(
+        box_rect,
+        0.0,
+        Stroke::new(2.0, Color32::from_rgb(0xE6, 0x25, 0x3A)),
+        eframe::egui::StrokeKind::Inside,
+    );
+
+    let text_x = (left + (box_w - galley.size().x) * 0.5).round();
+    let text_y = (top + pad_y).round();
+    painter.galley(pos2(text_x, text_y), galley, Color32::from_rgb(0xFF, 0xC8, 0x2E));
+
+    let track_w = box_w - pad_x * 2.0;
+    let track_rect = Rect::from_min_size(pos2(left + pad_x, text_y + 13.0), vec2(track_w, bar_h));
+    painter.rect_filled(track_rect, 0.0, theme::OUTLINE);
+    if clamped > 0.01 {
+        let fill_w = ((track_w - 2.0) * clamped).max(2.0);
+        let fill_rect = Rect::from_min_size(pos2(track_rect.min.x + 1.0, track_rect.min.y + 1.0), vec2(fill_w, bar_h - 2.0));
+        painter.rect_filled(fill_rect, 0.0, Color32::from_rgb(0xFF, 0xC8, 0x2E));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,5 +1107,73 @@ mod tests {
         let r2 = place_bubble_rect(pos2(215.0, 255.0), size, viewport, 62.0, &[r1]).unwrap();
         assert!(!r1.intersects(r2), "r1={r1:?} should not intersect r2={r2:?}");
         assert!(r2.min.y >= 62.0);
+    }
+}
+
+#[cfg(test)]
+mod celestial_tests {
+    use super::*;
+
+    #[test]
+    fn celestial_angles_match_24h_solar_and_lunar_positions() {
+        let (sun_dawn, moon_dawn) = celestial_angles(6.0 * 3600.0);
+        assert!((sun_dawn.cos() - (-1.0)).abs() < 1e-4);
+        assert!(sun_dawn.sin().abs() < 1e-4);
+        assert!((moon_dawn.cos() - 1.0).abs() < 1e-4);
+        assert!(moon_dawn.sin().abs() < 1e-4);
+
+        let (sun_noon, moon_noon) = celestial_angles(12.0 * 3600.0);
+        assert!(sun_noon.cos().abs() < 1e-4);
+        assert!((sun_noon.sin() - 1.0).abs() < 1e-4);
+        assert!((moon_noon.sin() - (-1.0)).abs() < 1e-4);
+
+        let (sun_dusk, moon_dusk) = celestial_angles(18.0 * 3600.0);
+        assert!((sun_dusk.cos() - 1.0).abs() < 1e-4);
+        assert!(sun_dusk.sin().abs() < 1e-4);
+        assert!((moon_dusk.cos() - (-1.0)).abs() < 1e-4);
+
+        let (sun_mid, moon_mid) = celestial_angles(0.0);
+        assert!((sun_mid.sin() - (-1.0)).abs() < 1e-4);
+        assert!((moon_mid.sin() - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn earth_sky_tints_and_torch_intensity_respond_to_solar_elevation() {
+        let (night_noon, twi_noon) = earth_sky_tints(1.0);
+        assert!(night_noon.abs() < 1e-6);
+        assert!(twi_noon.abs() < 1e-6);
+
+        let (night_dawn, twi_dawn) = earth_sky_tints(0.0);
+        assert!((night_dawn - 0.36).abs() < 1e-4);
+        assert!((twi_dawn - 0.34).abs() < 1e-4);
+
+        let (night_mid, twi_mid) = earth_sky_tints(-1.0);
+        assert!((night_mid - 0.80).abs() < 1e-4);
+        assert!(twi_mid.abs() < 1e-6);
+
+        let day_torch = torch_light_intensity(Zone::Earth, 1.0);
+        let dusk_torch = torch_light_intensity(Zone::Earth, 0.0);
+        let night_torch = torch_light_intensity(Zone::Earth, -1.0);
+        assert!((day_torch - 0.14).abs() < 1e-5);
+        assert!(dusk_torch > day_torch && dusk_torch < night_torch);
+        assert!((night_torch - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn celestial_world_pos_stays_anchored_in_earth_world_coordinates() {
+        let hell_end = 1504.0;
+        let heaven_start = 3008.0;
+        let earth_center = (hell_end + heaven_start) * 0.5;
+        let (sun_noon, _) = celestial_angles(12.0 * 3600.0);
+        let (wx, wy) = celestial_world_pos(sun_noon, hell_end, heaven_start);
+        assert!((wx - earth_center).abs() < 1e-2);
+        assert!((wy - ZENITH_WORLD_Y).abs() < 1e-2);
+        assert!(wy < BG_WORLD_TOP_Y);
+
+        let (sun_dawn, _) = celestial_angles(6.0 * 3600.0);
+        let (dx, dy) = celestial_world_pos(sun_dawn, hell_end, heaven_start);
+        assert!(dx < earth_center);
+        assert!((dy - HORIZON_WORLD_Y).abs() < 1e-2);
+        assert!(dy <= 480.0);
     }
 }

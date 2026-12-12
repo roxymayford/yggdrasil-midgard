@@ -9,6 +9,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +25,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -32,6 +37,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -65,6 +72,7 @@ import com.roxymayford.roxterm.ui.world.hud.GrowtopiaHudLogic
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaStatusShapeIcon
 import com.roxymayford.roxterm.ui.world.hud.StatusCueSpec
 import com.roxymayford.roxterm.ui.world.tile.BoothSlot
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -115,7 +123,9 @@ fun AgentSpeechBubblesOverlay(
     butlerSummary: ButlerSummary = ButlerSummary(),
     butlerX: Float? = null,
     butlerY: Float? = null,
+    isButlerBubbleHidden: Boolean = false,
     onButlerTapped: () -> Unit = {},
+    onHideButlerBubble: () -> Unit = {},
     outboxActiveAgents: Set<String> = emptySet()
 ) {
     val density = LocalDensity.current
@@ -212,13 +222,14 @@ fun AgentSpeechBubblesOverlay(
             )
         }
 
-        if (butlerX != null && butlerY != null) {
+        if (butlerX != null && butlerY != null && !isButlerBubbleHidden) {
             val butlerOverdue = butlerSummary.overdueCount > 0 || butlerSummary.agentAttentionCount > 0
             ButlerSpeechBubbleCard(
                 summary = butlerSummary,
                 reduceFlashing = reduceFlashing,
                 pulseState = if (butlerOverdue && !reduceFlashing) waitingPulseState else null,
                 onClick = onButlerTapped,
+                onSwipeHide = onHideButlerBubble,
                 modifier = Modifier.offset {
                     frameTickProvider()
                     val scale = cameraSnapshot.worldScale
@@ -413,8 +424,12 @@ private fun ButlerSpeechBubbleCard(
     reduceFlashing: Boolean,
     pulseState: State<Float>?,
     onClick: () -> Unit,
+    onSwipeHide: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val dismissThresholdPx = with(LocalDensity.current) { 56.dp.toPx() }
+    var dragOffsetX by remember { mutableFloatStateOf(0f) }
+    val latestOnSwipeHide by rememberUpdatedState(onSwipeHide)
     val isAlerting = summary.overdueCount > 0 || summary.agentAttentionCount > 0
     val titleColor = when (summary.mood) {
         ButlerMood.DISAPPOINTED,
@@ -431,20 +446,41 @@ private fun ButlerSpeechBubbleCard(
         ButlerMood.CALM -> GrowtopiaGoldBorder
     }
     val headerTitle = when (summary.mood) {
-        ButlerMood.DISAPPOINTED -> "[x] BUTLER Lv.${summary.level}"
-        ButlerMood.ALERT -> "[!] BUTLER Lv.${summary.level}"
-        ButlerMood.PROUD -> "[*] BUTLER Lv.${summary.level}"
+        ButlerMood.DISAPPOINTED -> "[x] RATATOSKR Lv.${summary.level}"
+        ButlerMood.ALERT -> "[!] RATATOSKR Lv.${summary.level}"
+        ButlerMood.PROUD -> "[*] RATATOSKR Lv.${summary.level}"
         ButlerMood.BUSY,
-        ButlerMood.CALM -> "BUTLER Lv.${summary.level}"
+        ButlerMood.CALM -> "RATATOSKR Lv.${summary.level}"
     }
 
     Box(
         modifier = modifier
             .widthIn(min = 124.dp, max = 164.dp)
             .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+            .graphicsLayer {
+                translationX = dragOffsetX
+                alpha = (1f - (abs(dragOffsetX) / dismissThresholdPx) * 0.65f).coerceIn(0.25f, 1f)
+            }
+            .pointerInput(dismissThresholdPx) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        dragOffsetX += dragAmount
+                    },
+                    onDragEnd = {
+                        if (abs(dragOffsetX) >= dismissThresholdPx) {
+                            latestOnSwipeHide()
+                        }
+                        dragOffsetX = 0f
+                    },
+                    onDragCancel = {
+                        dragOffsetX = 0f
+                    }
+                )
+            }
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
-                contentDescription = "Royal Butler Level ${summary.level}: ${summary.headlineText}. Ketuk untuk membuka daftar tugas."
+                contentDescription = "Butler Ratatoskr Level ${summary.level}: ${summary.headlineText}. Ketuk untuk membuka daftar tugas."
             }
             .drawBehind {
                 val tailHeightPx = 6.dp.toPx()

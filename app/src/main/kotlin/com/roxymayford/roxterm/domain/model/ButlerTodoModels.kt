@@ -601,9 +601,9 @@ object ButlerTodoLogic {
         val pendingCount = activeItems.size
 
         val title = when {
-            overdueCount > 0 -> "Briefing Butler: $overdueCount tugas terlambat!"
-            pendingCount > 0 -> "Briefing Butler: $pendingCount tugas hari ini"
-            else -> "Briefing Butler: Jadwal kerajaan bersih"
+            overdueCount > 0 -> "Briefing Ratatoskr: $overdueCount tugas terlambat!"
+            pendingCount > 0 -> "Briefing Ratatoskr: $pendingCount tugas hari ini"
+            else -> "Briefing Ratatoskr: Jadwal kerajaan bersih"
         }
 
         val parts = mutableListOf<String>()

@@ -35,6 +35,11 @@ object CharacterSkinSerializer : KSerializer<CharacterSkin> {
         return when (normalized) {
             "SLOTH_BOT", "SLOTH" -> CharacterSkin.ENGINEER
             "GREED_BOT", "GREED" -> CharacterSkin.CYBORG
+            "GLUTTONY_BOT", "GLUTTONY" -> CharacterSkin.GLUTTONY
+            "WRATH_BOT", "WRATH" -> CharacterSkin.WRATH
+            "ENVY_BOT", "ENVY" -> CharacterSkin.ENVY
+            "LUST_BOT", "LUST" -> CharacterSkin.LUST
+            "PRIDE_BOT", "PRIDE" -> CharacterSkin.PRIDE
             else -> CharacterSkin.entries.firstOrNull { it.name == normalized } ?: CharacterSkin.ENGINEER
         }
     }

@@ -226,6 +226,10 @@ pub struct WorldAssets {
     pub ui: UiAtlas,
     pub characters: HashMap<String, CharacterAtlas>,
     pub yggdrasil: CharacterAtlas,
+    pub npc_nest: CharacterAtlas,
+    pub npc_dining: CharacterAtlas,
+    pub celestial_sun: CharacterAtlas,
+    pub celestial_moon: CharacterAtlas,
 }
 
 #[derive(Deserialize, Clone, Copy, Debug)]
@@ -295,10 +299,30 @@ impl WorldAssets {
         let ui_sheet = load_sheet(ctx, &format!("ui/{}", ui_spec.image))?;
 
         let mut characters = HashMap::new();
-        for id in ["devil", "butler_npc", "sloth_bot", "greed_bot", "commander_bot"] {
+        for id in [
+            "devil",
+            "butler_npc",
+            "sloth_bot",
+            "greed_bot",
+            "commander_bot",
+            "gluttony_bot",
+            "wrath_bot",
+            "envy_bot",
+            "lust_bot",
+            "pride_bot",
+            "bat_bot",
+            "cat_bot",
+            "dog_bot",
+            "dragon_bot",
+            "wild_dragon",
+        ] {
             characters.insert(id.to_string(), load_character(ctx, &format!("characters/{id}"), id)?);
         }
         let yggdrasil = load_character(ctx, "props/yggdrasil", "yggdrasil")?;
+        let npc_nest = load_character(ctx, "props/npc_nest", "npc_nest")?;
+        let npc_dining = load_character(ctx, "props/npc_dining", "npc_dining")?;
+        let celestial_sun = load_character(ctx, "props/celestial_sun", "celestial_sun")?;
+        let celestial_moon = load_character(ctx, "props/celestial_moon", "celestial_moon")?;
 
         Ok(Self {
             backgrounds: Backgrounds { spec: bg_spec, hell, earth, heaven },
@@ -306,6 +330,10 @@ impl WorldAssets {
             ui: UiAtlas { spec: ui_spec, sheet: ui_sheet },
             characters,
             yggdrasil,
+            npc_nest,
+            npc_dining,
+            celestial_sun,
+            celestial_moon,
         })
     }
 }
@@ -399,6 +427,7 @@ mod tests {
         assert_png_decodes(&format!("tiles/{}", tiles.tiles_sheet));
         assert_png_decodes(&format!("tiles/{}", tiles.props_sheet));
         assert!(tiles.props.contains_key("white_door"));
+        assert!(tiles.props.contains_key("earth_door"));
         assert!(tiles.props.contains_key("door"));
         assert!(tiles.props.contains_key("pearly_door"));
 
@@ -424,13 +453,55 @@ mod tests {
             ("characters/sloth_bot", "sloth_bot"),
             ("characters/greed_bot", "greed_bot"),
             ("characters/commander_bot", "commander_bot"),
+            ("characters/gluttony_bot", "gluttony_bot"),
+            ("characters/wrath_bot", "wrath_bot"),
+            ("characters/envy_bot", "envy_bot"),
+            ("characters/lust_bot", "lust_bot"),
+            ("characters/pride_bot", "pride_bot"),
+            ("characters/bat_bot", "bat_bot"),
+            ("characters/cat_bot", "cat_bot"),
+            ("characters/dog_bot", "dog_bot"),
+            ("characters/dragon_bot", "dragon_bot"),
+            ("characters/wild_dragon", "wild_dragon"),
             ("props/yggdrasil", "yggdrasil"),
+            ("props/npc_nest", "npc_nest"),
+            ("props/npc_dining", "npc_dining"),
+            ("props/celestial_sun", "celestial_sun"),
+            ("props/celestial_moon", "celestial_moon"),
         ] {
             let spec: CharacterSpec = read_json(&format!("{dir}/{id}.json")).unwrap();
-            let file = spec.image.or(spec.sheet).unwrap_or_else(|| "sheet.png".into());
+            let file = spec.image.clone().or(spec.sheet.clone()).unwrap_or_else(|| "sheet.png".into());
             assert_png_decodes(&format!("{dir}/{file}"));
             if dir.starts_with("characters/") {
                 assert_png_decodes(&format!("{dir}/icon.png"));
+            }
+            if id == "devil" {
+                for clip in ["shocked", "angry", "grossed", "happy"] {
+                    let c = spec
+                        .animations
+                        .get(clip)
+                        .unwrap_or_else(|| panic!("devil missing reaction clip {clip}"));
+                    assert_eq!(c.frames.len(), 4, "devil {clip} must have 4 frames");
+                    assert!(c.looping, "devil {clip} must loop");
+                }
+            }
+            if matches!(id, "bat_bot" | "cat_bot" | "dog_bot" | "dragon_bot" | "wild_dragon") {
+                let eat = spec.animations.get("eat").unwrap_or_else(|| panic!("{id} missing eat clip"));
+                assert_eq!(eat.frames, vec![24, 25, 26, 27], "{id} eat frames mismatch");
+                assert!(eat.looping, "{id} eat clip must loop");
+                let mischief = spec
+                    .animations
+                    .get("mischief")
+                    .unwrap_or_else(|| panic!("{id} missing mischief clip"));
+                assert_eq!(mischief.frames, vec![28, 29, 30, 31], "{id} mischief frames mismatch");
+                assert!(mischief.looping, "{id} mischief clip must loop");
+                let affection = spec
+                    .animations
+                    .get("affection")
+                    .unwrap_or_else(|| panic!("{id} missing affection clip"));
+                assert_eq!(affection.frames, vec![32, 33, 34, 35], "{id} affection frames mismatch");
+                assert!(affection.looping, "{id} affection clip must loop");
+                assert!(spec.animations.contains_key("run"), "{id} missing run clip");
             }
         }
         assert!(window_icon().is_some());

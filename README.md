@@ -30,7 +30,7 @@
   <img src="https://img.shields.io/badge/Kotlin-2.4.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.4.21" />
   <img src="https://img.shields.io/badge/Rust-egui_%2B_russh-EA580C?style=flat-square&logo=rust&logoColor=white" alt="Rust Desktop" />
   <img src="https://img.shields.io/badge/Python-3.10_Offline-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10 Offline" />
-  <img src="https://img.shields.io/badge/Release_Version-v1.3.1-1F2937?style=flat-square" alt="Version 1.3.1" />
+  <img src="https://img.shields.io/badge/Release_Version-v2.0.0-1F2937?style=flat-square" alt="Version 2.0.0" />
 </p>
 
 <p>
@@ -113,13 +113,15 @@ flowchart TD
 ## Yggdrasil: Android SSH &amp; `tmux` Control Room
 
 ### Interactive 2D Pixel Art `tmux` World
-* **Three Realms 60 FPS Platformer:** Explore Hell, Earth, and Heaven zones rendered from deterministic `32x32` tile maps and pixel art sprite sheets.
+* **Equalized Three Realms &amp; Landmarks:** Explore equalized `Hell`, `Earth`, and `Heaven` zones anchored by the Giant Yggdrasil World Tree, Ratatoskr squirrel butler NPC, Erebus void vault keeper NPC, and a `2x2` Android home screen Ratatoskr pet widget.
+* **Seven Deadly Sin Bots &amp; Modular Hero:** Command `tmux` booths skinned as all seven Sin Bots rendered in 2.5D perspective (`Sloth`, `Greed`, `Gluttony`, `Wrath`, `Envy`, `Lust`, `Pride`), and control a rebuilt modular Devil hero sprite sheet with separate torso, front and back legs, arms, dual swords, and expressive reactions.
+* **Living World Atmosphere &amp; Shaders:** Experience a real time Earth day and night cycle with world space orbiting Sun and Moon, dawn and sunset atmospheric shaders, smooth radial torch lightmaps with player body occlusion dimming, and five roaming 2.5D wildlife companions including the Wild Wyrm dragon with daily sleep and dining routines, platform jumping, and interactive reactions.
 * **Arcade &amp; Direct Touch Controls:** Move with customizable multitouch controls (directional pad, `JUMP`, `ACT`, and left handed mode toggle) or tap portals and characters directly on canvas.
-* **Live `tmux` Session Monitoring:** Each booth reflects a live `tmux` session on your host server, surfacing ANSI stripped pane output inside white comic speech bubbles, real time status shapes (`IDLE`, `WORKING`, `WAITING_APPROVAL`, `ERROR`), quick command replies, and instant portal transitions into the attached shell.
+* **Live `tmux` Session Monitoring:** Each booth reflects a live `tmux` session on your host server, surfacing ANSI stripped pane output inside swipe to hide comic speech bubbles, real time status shapes (`IDLE`, `WORKING`, `WAITING_APPROVAL`, `ERROR`), quick command replies, and instant portal transitions into the attached shell.
 
 ### Full Termux Terminal (`tmux attach`)
 * Integrates Termux `terminal-view` and `terminal-emulator` (`v0.118.3`) wired directly to an interactive SSH PTY channel.
-* Ships with a customizable Extra Keys toolbar (`Esc`, `Ctrl`, `Alt`, `Tab`, arrows, common symbols), pinch to zoom typography, scrollback history, and clipboard copy and paste.
+* Ships with a customizable Extra Keys toolbar (`Esc`, `Ctrl`, `Alt`, `Tab`, arrows, common symbols), a swipe to hide Erebus peeking popup above the bar, pinch to zoom typography, scrollback history, and clipboard copy and paste.
 
 ### World Tree &amp; Nine Realms Git Explorer
 * **Nine Realms Overview:** Inspect Git repositories across your server alongside current branch, dirty file count, and ahead or behind indicators.
@@ -128,7 +130,7 @@ flowchart TD
 
 ### Port Forwarding, File Transfers &amp; Security
 * **Localhost SSH Tunnels &amp; In App Browser:** Forward multiple remote loopback services to Android and preview web interfaces without leaving the app.
-* **SFTP Upload Queue &amp; Verified Outbox Export:** Share files directly from Android into organized remote `tmux` directories via `WorkManager`, and pull server exports back with `sha256sum` verification, archive safety guards, and optional host helpers in `scripts/server/`.
+* **SFTP Upload Queue &amp; Verified Outbox Export:** Share files directly from Android into organized remote `tmux` directories via `WorkManager` using an auto refreshed agent dropdown selector, and pull server exports back with `sha256sum` verification, archive safety guards, and optional host helpers in `scripts/server/`.
 * **Task &amp; Reminder Organizer:** Maintain local Room checklists, scheduled reminders, and daily briefing notifications anchored to your `tmux` workflows.
 * **Strong Cryptography &amp; Keepalive:** Supports Ed25519 and RSA keys stored in Android Keystore + Google Tink (`1.24.0`), Trust On First Use (TOFU) host key pinning, configurable 20 second keepalive heartbeats inside a persistent `specialUse` foreground service, optional WakeLock control, and seamless Tailscale support.
 
@@ -136,7 +138,7 @@ flowchart TD
 
 ## Yggdrasil Desktop (Windows x64)
 
-Built natively in **Rust** (`eframe` / `egui` / `glow`) sharing the exact 2D sprite sheets, tile sets, and Growtopia visual styling of the Android client.
+Built natively in **Rust** (`eframe` / `egui` / `glow`) sharing the exact 2D sprite sheets, seven 2.5D Sin Bots, Equalized Three Realms map, living world cycle, and Growtopia visual styling of the Android client.
 
 * **Native 60 FPS Game &amp; Split View Terminal:** Walk and jump with keyboard (`WASD` / arrows / `Space`) or click any booth directly on canvas to jump straight into its interactive `vt100` SSH PTY terminal, alongside an adjustable Split View pane, Extra Keys bar, and responsive HUD.
 * **Crisp Modern Typography:** Renders UI menus, status pills, buttons, and terminal cells using **Plus Jakarta Sans** and **JetBrains Mono** with complete Unicode glyph fallbacks.
@@ -211,16 +213,16 @@ Midgard bundles an on device CPython `3.10` environment powered by Chaquopy (`17
 
 ## Quick Start &amp; Installation (Android &amp; Windows)
 
-Both the **Android APK** (`v1.3.1`) and the **Windows Desktop EXE** (`v1.3.1`) are published together on the **GitHub Releases** page with SHA256 checksums (`SHA256SUMS.txt`).
+Both the **Android APK** (`v2.0.0`) and the **Windows Desktop EXE** (`v2.0.0`) are published together on the **GitHub Releases** page with SHA256 checksums (`SHA256SUMS.txt`).
 
 <p align="left">
   <a href="https://github.com/roxymayford/yggdrasil-midgard/releases/latest">
-    <img src="https://img.shields.io/badge/Download_Latest-Release_v1.3.1-16A34A?style=for-the-badge&logo=github&logoColor=white" alt="Download Yggdrasil & Midgard Releases" />
+    <img src="https://img.shields.io/badge/Download_Latest-Release_v2.0.0-16A34A?style=for-the-badge&logo=github&logoColor=white" alt="Download Yggdrasil & Midgard Releases" />
   </a>
 </p>
 
-### 1. Android (`v1.3.1`, Android 10+ `arm64`)
-1. Download **`yggdrasil_midgard_v1.3.1_android_arm64.apk`** and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/roxymayford/yggdrasil-midgard/releases/latest).
+### 1. Android (`v2.0.0`, Android 10+ `arm64`)
+1. Download **`yggdrasil_midgard_v2.0.0_android_arm64.apk`** and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/roxymayford/yggdrasil-midgard/releases/latest).
 2. Verify integrity locally (optional):
 
 ```bash
@@ -230,18 +232,18 @@ sha256sum -c SHA256SUMS.txt
 3. Install directly on your Android phone (allow "Install unknown apps" when prompted) or via USB/ADB:
 
 ```bash
-adb install -r yggdrasil_midgard_v1.3.1_android_arm64.apk
+adb install -r yggdrasil_midgard_v2.0.0_android_arm64.apk
 ```
 
-### 2. Windows Desktop (`v1.3.1`, Windows 10/11 x64)
-1. Download **`yggdrasil_desktop_v1.3.1_windows_x64.exe`** and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/roxymayford/yggdrasil-midgard/releases/latest).
+### 2. Windows Desktop (`v2.0.0`, Windows 10/11 x64)
+1. Download **`yggdrasil_desktop_v2.0.0_windows_x64.exe`** and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/roxymayford/yggdrasil-midgard/releases/latest).
 2. Optionally verify its SHA256 hash in PowerShell:
 
 ```powershell
-(Get-FileHash .\yggdrasil_desktop_v1.3.1_windows_x64.exe -Algorithm SHA256).Hash
+(Get-FileHash .\yggdrasil_desktop_v2.0.0_windows_x64.exe -Algorithm SHA256).Hash
 ```
 
-3. Double click **`yggdrasil_desktop_v1.3.1_windows_x64.exe`** to launch directly (portable single executable; automatically creates your Desktop shortcut on first run).
+3. Double click **`yggdrasil_desktop_v2.0.0_windows_x64.exe`** to launch directly (portable single executable; automatically creates your Desktop shortcut on first run).
 
 <a id="build"></a>
 

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -98,6 +99,7 @@ class RosterDataStore internal constructor(
         private const val DEFAULT_DATASTORE_FILE = "roxterm_agent_roster.preferences_pb"
         private const val CURRENT_SCHEMA_VERSION = 1
         private val ROSTER_JSON_KEY = stringPreferencesKey("agent_roster_json")
+        private val RATATOSKR_BUBBLE_HIDDEN_KEY = booleanPreferencesKey("ratatoskr_bubble_hidden")
 
         private val json = Json {
             ignoreUnknownKeys = true
@@ -275,6 +277,33 @@ class RosterDataStore internal constructor(
                     nowEpochSeconds = nowEpochSeconds
                 )
                 prefs[ROSTER_JSON_KEY] = encodeEntries(updated)
+            }
+        }
+    }
+
+    /**
+     * Aliran reaktif apakah bubble chat NPC Butler Ratatoskr sedang disembunyikan secara persisten.
+     */
+    val ratatoskrBubbleHiddenFlow: Flow<Boolean> = dataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                SafeLogger.w(TAG, "Failed to read ratatoskrBubbleHiddenFlow; emitting false", error)
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs -> prefs[RATATOSKR_BUBBLE_HIDDEN_KEY] ?: false }
+        .distinctUntilChanged()
+        .flowOn(dispatchers.io)
+
+    /**
+     * Menyimpan status sembunyikan/tampilkan bubble chat NPC Butler Ratatoskr secara persisten.
+     */
+    suspend fun setRatatoskrBubbleHidden(hidden: Boolean) {
+        withContext(dispatchers.io) {
+            dataStore.edit { prefs ->
+                prefs[RATATOSKR_BUBBLE_HIDDEN_KEY] = hidden
             }
         }
     }

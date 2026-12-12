@@ -303,6 +303,23 @@
         "y": 48
       },
       "interactive": true
+    },
+    "earth_door": {
+      "frames": [
+        6,
+        7
+      ],
+      "durationsMs": [
+        200,
+        200
+      ],
+      "w": 32,
+      "h": 48,
+      "anchor": {
+        "x": 16,
+        "y": 48
+      },
+      "interactive": true
     }
   }
 }

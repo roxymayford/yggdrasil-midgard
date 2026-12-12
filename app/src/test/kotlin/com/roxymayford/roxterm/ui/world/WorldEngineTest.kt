@@ -561,9 +561,16 @@ class WorldEngineTest {
         assertTrue(WorldMovementMath.isWithinYggdrasilRange(world.yggdrasilX - 40f, world.yggdrasilY, world))
         assertFalse(WorldMovementMath.isWithinYggdrasilRange(world.yggdrasilX - 60f, world.yggdrasilY, world))
 
-        // Di posisi Butler tidak memicu jangkauan Yggdrasil.
+        // Di posisi Butler (sebelah Yggdrasil) tetap memicu Butler tanpa menabrak jangkauan Yggdrasil atau Erebus.
         assertTrue(WorldMovementMath.isWithinButlerRange(world.butlerX, world.butlerY, world))
         assertFalse(WorldMovementMath.isWithinYggdrasilRange(world.butlerX, world.butlerY, world))
+        assertFalse(WorldMovementMath.isWithinErebusRange(world.butlerX, world.butlerY, world))
+
+        // Di posisi Erebus (kanan White Door) hanya memicu jangkauan Erebus tanpa menabrak White Door, Butler, atau Yggdrasil.
+        assertTrue(WorldMovementMath.isWithinErebusRange(world.erebusX, world.erebusY, world))
+        assertFalse(WorldMovementMath.isWithinButlerRange(world.erebusX, world.erebusY, world))
+        assertFalse(WorldMovementMath.isWithinYggdrasilRange(world.erebusX, world.erebusY, world))
+        assertFalse(WorldMovementMath.isWithinErebusRange(world.spawnX, world.spawnY, world))
     }
 
     private fun sampleNode(

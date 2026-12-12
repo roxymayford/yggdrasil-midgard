@@ -74,10 +74,23 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 
 private const val SANDBOX_TAG = "SpriteSandboxScreen"
-private val SANDBOX_CHARACTER_IDS = listOf("devil", "sloth_bot", "greed_bot", "commander_bot", "butler_npc")
+private val SANDBOX_CHARACTER_IDS = listOf(
+    "devil",
+    "sloth_bot",
+    "greed_bot",
+    "commander_bot",
+    "gluttony_bot",
+    "wrath_bot",
+    "envy_bot",
+    "lust_bot",
+    "pride_bot",
+    "butler_npc",
+    "erebus_npc"
+)
 
 /**
- * Layar uji animasi sprite atlas (`devil`, `sloth_bot`, `greed_bot`, `commander_bot`)
+ * Layar uji animasi sprite atlas (`devil`, `sloth_bot`, `greed_bot`, `commander_bot`,
+ * `gluttony_bot`, `wrath_bot`, `envy_bot`, `lust_bot`, `pride_bot`, `butler_npc`, `erebus_npc`)
  * dengan pratinjau seluruh klip animasi, *horizontal flip*, varian palet untuk Bot,
  * serta verifikasi jangkar & hitbox `20 × 32 px` menggunakan `FilterQuality.None`.
  */
@@ -443,13 +456,18 @@ private fun SandboxAtlasStage(
         "devil" -> CharacterSkin.DEVIL
         "sloth_bot" -> CharacterSkin.ENGINEER
         "greed_bot" -> CharacterSkin.CYBORG
-        "butler_npc" -> CharacterSkin.DEVIL
+        "gluttony_bot" -> CharacterSkin.GLUTTONY
+        "wrath_bot" -> CharacterSkin.WRATH
+        "envy_bot" -> CharacterSkin.ENVY
+        "lust_bot" -> CharacterSkin.LUST
+        "pride_bot" -> CharacterSkin.PRIDE
+        "butler_npc", "erebus_npc" -> CharacterSkin.DEVIL
         else -> CharacterSkin.COMMANDER
     }
     val status = when (animationName) {
         "working" -> AgentStatus.WORKING
         "waiting_input" -> AgentStatus.WAITING_APPROVAL
-        "error" -> AgentStatus.ERROR
+        "error", "alert" -> AgentStatus.ERROR
         "disconnected", "offline" -> AgentStatus.OFFLINE
         else -> AgentStatus.IDLE
     }

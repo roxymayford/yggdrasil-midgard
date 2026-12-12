@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use chrono::Timelike;
+
 use eframe::egui::{
     self, Align2, Color32, ColorImage, FontId, Key, LayerId, Order, Rect, RichText, Sense, Stroke,
     StrokeKind, TextureHandle, TextureOptions, ViewportCommand, pos2, vec2,
@@ -77,12 +79,26 @@ struct WorldHitTarget {
     action: WorldHitAction,
 }
 
-const BOT_IDS: [&str; 3] = ["sloth_bot", "greed_bot", "commander_bot"];
+const BOT_IDS: [&str; 8] = [
+    "sloth_bot",
+    "greed_bot",
+    "commander_bot",
+    "gluttony_bot",
+    "wrath_bot",
+    "envy_bot",
+    "lust_bot",
+    "pride_bot",
+];
 
-const SELECTABLE_BOT_SKINS: [(&str, &str); 4] = [
+const SELECTABLE_BOT_SKINS: [(&str, &str); 9] = [
     ("sloth_bot", "Sloth Bot"),
     ("greed_bot", "Greed Bot"),
     ("commander_bot", "Commander"),
+    ("gluttony_bot", "Gluttony Bot"),
+    ("wrath_bot", "Wrath Bot"),
+    ("envy_bot", "Envy Bot"),
+    ("lust_bot", "Lust Bot"),
+    ("pride_bot", "Pride Bot"),
     ("devil", "Devil"),
 ];
 
@@ -277,6 +293,10 @@ fn due_preset_label(preset: usize) -> &'static str {
 pub struct YggApp {
     assets: Result<WorldAssets, String>,
     world: RealmWorld,
+    ambient_animals: Vec<crate::world::AmbientAnimalNpc>,
+    living_interaction: crate::world::LivingWorldInteraction,
+    player_idle_sec: f32,
+    player_anim_override: Option<&'static str>,
     body: Body,
     tuning: Tuning,
     accumulator: f32,
@@ -307,6 +327,8 @@ pub struct YggApp {
 
     menu_open: bool,
     modal_bot_session: Option<String>,
+    butler_bubble_dragging: bool,
+    butler_bubble_drag_dx: f32,
     kill_confirm_session: Option<String>,
     create_session_modal: bool,
     roster_modal: bool,
@@ -359,11 +381,17 @@ pub struct YggApp {
     skip_terminal_paste_frame: bool,
 }
 
+fn local_day_seconds() -> f32 {
+    let now_local = chrono::Local::now();
+    (now_local.hour() * 3600 + now_local.minute() * 60 + now_local.second()) as f32
+}
+
 impl YggApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install_growtopia_theme(&cc.egui_ctx);
 
         let world = RealmWorld::build(5);
+        let ambient_animals = crate::world::build_ambient_animals_for_time(&world, local_day_seconds());
         let body = Body::new(world.spawn_x, world.spawn_y);
         let store = ConfigStore::default_store();
         let mut prefs = store.load_prefs();
@@ -442,6 +470,10 @@ impl YggApp {
         Self {
             assets: WorldAssets::load(&cc.egui_ctx),
             world,
+            ambient_animals,
+            living_interaction: crate::world::LivingWorldInteraction::default(),
+            player_idle_sec: 0.0,
+            player_anim_override: None,
             body,
             tuning: Tuning::default(),
             accumulator: 0.0,
@@ -470,6 +502,8 @@ impl YggApp {
             toast: init_toast,
             menu_open: false,
             modal_bot_session: None,
+            butler_bubble_dragging: false,
+            butler_bubble_drag_dx: 0.0,
             kill_confirm_session: None,
             create_session_modal: false,
             roster_modal: false,
@@ -522,6 +556,13 @@ impl YggApp {
     fn save_desktop_prefs(&mut self) {
         if let Err(e) = self.store.save_prefs(&self.prefs) {
             self.set_toast(e, true);
+        }
+    }
+
+    fn set_ratatoskr_bubble_hidden(&mut self, hidden: bool) {
+        if self.prefs.ratatoskr_bubble_hidden != hidden {
+            self.prefs.ratatoskr_bubble_hidden = hidden;
+            self.save_desktop_prefs();
         }
     }
 
@@ -1094,6 +1135,9 @@ impl YggApp {
                 SshEvent::SessionsUpdated(list) => {
                     if list.len() > self.world.booths.len() {
                         self.world = RealmWorld::build(list.len());
+                        self.living_interaction.clear(&mut self.ambient_animals);
+                        self.ambient_animals =
+                            crate::world::build_ambient_animals_for_time(&self.world, local_day_seconds());
                         self.body.x = self.body.x.clamp(16.0, self.world.map.world_w() - 16.0);
                         self.body.y = self.body.y.clamp(32.0, self.world.map.world_h());
                     }
@@ -1584,7 +1628,7 @@ impl YggApp {
             }
         }
 
-        let (mut input, interact) = if allow_keyboard {
+        let (mut input, action_held, interact) = if allow_keyboard {
             ctx.input(|i| {
                 let jump =
                     i.key_down(Key::Space) || i.key_down(Key::W) || i.key_down(Key::ArrowUp);
@@ -1596,11 +1640,12 @@ impl YggApp {
                         jump_held: jump,
                         jump_pressed: false,
                     },
+                    i.key_down(Key::E) || i.key_down(Key::Enter),
                     i.key_pressed(Key::E) || i.key_pressed(Key::Enter),
                 )
             })
         } else {
-            (Input::default(), false)
+            (Input::default(), false, false)
         };
 
         if input.jump_held && !self.jump_latch {
@@ -1608,18 +1653,88 @@ impl YggApp {
         }
         self.jump_latch = input.jump_held;
 
+        let grabbed_before = self.living_interaction.is_player_grabbed();
+        if grabbed_before && interact {
+            self.living_interaction.register_escape_tap();
+        }
+
         self.accumulator += dt;
         let mut first = true;
         let mut any_jumped = false;
         let mut any_landed = false;
         while self.accumulator >= physics::FIXED_DT {
-            let mut tick_input = input;
-            tick_input.jump_pressed = input.jump_pressed && first;
-            physics::step(&mut self.body, &tick_input, &self.world.map, &self.tuning);
-            any_jumped |= self.body.just_jumped;
-            any_landed |= self.body.just_landed;
+            if !self.living_interaction.is_player_grabbed() {
+                let mut tick_input = input;
+                tick_input.jump_pressed = input.jump_pressed && first;
+                physics::step(&mut self.body, &tick_input, &self.world.map, &self.tuning);
+                any_jumped |= self.body.just_jumped;
+                any_landed |= self.body.just_landed;
+            } else {
+                self.body.vx = 0.0;
+            }
             self.accumulator -= physics::FIXED_DT;
             first = false;
+        }
+        let elapsed_sec = (self.elapsed_ms / 1000.0) as f32;
+        let schedule_phase = crate::world::schedule_phase_for(local_day_seconds());
+        for npc in &mut self.ambient_animals {
+            npc.step_with_schedule_and_map(dt, elapsed_sec, schedule_phase, Some(&self.world.map));
+        }
+
+        let has_move_input = input.left || input.right || input.down || input.jump_held || input.jump_pressed || interact;
+        if self.body.grounded && !has_move_input && self.body.vx.abs() < 4.0 && !grabbed_before {
+            self.player_idle_sec += dt;
+        } else {
+            self.player_idle_sec = 0.0;
+        }
+
+        let interaction_step = self.living_interaction.step(
+            dt,
+            self.body.x,
+            self.body.y,
+            self.body.grounded,
+            self.player_idle_sec,
+            input.left,
+            input.right,
+            input.jump_held,
+            action_held,
+            input.jump_pressed,
+            interact,
+            has_move_input,
+            schedule_phase,
+            &self.world,
+            &mut self.ambient_animals,
+        );
+        if let Some(ox) = interaction_step.override_player_x {
+            self.body.x = ox;
+            self.body.vx = 0.0;
+        }
+        if let Some(oy) = interaction_step.override_player_y {
+            self.body.y = oy;
+            self.body.vy = 0.0;
+            self.body.grounded = true;
+        }
+        if let Some(fr) = interaction_step.override_player_facing_right {
+            self.body.facing_right = fr;
+        }
+        if let Some(ivx) = interaction_step.impulse_player_vx {
+            self.body.vx = ivx;
+        }
+        if let Some(ivy) = interaction_step.impulse_player_vy {
+            self.body.vy = ivy;
+            self.body.grounded = false;
+        }
+        self.player_anim_override = if interaction_step.is_grab_locked {
+            Some("shocked")
+        } else {
+            interaction_step.active_clip_override
+        };
+        if let Some(cue) = interaction_step.sound_cue {
+            match cue {
+                crate::world::LivingInteractionSfx::PrankStart => self.audio.play(SfxKind::Proximity),
+                crate::world::LivingInteractionSfx::FriendlyChirp => self.audio.play(SfxKind::ToggleOn),
+                crate::world::LivingInteractionSfx::EscapeFree => self.audio.play(SfxKind::Jump),
+            }
         }
         if any_jumped {
             self.audio.play(SfxKind::Jump);
@@ -1643,7 +1758,7 @@ impl YggApp {
         }
         self.prev_zone = Some(current_zone);
 
-        if interact {
+        if interact && !grabbed_before && !self.living_interaction.is_player_grabbed() {
             self.trigger_world_interact();
         }
 
@@ -1894,7 +2009,7 @@ impl YggApp {
     }
 
     fn draw_world(&mut self, ui: &mut egui::Ui) {
-        let (rect, world_resp) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+        let (rect, world_resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
         let painter = ui.painter_at(rect);
         if let Err(e) = &self.assets {
             painter.rect_filled(rect, 0.0, theme::OUTLINE);
@@ -1952,13 +2067,16 @@ impl YggApp {
             62.0
         };
         let mut placed_bubbles: Vec<Rect> = Vec::new();
+        let mut butler_bubble_hit_rect: Option<Rect> = None;
         let butler_summary = butler::summarize(&self.butler_todos, &self.butler_stats, now_ms);
         let lvl = butler::compute_level_progress(self.butler_stats.total_xp);
         let mood_col = butler_mood_color(butler_summary.mood);
         let butler_header = format!("BUTLER Lv.{}", lvl.level);
 
         if let Ok(assets) = &self.assets {
-            render::draw_background(&painter, &view, &self.world, assets);
+            let day_seconds = local_day_seconds();
+            let schedule_phase = crate::world::schedule_phase_for(day_seconds);
+            render::draw_background(&painter, &view, &self.world, assets, day_seconds, t);
             render::draw_tiles(&painter, &view, &self.world, assets, t);
 
             let w = &self.world;
@@ -1977,10 +2095,10 @@ impl YggApp {
             });
 
             for (i, booth) in w.booths.iter().enumerate() {
-                let key = if booth.zone == Zone::Heaven {
-                    "pearly_door"
-                } else {
-                    "door"
+                let key = match booth.zone {
+                    Zone::Heaven => "pearly_door",
+                    Zone::Earth => "earth_door",
+                    Zone::Hell => "door",
                 };
                 let open = self.near(booth.door_x, booth.door_y) || self.sessions.get(i).is_some();
                 render::draw_prop(&painter, &view, assets, key, booth.door_x, booth.door_y, open);
@@ -2007,6 +2125,64 @@ impl YggApp {
                 false,
                 None,
             );
+
+            let nest_anim = if schedule_phase == crate::world::AmbientSchedulePhase::NestSleep {
+                "night"
+            } else {
+                "idle"
+            };
+            render::draw_character(
+                &painter,
+                &view,
+                &assets.npc_nest,
+                w.nest_x,
+                w.spawn_y,
+                true,
+                nest_anim,
+                t,
+                false,
+                None,
+            );
+
+            let dining_anim = if schedule_phase == crate::world::AmbientSchedulePhase::MorningMeal {
+                "meal"
+            } else {
+                "idle"
+            };
+            render::draw_character(
+                &painter,
+                &view,
+                &assets.npc_dining,
+                w.dining_x,
+                w.spawn_y,
+                true,
+                dining_anim,
+                t,
+                false,
+                None,
+            );
+
+            // Hewan bot NPC 2.5D yang berjalan/terbang mandiri (bukan sesi SSH/tmux).
+            let perched_bat_idx = self.living_interaction.perched_bat_index();
+            for (idx, npc) in self.ambient_animals.iter().enumerate() {
+                if Some(idx) == perched_bat_idx {
+                    continue;
+                }
+                if let Some(atlas) = assets.characters.get(npc.sprite_id) {
+                    render::draw_character(
+                        &painter,
+                        &view,
+                        atlas,
+                        npc.x,
+                        npc.y,
+                        npc.facing_right,
+                        npc.anim_name(),
+                        npc.anim_elapsed_ms,
+                        !npc.is_airborne(),
+                        None,
+                    );
+                }
+            }
 
             // Hanya gambar sprite bot untuk bilik yang memiliki sesi tmux aktif (sama seperti Android).
             for (i, booth) in w.booths.iter().enumerate() {
@@ -2080,6 +2256,7 @@ impl YggApp {
                 action: WorldHitAction::OpenButler,
             });
 
+            let devil_clip = self.player_anim_override.unwrap_or(self.body.anim);
             let head_clearance = if let Some(devil) = assets.characters.get("devil") {
                 render::draw_character(
                     &painter,
@@ -2088,7 +2265,7 @@ impl YggApp {
                     self.body.x,
                     self.body.y,
                     self.body.facing_right,
-                    self.body.anim,
+                    devil_clip,
                     t,
                     self.body.grounded,
                     None,
@@ -2097,6 +2274,24 @@ impl YggApp {
             } else {
                 84.0
             };
+            if let Some(bat_idx) = self.living_interaction.perched_bat_index()
+                && let Some(bat) = self.ambient_animals.get(bat_idx)
+                && let Some(bat_atlas) = assets.characters.get(bat.sprite_id)
+            {
+                render::draw_character(
+                    &painter,
+                    &view,
+                    bat_atlas,
+                    bat.x,
+                    bat.y,
+                    bat.facing_right,
+                    bat.anim_name(),
+                    bat.anim_elapsed_ms,
+                    false,
+                    None,
+                );
+            }
+            render::draw_night_and_torch_lighting(&painter, &view, &self.world, day_seconds, t);
             render::draw_player_nametag(
                 &painter,
                 &view,
@@ -2105,6 +2300,16 @@ impl YggApp {
                 head_clearance,
                 &player_name,
             );
+            if self.living_interaction.is_player_grabbed() {
+                render::draw_escape_bar(
+                    &painter,
+                    &view,
+                    self.body.x,
+                    self.body.y,
+                    head_clearance,
+                    self.living_interaction.escape_progress,
+                );
+            }
 
             // Gelembung Butler terlebih dahulu, lalu non-fokus, lalu bilik yang sedang difokuskan terakhir agar menonjol
             let butler_title_col = match butler_summary.mood {
@@ -2120,24 +2325,32 @@ impl YggApp {
             let butler_alert =
                 butler_summary.overdue_count > 0 || butler_summary.mood == ButlerMood::Alert;
             let butler_bounce = if butler_alert { -pulse_phase * 3.0 } else { 0.0 };
-            if let Some(butler_bubble_rect) = render::draw_butler_speech_bubble(
-                &painter,
-                &view,
-                rect,
-                hud_top_inset,
-                &mut placed_bubbles,
-                w.butler_x,
-                w.spawn_y,
-                &butler_header,
-                &butler_summary.headline_text,
-                butler_title_col,
-                butler_rim_col,
-                butler_bounce,
-            ) {
-                hit_targets.push(WorldHitTarget {
-                    rect: butler_bubble_rect,
-                    action: WorldHitAction::OpenButler,
-                });
+            if !self.prefs.ratatoskr_bubble_hidden {
+                let drag_shift_world = if self.butler_bubble_dragging {
+                    self.butler_bubble_drag_dx * view.ppp / view.scale
+                } else {
+                    0.0
+                };
+                if let Some(butler_bubble_rect) = render::draw_butler_speech_bubble(
+                    &painter,
+                    &view,
+                    rect,
+                    hud_top_inset,
+                    &mut placed_bubbles,
+                    w.butler_x + drag_shift_world,
+                    w.spawn_y,
+                    &butler_header,
+                    &butler_summary.headline_text,
+                    butler_title_col,
+                    butler_rim_col,
+                    butler_bounce,
+                ) {
+                    butler_bubble_hit_rect = Some(butler_bubble_rect);
+                    hit_targets.push(WorldHitTarget {
+                        rect: butler_bubble_rect,
+                        action: WorldHitAction::OpenButler,
+                    });
+                }
             }
 
             for is_focus_pass in [false, true] {
@@ -2624,6 +2837,30 @@ impl YggApp {
                 ui.ctx().memory_mut(|m| m.surrender_focus(id));
             }
         }
+        // Geser kiri/kanan pada bubble chat Ratatoskr untuk menyembunyikan secara persisten
+        if !any_overlay_modal
+            && world_resp.drag_started()
+            && let Some(pos) = world_resp.interact_pointer_pos()
+            && !overlay_rects.iter().any(|r| r.contains(pos))
+            && butler_bubble_hit_rect.is_some_and(|r| r.contains(pos))
+        {
+            self.butler_bubble_dragging = true;
+            self.butler_bubble_drag_dx = 0.0;
+        }
+        if self.butler_bubble_dragging && world_resp.dragged() {
+            self.butler_bubble_drag_dx += world_resp.drag_delta().x;
+        }
+        if self.butler_bubble_dragging
+            && (world_resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()))
+        {
+            if self.butler_bubble_drag_dx.abs() >= 56.0 {
+                self.set_ratatoskr_bubble_hidden(true);
+                self.audio.play(SfxKind::Interact);
+            }
+            self.butler_bubble_dragging = false;
+            self.butler_bubble_drag_dx = 0.0;
+        }
+
         if !any_overlay_modal
             && world_resp.clicked()
             && let Some(pos) = world_resp.interact_pointer_pos()
@@ -4138,6 +4375,24 @@ impl YggApp {
         let mood_col = butler_mood_color(summary.mood);
 
         draw_drawer_banner(ui, "ROYAL BUTLER", &format!("LV.{}", lvl.level));
+        ui.add_space(6.0);
+        let bubble_hidden = self.prefs.ratatoskr_bubble_hidden;
+        let (bubble_label, bubble_tone) = if bubble_hidden {
+            ("Tampilkan Bubble Ratatoskr", ButtonTone::Emerald)
+        } else {
+            ("Sembunyikan Bubble Ratatoskr", ButtonTone::Wood)
+        };
+        if theme::wood_button(
+            ui,
+            bubble_label,
+            bubble_tone,
+            vec2(ui.available_width(), 28.0),
+        )
+        .clicked()
+        {
+            self.audio.play(SfxKind::Interact);
+            self.set_ratatoskr_bubble_hidden(!bubble_hidden);
+        }
         ui.add_space(6.0);
 
         let mut pending_action: Option<CardAction> = None;
@@ -5668,7 +5923,7 @@ impl eframe::App for YggApp {
                     SfxKind::ToggleOff
                 });
             }
-            if !actions.input_chunks.is_empty() {
+            if actions.extra_key_pressed {
                 self.audio.play(SfxKind::KeyTick);
             }
             for chunk in actions.input_chunks {
@@ -5680,14 +5935,25 @@ impl eframe::App for YggApp {
             if let Some(sz) = actions.font_size_changed {
                 self.prefs.terminal_font_size = sz;
                 self.save_desktop_prefs();
+                self.audio.play(SfxKind::KeyTick);
             }
             if let Some(hidden) = actions.header_hidden_changed {
                 self.prefs.terminal_header_hidden = hidden;
                 self.save_desktop_prefs();
+                self.audio.play(if hidden {
+                    SfxKind::ToggleOff
+                } else {
+                    SfxKind::ToggleOn
+                });
             }
             if let Some(ek) = actions.extra_keys_changed {
                 self.prefs.terminal_extra_keys_visible = ek;
                 self.save_desktop_prefs();
+                self.audio.play(if ek {
+                    SfxKind::ToggleOn
+                } else {
+                    SfxKind::ToggleOff
+                });
             }
             if actions.toggle_inbox {
                 if self.panel == Some(Tab::Inbox) {

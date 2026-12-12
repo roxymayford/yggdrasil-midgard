@@ -48,44 +48,58 @@ data class RealmWorld(
     val whiteDoorY: Float,
     val lavaStartTileX: Int,
     val lavaWidthTiles: Int,
-    val butlerX: Float = spawnX + RealmLayout.TILE_SIZE * 2f,
+    val butlerX: Float = spawnX - 48f,
     val butlerY: Float = spawnY,
-    val yggdrasilX: Float = spawnX - RealmLayout.TILE_SIZE * 3f,
-    val yggdrasilY: Float = spawnY
+    val erebusX: Float = spawnX + RealmLayout.TILE_SIZE * 2f,
+    val erebusY: Float = spawnY,
+    val yggdrasilX: Float = spawnX - RealmLayout.TILE_SIZE * 4f,
+    val yggdrasilY: Float = spawnY,
+    val nestX: Float = spawnX - RealmLayout.TILE_SIZE * 11f,
+    val nestY: Float = spawnY,
+    val diningX: Float = spawnX - RealmLayout.TILE_SIZE * 18f,
+    val diningY: Float = spawnY
 )
 
 /**
  * Generator tata letak dunia platformer terbuka 3-zona *Seven Sins Realm* bergaya *Growtopia*:
- * - **Bumi (tengah, radius ±4 tile = 9 tile):** White Door di atas Bedrock tengah + blok **Dirt Lock** solid
- *   tepat di atas pintu (`row 18`, 2.0 ubin dari lantai), dikelilingi Grass-top Dirt & Dirt.
- * - **Neraka (kiri):** Obsidian, kolam lava 2 ubin, platform rantai besi, Hell Gate Door, obor, & bilik ganjil.
- * - **Surga (kanan):** Permukaan awan, marmer/emas, platform awan, Pearly Gate Door, lentera suci, & bilik genap.
+ * - **Neraka (kiri, 47 tile dasar):** Obsidian, kolam lava 2 ubin, Hell Gate Door, obor, & **5 bilik awal**
+ *   (meluas simetris bila agen > 12).
+ * - **Bumi (tengah, radius ±23 tile = 47 tile):** Lobby utama berisi White Door di atas Bedrock tengah,
+ *   blok **Dirt Lock** solid di atas pintu (`row 18`), Pohon Raksasa Yggdrasil (`192×224`), Ratatoskr tepat di
+ *   sampingnya, Erebus, **2 bilik bot utama** di sisi kanan spawn, serta area sanctuary sebelah kiri Yggdrasil
+ *   berisi **Sarang NPC (`npc_nest`)** dan **Tempat Makan Pagi (`npc_dining`)** di padang rumput terbuka.
+ * - **Surga (kanan, 47 tile dasar):** Permukaan awan, marmer/emas, Pearly Gate Door, lentera suci, & **5 bilik awal**
+ *   (meluas simetris bila agen > 12).
  *
+ * Ketiga zona memiliki lebar dasar yang **seimbang sama besar (47 / 47 / 47 ubin = 141 ubin total)**.
  * Seluruh kenaikan vertikal (`<= 2` ubin) dan celah horizontal (`<= 2` ubin) mengikuti metrik `jump_tuner.py`
  * (`apex = 2.80` ubin, `gap_reach = 3.01` ubin) dengan margin keselamatan `0.7x`.
  */
 object RealmLayout {
 
     const val TILE_SIZE = 32
-    const val EARTH_RADIUS_TILES = 4
+    const val EARTH_RADIUS_TILES = 23
     const val EARTH_WIDTH_TILES = EARTH_RADIUS_TILES * 2 + 1
+    const val EARTH_BASE_BOOTH_COUNT = 2
     const val BASE_HEIGHT_TILES = 24
-    const val BASE_BOOTH_CAPACITY = 5
+    const val BASE_BOOTH_CAPACITY = 12
 
     const val GROUND_SURFACE_ROW = 20
     const val SUBSURFACE_ROW = 21
     const val BEDROCK_START_ROW = 22
     const val LOWER_BOOTH_ROW = 18
     const val UPPER_BOOTH_ROW = 16
-    const val BOOTH_BAY_PITCH_TILES = 10
-    const val BOOTH_FLOOR_WIDTH_TILES = 9
-    const val SIDE_OUTER_MARGIN_TILES = 3
+    const val BOOTH_BAY_PITCH_TILES = 8
+    const val BOOTH_FLOOR_WIDTH_TILES = 7
+    const val SIDE_OUTER_MARGIN_TILES = 2
+    const val SIDE_INNER_MARGIN_TILES = 5
     const val LAVA_PIT_WIDTH_TILES = 2
 
-    private const val BASE_SIDE_BOOTHS = 3
-    private const val BASE_CENTER_TILE_X = SIDE_OUTER_MARGIN_TILES + BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES + EARTH_RADIUS_TILES
+    private const val BASE_SIDE_BOOTHS = 5
+    private const val BASE_CENTER_TILE_X =
+        SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES + EARTH_RADIUS_TILES
 
-    /** Koordinat X spawn bawaan (pusat White Door di peta 5-bilik). */
+    /** Koordinat X spawn bawaan (pusat White Door di peta 14-bilik seimbang). */
     const val DEFAULT_SPAWN_X = BASE_CENTER_TILE_X * TILE_SIZE + 16f
 
     /** Koordinat Y permukaan tanah spawn bawaan (`row 20`). */
@@ -97,16 +111,17 @@ object RealmLayout {
     const val INTERACT_DURATION_MS = 520L
 
     /**
-     * Membangun dunia *Seven Sins Realm* simetris dengan pembagian bilik ganjil ke Neraka (kiri)
-     * dan genap ke Surga (kanan), tetap menampung minimal `5` bilik agen.
+     * Membangun dunia *Seven Sins Realm* dengan ketiga zona Neraka, Bumi, dan Surga sama besar
+     * (masing-masing 47 ubin dasar menampung 14 bilik total) yang meluas simetris bila agen > 14.
      */
     fun build(agentCount: Int = BASE_BOOTH_CAPACITY): RealmWorld {
         val boothCount = maxOf(BASE_BOOTH_CAPACITY, agentCount)
-        val hellBoothCount = (boothCount + 1) / 2
-        val heavenBoothCount = boothCount / 2
+        val overflowBooths = (boothCount - EARTH_BASE_BOOTH_COUNT).coerceAtLeast(0)
+        val hellBoothCount = (overflowBooths + 1) / 2
+        val heavenBoothCount = overflowBooths / 2
         val sideBooths = maxOf(BASE_SIDE_BOOTHS, hellBoothCount, heavenBoothCount)
 
-        val sideWidth = SIDE_OUTER_MARGIN_TILES + sideBooths * BOOTH_BAY_PITCH_TILES
+        val sideWidth = SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + sideBooths * BOOTH_BAY_PITCH_TILES
         val widthTiles = sideWidth * 2 + EARTH_WIDTH_TILES
         val heightTiles = BASE_HEIGHT_TILES
 
@@ -129,7 +144,7 @@ object RealmLayout {
         // Dasar bedrock penuh di baris 22..23 seluruh dunia.
         builder.fillRect(0, BEDROCK_START_ROW, widthTiles - 1, heightTiles - 1, TileType.BEDROCK)
 
-        // 1. ZONA NERAKA (kiri): permukaan obsidian + bata obsidian di baris 21 + kolam lava 2 ubin.
+        // 1. ZONA NERAKA (kiri, 47 tile dasar setara Bumi): permukaan obsidian + bata obsidian di baris 21 + kolam lava 2 ubin.
         builder.fillRect(1, GROUND_SURFACE_ROW, hellEndTileX, GROUND_SURFACE_ROW, TileType.OBSIDIAN_TOP)
         builder.fillRect(0, SUBSURFACE_ROW, hellEndTileX, SUBSURFACE_ROW, TileType.OBSIDIAN_BRICK)
         val lavaStartTileX = hellEndTileX - 2
@@ -141,7 +156,7 @@ object RealmLayout {
             TileType.LAVA
         )
 
-        // 2. ZONA BUMI (tengah, radius ±4 tile): grass-top + dirt + bedrock tengah + solid Dirt Lock di atas White Door.
+        // 2. ZONA BUMI (tengah, luas radius ±23 tile): grass-top + dirt + bedrock tengah + solid Dirt Lock di atas White Door.
         val earthStartX = centerTileX - EARTH_RADIUS_TILES
         val earthEndX = centerTileX + EARTH_RADIUS_TILES
         builder.fillRect(earthStartX, GROUND_SURFACE_ROW, earthEndX, GROUND_SURFACE_ROW, TileType.GRASS_TOP)
@@ -150,12 +165,13 @@ object RealmLayout {
         // Blok Dirt Lock solid tepat di atas White Door (row 18 = 64 px / 2.0 ubin dari lantai, aman dilompati).
         builder.setTile(centerTileX, GROUND_SURFACE_ROW - 2, TileType.WORLD_LOCK)
 
-        // Dekorasi alam Bumi di sisi kanan spawn (sisakan slot centerTileX + 2 untuk Butler & centerTileX - 4..centerTileX - 2 untuk Yggdrasil).
-        builder.setTile(centerTileX - 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
+        // Dekorasi alam Bumi di kedua tepi zona Bumi (jauh dari area spawn & bilik bot).
+        builder.setTile(earthStartX, GROUND_SURFACE_ROW - 1, TileType.BUSH)
+        builder.setTile(earthStartX + 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
         builder.setTile(earthEndX - 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
         builder.setTile(earthEndX, GROUND_SURFACE_ROW - 1, TileType.BUSH)
 
-        // 3. ZONA SURGA (kanan): permukaan awan + marmer/emas di baris 21.
+        // 3. ZONA SURGA (kanan, 47 tile dasar setara Bumi): permukaan awan + marmer/emas di baris 21.
         builder.fillRect(heavenStartTileX, GROUND_SURFACE_ROW, widthTiles - 2, GROUND_SURFACE_ROW, TileType.CLOUD_TOP)
         builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
 
@@ -177,34 +193,91 @@ object RealmLayout {
                 zone = WorldZone.HEAVEN
             )
         )
+        // Sepasang obor hangat di pusat Bumi agar Yggdrasil, Butler, dan Erebus terang saat malam,
+        // ditambah dua obor di padang sanctuary kiri Yggdrasil untuk Nest & Tempat Makan.
+        torches.add(
+            TorchAnchor(
+                x = (centerTileX - 15) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = false,
+                zone = WorldZone.EARTH
+            )
+        )
+        torches.add(
+            TorchAnchor(
+                x = (centerTileX - 8) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = false,
+                zone = WorldZone.EARTH
+            )
+        )
+        torches.add(
+            TorchAnchor(
+                x = (centerTileX - 2) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = false,
+                zone = WorldZone.EARTH
+            )
+        )
+        torches.add(
+            TorchAnchor(
+                x = (centerTileX + 3) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = false,
+                zone = WorldZone.EARTH
+            )
+        )
 
         val booths = ArrayList<BoothSlot>(boothCount)
         var hellSideIdx = 0
         var heavenSideIdx = 0
 
         for (index in 0 until boothCount) {
-            val isHell = index % 2 == 0
-            val sideIdx = if (isHell) hellSideIdx++ else heavenSideIdx++
-            val zone = if (isHell) WorldZone.HELL else WorldZone.HEAVEN
-            val floorRow = if (sideIdx % 2 == 0) LOWER_BOOTH_ROW else UPPER_BOOTH_ROW
-
-            val bayLeft = if (isHell) {
-                (hellEndTileX - 3) - sideIdx * BOOTH_BAY_PITCH_TILES - (BOOTH_BAY_PITCH_TILES - 1)
+            val zone: WorldZone
+            val floorRow: Int
+            val bayLeft: Int
+            if (index < EARTH_BASE_BOOTH_COUNT) {
+                zone = WorldZone.EARTH
+                floorRow = if (index == 0) LOWER_BOOTH_ROW else UPPER_BOOTH_ROW
+                bayLeft = if (index == 0) centerTileX + 4 else centerTileX + 12
             } else {
-                (heavenStartTileX + 2) + sideIdx * BOOTH_BAY_PITCH_TILES
+                val overflowIdx = index - EARTH_BASE_BOOTH_COUNT
+                val isHell = overflowIdx % 2 == 0
+                val sideIdx = if (isHell) hellSideIdx++ else heavenSideIdx++
+                zone = if (isHell) WorldZone.HELL else WorldZone.HEAVEN
+                floorRow = if (sideIdx % 2 == 0) LOWER_BOOTH_ROW else UPPER_BOOTH_ROW
+                bayLeft = if (isHell) {
+                    (hellEndTileX - SIDE_INNER_MARGIN_TILES) - sideIdx * BOOTH_BAY_PITCH_TILES - (BOOTH_BAY_PITCH_TILES - 1)
+                } else {
+                    (heavenStartTileX + SIDE_INNER_MARGIN_TILES - 1) + sideIdx * BOOTH_BAY_PITCH_TILES
+                }
             }
+
             val platformStartX = bayLeft + 1
             val platformEndX = platformStartX + BOOTH_FLOOR_WIDTH_TILES - 1
 
-            val platformTile = if (isHell) TileType.ONE_WAY_HELL else TileType.ONE_WAY_CLOUD
-            val trimTile = if (isHell) TileType.BOOTH_TRIM else TileType.BOOTH_TRIM_HEAVEN
-            val signTile = if (isHell) TileType.SIGN else TileType.SIGN_HEAVEN
+            val platformTile = when (zone) {
+                WorldZone.EARTH -> TileType.ONE_WAY_PLATFORM
+                WorldZone.HELL -> TileType.ONE_WAY_HELL
+                WorldZone.HEAVEN -> TileType.ONE_WAY_CLOUD
+            }
+            val leftTrimTile = when (zone) {
+                WorldZone.HEAVEN -> TileType.BOOTH_TRIM_HEAVEN
+                WorldZone.EARTH -> TileType.FLOWER
+                WorldZone.HELL -> TileType.BOOTH_TRIM
+            }
+            val rightTrimTile = when (zone) {
+                WorldZone.HEAVEN -> TileType.BOOTH_TRIM_HEAVEN
+                WorldZone.EARTH -> TileType.BUSH
+                WorldZone.HELL -> TileType.BOOTH_TRIM
+            }
+            val signTile = if (zone == WorldZone.HEAVEN) TileType.SIGN_HEAVEN else TileType.SIGN
 
             builder.fillRect(platformStartX, floorRow, platformEndX, floorRow, platformTile)
-            builder.setTile(platformStartX, floorRow - 1, trimTile)
-            builder.setTile(platformEndX, floorRow - 1, trimTile)
+            builder.setTile(platformStartX, floorRow - 1, leftTrimTile)
+            builder.setTile(platformEndX, floorRow - 1, rightTrimTile)
 
-            if (isHell) {
+            if (zone == WorldZone.HELL) {
                 // Tambahan latar reruntuhan kastil pendek di belakang bilik Neraka (tetap open-air).
                 builder.fillBgRect(platformStartX + 1, floorRow - 3, platformEndX - 1, floorRow - 1, TileType.BG_WALL)
             }
@@ -247,8 +320,11 @@ object RealmLayout {
 
         val spawnX = centerTileX * TILE_SIZE + 16f
         val spawnY = GROUND_SURFACE_ROW * TILE_SIZE.toFloat()
-        val butlerX = (centerTileX + 2) * TILE_SIZE + 16f
-        val yggdrasilX = (centerTileX - 3) * TILE_SIZE + 16f
+        val yggdrasilX = (centerTileX - 4) * TILE_SIZE + 16f
+        val nestX = (centerTileX - 11) * TILE_SIZE + 16f
+        val diningX = (centerTileX - 18) * TILE_SIZE + 16f
+        val butlerX = spawnX - 48f
+        val erebusX = (centerTileX + 2) * TILE_SIZE + 16f
 
         return RealmWorld(
             tileMap = builder.build(),
@@ -263,8 +339,14 @@ object RealmLayout {
             lavaWidthTiles = LAVA_PIT_WIDTH_TILES,
             butlerX = butlerX,
             butlerY = spawnY,
+            erebusX = erebusX,
+            erebusY = spawnY,
             yggdrasilX = yggdrasilX,
-            yggdrasilY = spawnY
+            yggdrasilY = spawnY,
+            nestX = nestX,
+            nestY = spawnY,
+            diningX = diningX,
+            diningY = spawnY
         )
     }
 
@@ -313,10 +395,15 @@ object RealmLayout {
         else -> "booth_agent_${index + 1}"
     }
 
-    private fun preferredSkinForIndex(index: Int): CharacterSkin = when (index % 3) {
+    private fun preferredSkinForIndex(index: Int): CharacterSkin = when (index % 8) {
         0 -> CharacterSkin.ENGINEER
         1 -> CharacterSkin.CYBORG
-        else -> CharacterSkin.COMMANDER
+        2 -> CharacterSkin.COMMANDER
+        3 -> CharacterSkin.GLUTTONY
+        4 -> CharacterSkin.WRATH
+        5 -> CharacterSkin.ENVY
+        6 -> CharacterSkin.LUST
+        else -> CharacterSkin.PRIDE
     }
 
     private fun boothTitleForIndex(index: Int): String = when (index) {
@@ -324,7 +411,8 @@ object RealmLayout {
         1 -> "GREED BOOTH"
         2 -> "SYSTEM BOOTH"
         3 -> "FORGE BOOTH"
-        4 -> "VAULT BOOTH"
+        4 -> "HELL BOOTH"
+        5 -> "HEAVEN BOOTH"
         else -> "BOOTH #${index + 1}"
     }
 }

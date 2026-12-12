@@ -18,6 +18,7 @@ import com.roxymayford.roxterm.domain.model.AgentReconciler
 import com.roxymayford.roxterm.domain.model.AgentRosterEntry
 import com.roxymayford.roxterm.domain.model.AgentSession
 import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.BotAppearanceRandomizer
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.CreatedHomeDirectory
@@ -133,6 +134,8 @@ data class WorldUiState(
     val showCreateSessionDialog: Boolean = false,
     val createDialogSuggestedName: String = "",
     val createDialogSuggestedSkin: CharacterSkin = CharacterSkin.ENGINEER,
+    val createDialogSuggestedVariant: PaletteVariant = PaletteVariant.DEFAULT,
+    val createDialogNonce: Long = 0L,
     val createDialogTargetSlotIndex: Int? = null,
     val createDialogInitialWorkdir: String = "~",
     val showRosterSheet: Boolean = false,
@@ -155,7 +158,8 @@ data class WorldUiState(
     val createProjectDirectoryError: String? = null,
     val currentZone: WorldZone = WorldZone.EARTH,
     val isNearButler: Boolean = false,
-    val isNearYggdrasil: Boolean = false
+    val isNearYggdrasil: Boolean = false,
+    val isNearErebus: Boolean = false
 )
 
 /**
@@ -390,11 +394,25 @@ object WorldMovementMath {
         playerX: Float,
         playerY: Float,
         world: RealmWorld,
-        radiusX: Float = 44f,
-        toleranceY: Float = 48f
+        radiusX: Float = 52f,
+        toleranceY: Float = 56f
     ): Boolean {
         return abs(playerX - world.yggdrasilX) <= radiusX &&
             abs(playerY - world.yggdrasilY) <= toleranceY
+    }
+
+    /**
+     * Memeriksa apakah posisi pemain berada dalam radius interaksi NPC Erebus Penjaga Brankas.
+     */
+    fun isWithinErebusRange(
+        playerX: Float,
+        playerY: Float,
+        world: RealmWorld,
+        radiusX: Float = 40f,
+        toleranceY: Float = 44f
+    ): Boolean {
+        return abs(playerX - world.erebusX) <= radiusX &&
+            abs(playerY - world.erebusY) <= toleranceY
     }
 
     /**
@@ -520,6 +538,9 @@ class WorldViewModel(
     private val _openYggdrasilEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
     val openYggdrasilEvents: SharedFlow<Unit> = _openYggdrasilEvents.asSharedFlow()
 
+    private val _openErebusEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 2)
+    val openErebusEvents: SharedFlow<Unit> = _openErebusEvents.asSharedFlow()
+
     /**
      * State simulasi platformer 60 Hz yang diikat ke siklus hidup [WorldViewModel] agar posisi
      * karakter, arah hadap, dan kamera tetap bertahan saat pengguna membuka terminal lalu kembali.
@@ -548,6 +569,8 @@ class WorldViewModel(
     private var allIdleSinceMs: Long = 0L
     @Volatile
     private var autoConnectAttempted = false
+    @Volatile
+    private var lastRolledBotSkin: CharacterSkin? = null
 
     init {
         loadInitialState()
@@ -872,6 +895,18 @@ class WorldViewModel(
                 radiusX = YGGDRASIL_INTERACT_RADIUS_PX,
                 toleranceY = YGGDRASIL_VERTICAL_TOLERANCE_PX
             )
+        val nearErebus = doorNode == null &&
+            nearestBot == null &&
+            emptyBooth == null &&
+            !nearButler &&
+            !nearYggdrasil &&
+            WorldMovementMath.isWithinErebusRange(
+                playerX = x,
+                playerY = y,
+                world = currentWorld,
+                radiusX = EREBUS_INTERACT_RADIUS_PX,
+                toleranceY = EREBUS_VERTICAL_TOLERANCE_PX
+            )
 
         val newBotSession = nearestBot?.sessionName
         val newDoorSession = doorNode?.sessionName
@@ -885,7 +920,8 @@ class WorldViewModel(
             state.isPlayerAtDoor != atDoor ||
             state.activeDoorSessionName != newDoorSession ||
             state.isNearButler != nearButler ||
-            state.isNearYggdrasil != nearYggdrasil
+            state.isNearYggdrasil != nearYggdrasil ||
+            state.isNearErebus != nearErebus
         ) {
             _uiState.update { current ->
                 current.copy(
@@ -895,13 +931,18 @@ class WorldViewModel(
                     isPlayerAtDoor = atDoor,
                     activeDoorSessionName = newDoorSession,
                     isNearButler = nearButler,
-                    isNearYggdrasil = nearYggdrasil
+                    isNearYggdrasil = nearYggdrasil,
+                    isNearErebus = nearErebus
                 )
             }
             val cue = WorldFeedbackPolicy.detectProximityEnterCue(prevTarget, newTarget)
             if (cue != null) {
                 _feedbackCues.tryEmit(cue)
-            } else if ((!state.isNearButler && nearButler) || (!state.isNearYggdrasil && nearYggdrasil)) {
+            } else if (
+                (!state.isNearButler && nearButler) ||
+                (!state.isNearYggdrasil && nearYggdrasil) ||
+                (!state.isNearErebus && nearErebus)
+            ) {
                 _feedbackCues.tryEmit(WorldFeedbackCue.PROXIMITY_ENTER)
             }
         }
@@ -921,7 +962,8 @@ class WorldViewModel(
                 activeDoorSessionName = null,
                 currentZone = WorldZone.EARTH,
                 isNearButler = false,
-                isNearYggdrasil = false
+                isNearYggdrasil = false,
+                isNearErebus = false
             )
         }
     }
@@ -974,8 +1016,6 @@ class WorldViewModel(
         if (emptyBooth != null) {
             _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
             onOpenCreateSessionDialog(
-                suggestedName = suggestSessionNameForBooth(emptyBooth, state.agentNodes),
-                suggestedSkin = emptyBooth.preferredSkin,
                 targetSlotIndex = emptyBooth.slotIndex
             )
             return
@@ -989,7 +1029,7 @@ class WorldViewModel(
             toleranceY = BUTLER_VERTICAL_TOLERANCE_PX
         )
         if (nearButler) {
-            _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
             _openButlerEvents.tryEmit(Unit)
             return
         }
@@ -1007,6 +1047,19 @@ class WorldViewModel(
             return
         }
 
+        val nearErebus = WorldMovementMath.isWithinErebusRange(
+            playerX = playerX,
+            playerY = playerY,
+            world = currentWorld,
+            radiusX = EREBUS_INTERACT_RADIUS_PX,
+            toleranceY = EREBUS_VERTICAL_TOLERANCE_PX
+        )
+        if (nearErebus) {
+            _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+            _openErebusEvents.tryEmit(Unit)
+            return
+        }
+
         _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
     }
 
@@ -1016,8 +1069,6 @@ class WorldViewModel(
     fun onEmptyBoothTapped(booth: BoothSlot) {
         _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
         onOpenCreateSessionDialog(
-            suggestedName = suggestSessionNameForBooth(booth, _uiState.value.agentNodes),
-            suggestedSkin = booth.preferredSkin,
             targetSlotIndex = booth.slotIndex
         )
     }
@@ -1106,12 +1157,12 @@ class WorldViewModel(
     }
 
     /**
-     * Membuka dialog pembuatan sesi agen tmux baru dengan saran nama, skin, dan slot bilik opsional,
-     * serta memicu auto-detect direktori proyek di server bila SSH tersambung.
+     * Membuka dialog pembuatan sesi agen tmux baru dengan pemilihan acak skin & varian bot yang
+     * bervariasi, saran nama sesi, slot bilik opsional, serta auto-detect direktori proyek.
      */
     fun onOpenCreateSessionDialog(
         suggestedName: String = "",
-        suggestedSkin: CharacterSkin = CharacterSkin.ENGINEER,
+        suggestedSkin: CharacterSkin? = null,
         targetSlotIndex: Int? = null,
         initialWorkdir: String = "~"
     ) {
@@ -1119,11 +1170,16 @@ class WorldViewModel(
         if (cleanInitialWorkdir != "~" && WorldMovementMath.isValidWorkdir(cleanInitialWorkdir)) {
             createdHomeWorkdirs.add(cleanInitialWorkdir)
         }
+        val randomized = BotAppearanceRandomizer.pickRandomAppearance(
+            existingRoster = lastRosterEntries,
+            previousSkin = lastRolledBotSkin
+        )
+        val resolvedSkin = suggestedSkin ?: randomized.skin
+        lastRolledBotSkin = resolvedSkin
         val defaultName = if (suggestedName.isNotBlank()) {
             suggestedName
         } else {
-            val count = _uiState.value.allRosterEntries.size + 1
-            "agent-$count"
+            suggestSessionNameForSkin(resolvedSkin, _uiState.value.agentNodes)
         }
         _uiState.update { state ->
             val seededDirs = ProjectDirectoryResolver.mergeWithFallback(
@@ -1133,7 +1189,9 @@ class WorldViewModel(
             state.copy(
                 showCreateSessionDialog = true,
                 createDialogSuggestedName = defaultName,
-                createDialogSuggestedSkin = suggestedSkin,
+                createDialogSuggestedSkin = resolvedSkin,
+                createDialogSuggestedVariant = randomized.paletteVariant,
+                createDialogNonce = state.createDialogNonce + 1L,
                 createDialogTargetSlotIndex = targetSlotIndex,
                 createDialogInitialWorkdir = cleanInitialWorkdir,
                 projectDirectories = seededDirs,
@@ -1769,13 +1827,8 @@ class WorldViewModel(
         return result
     }
 
-    private fun suggestSessionNameForBooth(booth: BoothSlot, existing: List<WorldAgentNode>): String {
-        val base = when (booth.slotIndex) {
-            0 -> "sloth-agent"
-            1 -> "greed-agent"
-            2 -> "commander"
-            else -> "agent"
-        }
+    private fun suggestSessionNameForSkin(skin: CharacterSkin, existing: List<WorldAgentNode>): String {
+        val base = BotAppearanceRandomizer.defaultSessionBaseName(skin)
         var candidate = base
         var suffix = 2
         while (existing.any { it.sessionName == candidate }) {
@@ -1792,8 +1845,10 @@ class WorldViewModel(
         const val IDLE_BACKOFF_THRESHOLD_MS = 60_000L
         private const val BUTLER_INTERACT_RADIUS_PX = 40f
         private const val BUTLER_VERTICAL_TOLERANCE_PX = 44f
-        private const val YGGDRASIL_INTERACT_RADIUS_PX = 44f
-        private const val YGGDRASIL_VERTICAL_TOLERANCE_PX = 48f
+        private const val YGGDRASIL_INTERACT_RADIUS_PX = 52f
+        private const val YGGDRASIL_VERTICAL_TOLERANCE_PX = 56f
+        private const val EREBUS_INTERACT_RADIUS_PX = 40f
+        private const val EREBUS_VERTICAL_TOLERANCE_PX = 44f
 
         /**
          * Membangun [ViewModelProvider.Factory] dengan injeksi dependensi tunggal milik aplikasi.

@@ -128,6 +128,70 @@
       ],
       "fps": 15.38,
       "loop": false
+    },
+    "shocked": {
+      "frames": [
+        35,
+        36,
+        37,
+        38
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.52,
+      "loop": true
+    },
+    "angry": {
+      "frames": [
+        39,
+        40,
+        41,
+        42
+      ],
+      "durationsMs": [
+        115,
+        115,
+        115,
+        115
+      ],
+      "fps": 8.7,
+      "loop": true
+    },
+    "grossed": {
+      "frames": [
+        43,
+        44,
+        45,
+        46
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    },
+    "happy": {
+      "frames": [
+        47,
+        48,
+        49,
+        50
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140
+      ],
+      "fps": 7.14,
+      "loop": true
     }
   },
   "wearables": []

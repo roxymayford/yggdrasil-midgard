@@ -132,7 +132,9 @@ fun ButlerTodoDialog(
     onSyncWithServer: () -> Unit,
     onBuildExportJson: suspend () -> String,
     onImportJson: (String) -> Unit,
-    onNotifyMessage: (String) -> Unit
+    onNotifyMessage: (String) -> Unit,
+    isBubbleHidden: Boolean = false,
+    onToggleBubbleHidden: (Boolean) -> Unit = {}
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -161,6 +163,53 @@ fun ButlerTodoDialog(
                 )
 
                 ButlerGamificationBar(uiState = uiState)
+
+                if (!uiState.isEditorOpen) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(GrowtopiaSlotBg)
+                            .border(1.dp, if (isBubbleHidden) GrowtopiaGoldBorder else GrowtopiaWoodDark)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isBubbleHidden) {
+                                "Bubble Ratatoskr: Tersembunyi"
+                            } else {
+                                "Bubble Ratatoskr: Tampil (geser kiri/kanan)"
+                            },
+                            color = if (isBubbleHidden) GrowtopiaGoldTrim else RoxTextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        GrowtopiaWoodButton(
+                            onClick = { onToggleBubbleHidden(!isBubbleHidden) },
+                            containerColor = if (isBubbleHidden) GrowtopiaEmeraldDeep else GrowtopiaWoodMid,
+                            topHighlightColor = if (isBubbleHidden) GrowtopiaEmeraldOnline else GrowtopiaPanelHighlight,
+                            bottomShadowColor = if (isBubbleHidden) GrowtopiaTealDark else GrowtopiaOutline,
+                            rivetColor = if (isBubbleHidden) GrowtopiaGoldTrim else null,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            accessibilityLabel = if (isBubbleHidden) {
+                                "Tampilkan kembali bubble chat Ratatoskr"
+                            } else {
+                                "Sembunyikan bubble chat Ratatoskr"
+                            }
+                        ) {
+                            GrowtopiaOutlinedPixelText(
+                                text = if (isBubbleHidden) "Tampilkan" else "Sembunyikan",
+                                color = GrowtopiaBubbleWhite,
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
 
                 uiState.lastRewardBanner?.let { rewardMsg ->
                     Box(
@@ -275,7 +324,7 @@ private fun ButlerDialogHeader(
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             GrowtopiaOutlinedPixelText(
-                text = "BUTLER TO-DO",
+                text = "RATATOSKR TO-DO",
                 color = GrowtopiaGoldTrim,
                 fontSize = 15.sp
             )
@@ -301,7 +350,7 @@ private fun ButlerDialogHeader(
                     bottomShadowColor = GrowtopiaPanelBg,
                     rivetColor = if (uiState.isToolsOpen) GrowtopiaGoldTrim else null,
                     contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
-                    accessibilityLabel = "Alat Butler: briefing, sync server, dan cadangan JSON"
+                    accessibilityLabel = "Alat Ratatoskr: briefing, sync server, dan cadangan JSON"
                 ) {
                     GrowtopiaOutlinedPixelText(
                         text = if (uiState.isToolsOpen) "Daftar" else "Alat",
@@ -316,7 +365,7 @@ private fun ButlerDialogHeader(
                     bottomShadowColor = GrowtopiaTealDark,
                     rivetColor = GrowtopiaGoldTrim,
                     contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
-                    accessibilityLabel = "Tambah tugas To-Do baru ke Butler"
+                    accessibilityLabel = "Tambah tugas To-Do baru ke Ratatoskr"
                 ) {
                     GrowtopiaOutlinedPixelText(
                         text = "+ Tugas",
@@ -332,7 +381,7 @@ private fun ButlerDialogHeader(
                 bottomShadowColor = GrowtopiaPanelBg,
                 rivetColor = null,
                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 8.dp),
-                accessibilityLabel = "Tutup dialog Butler"
+                accessibilityLabel = "Tutup dialog Ratatoskr"
             ) {
                 GrowtopiaOutlinedPixelText(
                     text = "Tutup",
@@ -805,7 +854,7 @@ private fun ButlerTodoCard(
                             .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = "Dipantau Butler di @${item.linkedAgent ?: "agen"}...",
+                            text = "Dipantau Ratatoskr di @${item.linkedAgent ?: "agen"}...",
                             color = GrowtopiaEmeraldOnline,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 10.sp
@@ -1034,7 +1083,7 @@ private fun ButlerToolsContent(
                         stream.write(payload.toByteArray(Charsets.UTF_8))
                     } ?: throw IllegalStateException("Tidak dapat membuka tujuan berkas ekspor.")
                 }
-                onNotifyMessage("Cadangan JSON Butler berhasil diekspor")
+                onNotifyMessage("Cadangan JSON Ratatoskr berhasil diekspor")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1264,7 +1313,7 @@ private fun ButlerToolsContent(
                     bottomShadowColor = GrowtopiaTealDark,
                     rivetColor = null,
                     modifier = Modifier.weight(1f),
-                    accessibilityLabel = "Ekspor cadangan JSON Butler"
+                    accessibilityLabel = "Ekspor cadangan JSON Ratatoskr"
                 ) {
                     GrowtopiaOutlinedPixelText(
                         text = "Export JSON",
@@ -1279,7 +1328,7 @@ private fun ButlerToolsContent(
                     bottomShadowColor = GrowtopiaOutline,
                     rivetColor = null,
                     modifier = Modifier.weight(1f),
-                    accessibilityLabel = "Impor dan gabung cadangan JSON Butler"
+                    accessibilityLabel = "Impor dan gabung cadangan JSON Ratatoskr"
                 ) {
                     GrowtopiaOutlinedPixelText(
                         text = "Import JSON",
@@ -1325,7 +1374,7 @@ private fun ButlerToolsContent(
             bottomShadowColor = GrowtopiaPanelBg,
             rivetColor = null,
             modifier = Modifier.fillMaxWidth(),
-            accessibilityLabel = "Kembali ke daftar tugas Butler"
+            accessibilityLabel = "Kembali ke daftar tugas Ratatoskr"
         ) {
             GrowtopiaOutlinedPixelText(
                 text = "Kembali ke Daftar Tugas",
@@ -1619,7 +1668,7 @@ private fun ButlerTodoEditorContent(
                 bottomShadowColor = GrowtopiaTealDark,
                 rivetColor = GrowtopiaGoldTrim,
                 modifier = Modifier.weight(1.4f),
-                accessibilityLabel = "Simpan agenda To-Do ke Butler"
+                accessibilityLabel = "Simpan agenda To-Do ke Ratatoskr"
             ) {
                 GrowtopiaOutlinedPixelText(
                     text = "Simpan Agenda",

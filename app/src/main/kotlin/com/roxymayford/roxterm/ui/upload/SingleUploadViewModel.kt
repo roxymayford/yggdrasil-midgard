@@ -12,6 +12,7 @@ import com.roxymayford.roxterm.core.text.ShellQuoteEscaper
 import com.roxymayford.roxterm.data.export.DownloadManager
 import com.roxymayford.roxterm.data.export.FileSaver
 import com.roxymayford.roxterm.data.local.ExportPreferencesDataStore
+import com.roxymayford.roxterm.data.local.RosterDataStore
 import com.roxymayford.roxterm.data.local.UploadPreferencesDataStore
 import com.roxymayford.roxterm.data.upload.ImagePreprocessor
 import com.roxymayford.roxterm.data.upload.InboxRepository
@@ -41,6 +42,7 @@ import com.roxymayford.roxterm.domain.model.UploadSourceKind
 import com.roxymayford.roxterm.domain.model.UploadState
 import com.roxymayford.roxterm.domain.model.UploadTaskItem
 import com.roxymayford.roxterm.domain.repository.SshRepository
+import com.roxymayford.roxterm.domain.repository.TmuxRepository
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -53,6 +55,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Tab aktif pada modal Upload Composer, Antrean Latar Belakang, & Riwayat Server.
@@ -73,6 +76,30 @@ sealed interface UploadUiEvent {
 }
 
 /**
+ * Penggabung deterministik daftar sesi agen yang tersedia untuk dropdown tujuan upload
+ * (`live tmux` -> `world` -> `roster lokal` -> `riwayat`).
+ */
+internal object UploadAgentListMerger {
+    fun mergeAgents(
+        liveAgents: List<String>,
+        worldAgents: List<String>,
+        rosterAgents: List<String>,
+        historyAgents: List<String> = emptyList()
+    ): List<String> {
+        val result = LinkedHashSet<String>()
+        for (source in listOf(liveAgents, worldAgents, rosterAgents, historyAgents)) {
+            for (raw in source) {
+                val clean = raw.trim()
+                if (clean.isNotEmpty()) {
+                    result.add(clean)
+                }
+            }
+        }
+        return result.toList()
+    }
+}
+
+/**
  * State tampilan untuk modal upload multi-file (`1..10`), pengaturan per agent, serta lembar antrean `WorkManager`.
  */
 @Immutable
@@ -84,6 +111,8 @@ data class SingleUploadUiState(
     val selectedTargetAgent: String = "",
     val agentStatuses: Map<String, AgentStatus> = emptyMap(),
     val selectedAgentStatus: AgentStatus? = null,
+    val isRefreshingAgents: Boolean = false,
+    val liveSessionNames: Set<String> = emptySet(),
     val caption: String = "",
     val preferencesState: UploadPreferencesState = UploadPreferencesState(),
     val activeAgentConfig: AgentUploadConfig = AgentUploadConfig(),
@@ -127,7 +156,9 @@ class SingleUploadViewModel(
     private val dispatchers: AppDispatchers = DefaultAppDispatchers,
     private val downloadManager: DownloadManager? = null,
     private val exportPreferencesDataStore: ExportPreferencesDataStore? = null,
-    private val fileSaver: FileSaver? = null
+    private val fileSaver: FileSaver? = null,
+    private val tmuxRepository: TmuxRepository? = null,
+    private val rosterDataStore: RosterDataStore? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -143,11 +174,32 @@ class SingleUploadViewModel(
     private var stagingJob: Job? = null
     private var saveTemplateDebounceJob: Job? = null
     private var syncInboxJob: Job? = null
+    private var refreshAgentsJob: Job? = null
+
+    private var latestRosterAgents: List<String> = emptyList()
+    private var latestWorldAgents: List<String> = emptyList()
+    private var latestLiveAgents: List<String> = emptyList()
+    private var latestWorldStatuses: Map<String, AgentStatus> = emptyMap()
+    private var latestLiveStatuses: Map<String, AgentStatus> = emptyMap()
 
     init {
         viewModelScope.launch(dispatchers.main) {
             sshRepository.connectionState.collect { conn ->
-                _uiState.update { it.copy(isSshConnected = conn is ConnectionState.Connected) }
+                val connected = conn is ConnectionState.Connected
+                _uiState.update { it.copy(isSshConnected = connected) }
+                if (connected && _uiState.value.isDialogOpen) {
+                    refreshAvailableAgents()
+                }
+            }
+        }
+        if (rosterDataStore != null) {
+            viewModelScope.launch(dispatchers.main) {
+                rosterDataStore.entriesFlow.collect { entries ->
+                    val active = entries.filter { !it.isSessionMissing }.map { it.sessionName }
+                    val missing = entries.filter { it.isSessionMissing }.map { it.sessionName }
+                    latestRosterAgents = active + missing
+                    recomputeAvailableAgents()
+                }
             }
         }
         viewModelScope.launch(dispatchers.main) {
@@ -173,7 +225,7 @@ class SingleUploadViewModel(
                     } else {
                         prefs.resolveForAgent("")
                     }
-                    state.withPreviewRecomputed(
+                    state.withMergedAgents(
                         state.copy(
                             preferencesState = prefs,
                             activeAgentConfig = resolvedConfig,
@@ -187,7 +239,8 @@ class SingleUploadViewModel(
                             } else {
                                 prefs.stripExifAndGps
                             }
-                        )
+                        ),
+                        autoSelectIfEmpty = false
                     )
                 }
             }
@@ -202,9 +255,12 @@ class SingleUploadViewModel(
                         item.state == UploadState.VERIFYING
                 }
                 _uiState.update { state ->
-                    state.copy(
-                        queueTasks = ordered,
-                        activeUploadCount = activeCount
+                    state.withMergedAgents(
+                        state.copy(
+                            queueTasks = ordered,
+                            activeUploadCount = activeCount
+                        ),
+                        autoSelectIfEmpty = false
                     )
                 }
                 inboxRepository.refreshLocalReconciliation()
@@ -212,7 +268,12 @@ class SingleUploadViewModel(
         }
         viewModelScope.launch(dispatchers.main) {
             inboxRepository.syncState.collect { sync ->
-                _uiState.update { it.copy(inboxSyncState = sync) }
+                _uiState.update { state ->
+                    state.withMergedAgents(
+                        state.copy(inboxSyncState = sync),
+                        autoSelectIfEmpty = false
+                    )
+                }
             }
         }
         if (downloadManager != null) {
@@ -253,14 +314,62 @@ class SingleUploadViewModel(
     }
 
     /**
+     * Memperbarui daftar sesi & status terkini dari dunia 2D agar dropdown dan guard `Auto-Enter` selalu akurat.
+     */
+    fun updateKnownAgentSnapshot(
+        availableAgents: List<String>,
+        statuses: Map<String, AgentStatus>
+    ) {
+        val cleanWorld = availableAgents.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanWorld.isNotEmpty()) {
+            latestWorldAgents = cleanWorld
+        }
+        if (statuses.isNotEmpty()) {
+            latestWorldStatuses = statuses
+        }
+        recomputeAvailableAgents()
+    }
+
+    /**
      * Memperbarui peta status terkini seluruh sesi agent agar guard `Auto-Enter` selalu akurat.
      */
     fun updateKnownAgentStatuses(statuses: Map<String, AgentStatus>) {
-        _uiState.update { state ->
-            state.copy(
-                agentStatuses = statuses,
-                selectedAgentStatus = statuses[state.selectedTargetAgent.trim()]
-            )
+        if (statuses.isNotEmpty()) {
+            latestWorldStatuses = statuses
+        }
+        recomputeAvailableAgents()
+    }
+
+    /**
+     * Menyegarkan daftar sesi `tmux` aktif langsung dari server via SSH agar dropdown tujuan selalu mutakhir.
+     */
+    fun refreshAvailableAgents() {
+        val repo = tmuxRepository ?: return
+        if (!_uiState.value.isSshConnected) return
+        refreshAgentsJob?.cancel()
+        refreshAgentsJob = viewModelScope.launch(dispatchers.main) {
+            _uiState.update { it.copy(isRefreshingAgents = true) }
+            try {
+                when (val result = withContext(dispatchers.io) { repo.listAgentSessions() }) {
+                    is SshResult.Success -> {
+                        latestLiveAgents = result.data
+                            .map { it.sessionName.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinct()
+                        latestLiveStatuses = result.data.associate { it.sessionName.trim() to it.status }
+                        _uiState.update { state ->
+                            state.withMergedAgents(state.copy(isRefreshingAgents = false))
+                        }
+                    }
+                    is SshResult.Failure -> {
+                        _uiState.update { it.copy(isRefreshingAgents = false) }
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                _uiState.update { it.copy(isRefreshingAgents = false) }
+            }
         }
     }
 
@@ -273,36 +382,32 @@ class SingleUploadViewModel(
         agentStatuses: Map<String, AgentStatus> = _uiState.value.agentStatuses,
         initialTab: UploadSheetTab = UploadSheetTab.COMPOSER
     ) {
-        val cleanAgents = availableAgents
+        val cleanArgAgents = availableAgents
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-        val currentSelected = _uiState.value.selectedTargetAgent
-        val resolvedTarget = when {
-            !preferredAgent.isNullOrBlank() && preferredAgent in cleanAgents -> preferredAgent
-            currentSelected.isNotBlank() && currentSelected in cleanAgents -> currentSelected
-            cleanAgents.isNotEmpty() -> cleanAgents.first()
-            !preferredAgent.isNullOrBlank() -> preferredAgent.trim()
-            else -> ""
+        if (cleanArgAgents.isNotEmpty()) {
+            latestWorldAgents = cleanArgAgents
+        }
+        if (agentStatuses.isNotEmpty()) {
+            latestWorldStatuses = agentStatuses
         }
         _uiState.update { state ->
-            val config = state.preferencesState.resolveForAgent(resolvedTarget)
             val resetMedia = state.stagedBatch.isEmpty()
-            state.withPreviewRecomputed(
+            state.withMergedAgents(
                 state.copy(
                     isDialogOpen = true,
                     activeTab = initialTab,
-                    availableAgents = cleanAgents,
-                    selectedTargetAgent = resolvedTarget,
-                    agentStatuses = agentStatuses,
-                    selectedAgentStatus = agentStatuses[resolvedTarget],
-                    activeAgentConfig = config,
                     resizeImagesOverride = if (resetMedia) state.preferencesState.resizeImages1568 else state.resizeImagesOverride,
                     stripExifOverride = if (resetMedia) state.preferencesState.stripExifAndGps else state.stripExifOverride,
                     hasCustomMediaOverrides = if (resetMedia) false else state.hasCustomMediaOverrides,
                     pendingRiskyConfirmation = emptyList()
-                )
+                ),
+                preferredAgent = preferredAgent
             )
+        }
+        if (_uiState.value.isSshConnected) {
+            refreshAvailableAgents()
         }
         if (initialTab == UploadSheetTab.HISTORY && _uiState.value.isSshConnected) {
             syncServerInboxInternal(force = false)
@@ -319,14 +424,16 @@ class SingleUploadViewModel(
         availableAgents: List<String>,
         agentStatuses: Map<String, AgentStatus>
     ) {
-        val cleanAgents = availableAgents
+        val cleanArgAgents = availableAgents
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
-        val resolvedTarget = _uiState.value.selectedTargetAgent
-            .takeIf { it.isNotBlank() && (cleanAgents.isEmpty() || it in cleanAgents) }
-            ?: cleanAgents.firstOrNull()
-            ?: ""
+        if (cleanArgAgents.isNotEmpty()) {
+            latestWorldAgents = cleanArgAgents
+        }
+        if (agentStatuses.isNotEmpty()) {
+            latestWorldStatuses = agentStatuses
+        }
 
         _uiState.update { state ->
             val remainingSlots = (UploadQuotaPolicy.MAX_BATCH_FILES - state.stagedBatch.size).coerceAtLeast(0)
@@ -349,22 +456,19 @@ class SingleUploadViewModel(
                 merged.isNotEmpty() -> "${appended.size} berkas dari Share Sheet siap dikirim. Pilih agen tujuan."
                 else -> state.statusMessage
             }
-            val nextConfig = state.preferencesState.resolveForAgent(resolvedTarget)
-            state.withPreviewRecomputed(
+            state.withMergedAgents(
                 state.copy(
                     isDialogOpen = true,
                     activeTab = UploadSheetTab.COMPOSER,
-                    availableAgents = cleanAgents,
-                    selectedTargetAgent = resolvedTarget,
-                    agentStatuses = agentStatuses,
-                    selectedAgentStatus = agentStatuses[resolvedTarget],
-                    activeAgentConfig = nextConfig,
                     stagedBatch = merged,
                     caption = nextCaption,
                     statusMessage = statusMsg,
                     isError = notes.isNotEmpty() && merged.isEmpty()
                 )
             )
+        }
+        if (_uiState.value.isSshConnected) {
+            refreshAvailableAgents()
         }
     }
 
@@ -1075,6 +1179,59 @@ class SingleUploadViewModel(
         }
     }
 
+    private fun recomputeAvailableAgents() {
+        _uiState.update { state -> state.withMergedAgents(state) }
+    }
+
+    private fun buildHistoryAgents(state: SingleUploadUiState): List<String> {
+        val result = ArrayList<String>()
+        for (task in state.queueTasks) {
+            result.add(task.targetAgent)
+        }
+        result.addAll(state.preferencesState.perAgentConfigs.keys)
+        for (entry in state.inboxSyncState.entries) {
+            result.add(entry.targetAgent)
+        }
+        return result
+    }
+
+    private fun SingleUploadUiState.withMergedAgents(
+        updated: SingleUploadUiState,
+        preferredAgent: String? = null,
+        autoSelectIfEmpty: Boolean = true
+    ): SingleUploadUiState {
+        val mergedAgents = UploadAgentListMerger.mergeAgents(
+            liveAgents = latestLiveAgents,
+            worldAgents = latestWorldAgents,
+            rosterAgents = latestRosterAgents,
+            historyAgents = buildHistoryAgents(updated)
+        )
+        val mergedStatuses = latestWorldStatuses + latestLiveStatuses
+        val currentClean = updated.selectedTargetAgent.trim()
+        val preferredClean = preferredAgent?.trim().orEmpty()
+        val resolvedTarget = when {
+            preferredClean.isNotEmpty() -> preferredClean
+            currentClean.isNotEmpty() -> currentClean
+            autoSelectIfEmpty && mergedAgents.isNotEmpty() -> mergedAgents.first()
+            else -> currentClean
+        }
+        val resolvedConfig = if (resolvedTarget != currentClean || updated.activeAgentConfig.sessionName != resolvedTarget) {
+            updated.preferencesState.resolveForAgent(resolvedTarget)
+        } else {
+            updated.activeAgentConfig
+        }
+        return withPreviewRecomputed(
+            updated.copy(
+                availableAgents = mergedAgents,
+                selectedTargetAgent = resolvedTarget,
+                agentStatuses = mergedStatuses,
+                selectedAgentStatus = mergedStatuses[resolvedTarget],
+                liveSessionNames = latestLiveAgents.toSet(),
+                activeAgentConfig = resolvedConfig
+            )
+        )
+    }
+
     private fun SingleUploadUiState.withPreviewRecomputed(updated: SingleUploadUiState): SingleUploadUiState {
         val previewAgent = updated.selectedTargetAgent.trim().ifEmpty { "agent" }
         val safeAgent = runCatching { ShellQuoteEscaper.validateSafeInboxAgentName(previewAgent) }
@@ -1104,6 +1261,7 @@ class SingleUploadViewModel(
         saveTemplateDebounceJob?.cancel()
         stagingJob?.cancel()
         syncInboxJob?.cancel()
+        refreshAgentsJob?.cancel()
         for (draft in _uiState.value.stagedBatch) {
             localFileStager.deleteStagingFile(draft.stagingPath)
             imagePreprocessor.deleteThumbnail(draft.thumbnailPath)
@@ -1130,7 +1288,9 @@ class SingleUploadViewModel(
             dispatchers: AppDispatchers = DefaultAppDispatchers,
             downloadManager: DownloadManager? = null,
             exportPreferencesDataStore: ExportPreferencesDataStore? = null,
-            fileSaver: FileSaver? = null
+            fileSaver: FileSaver? = null,
+            tmuxRepository: TmuxRepository? = null,
+            rosterDataStore: RosterDataStore? = null
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -1149,7 +1309,9 @@ class SingleUploadViewModel(
                         dispatchers = dispatchers,
                         downloadManager = downloadManager,
                         exportPreferencesDataStore = exportPreferencesDataStore,
-                        fileSaver = fileSaver
+                        fileSaver = fileSaver,
+                        tmuxRepository = tmuxRepository,
+                        rosterDataStore = rosterDataStore
                     ) as T
                 }
             }

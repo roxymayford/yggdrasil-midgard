@@ -170,6 +170,8 @@ pub struct DesktopPrefs {
     pub last_exe_path: Option<String>,
     #[serde(default)]
     pub session_skins: HashMap<String, String>,
+    #[serde(default)]
+    pub ratatoskr_bubble_hidden: bool,
 }
 
 impl Default for DesktopPrefs {
@@ -189,6 +191,7 @@ impl Default for DesktopPrefs {
             desktop_shortcut_created: false,
             last_exe_path: None,
             session_skins: HashMap::new(),
+            ratatoskr_bubble_hidden: false,
         }
     }
 }
@@ -424,6 +427,7 @@ mod tests {
             desktop_shortcut_created: true,
             last_exe_path: Some("C:\\Apps\\yggdrasil-desktop.exe".into()),
             session_skins: HashMap::from([("yggdrasil".into(), "greed_bot".into())]),
+            ratatoskr_bubble_hidden: true,
         };
         store.save_prefs(&prefs).unwrap();
         assert_eq!(store.load_prefs(), prefs);
@@ -438,6 +442,7 @@ mod tests {
         assert!(legacy.terminal_split_view);
         assert_eq!(legacy.terminal_font_size, 14.0);
         assert!(legacy.session_skins.is_empty());
+        assert!(!legacy.ratatoskr_bubble_hidden);
 
         let _ = fs::remove_dir_all(&dir);
     }

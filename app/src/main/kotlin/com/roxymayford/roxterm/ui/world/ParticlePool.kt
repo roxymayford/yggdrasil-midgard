@@ -310,6 +310,56 @@ class ParticlePool(
         }
     }
 
+    /** Memancarkan percikan tetes kuning komik di dekat sepatu saat `cat_bot` usil. */
+    fun emitPeeSplash(originX: Float, originY: Float) {
+        for (i in 0 until 6) {
+            spawn(
+                particleKind = KIND_DUST,
+                startX = originX + nextSignedFloat() * 10f,
+                startY = originY - 3f,
+                velocityX = nextSignedFloat() * 22f,
+                velocityY = -14f - nextUnitFloat() * 16f,
+                lifetimeMs = 280f + nextUnitFloat() * 160f,
+                pixelSize = 2f,
+                argb = if (i % 2 == 0) 0xFFFFC82E.toInt() else 0xFFFFF394.toInt()
+            )
+        }
+    }
+
+    /** Memancarkan partikel hati hangat merah-emas saat NPC menyapa ramah Devil. */
+    fun emitHeartBurst(originX: Float, originY: Float) {
+        for (i in 0 until 5) {
+            spawn(
+                particleKind = KIND_EXCALIBUR_SPARKLE,
+                startX = originX + nextSignedFloat() * 12f,
+                startY = originY - 46f - nextUnitFloat() * 12f,
+                velocityX = nextSignedFloat() * 10f,
+                velocityY = -16f - nextUnitFloat() * 12f,
+                lifetimeMs = 420f + nextUnitFloat() * 200f,
+                pixelSize = 2f,
+                argb = if (i % 2 == 0) 0xFFE6253A.toInt() else 0xFFFFA834.toInt()
+            )
+        }
+    }
+
+    /** Memancarkan percikan bulu putih/merah saat Devil meronta lepas dari gigitan naga. */
+    fun emitWingStruggleBurst(originX: Float, originY: Float, escaped: Boolean) {
+        val count = if (escaped) 12 else 5
+        for (i in 0 until count) {
+            val isAngel = i % 2 == 0
+            spawn(
+                particleKind = if (isAngel) KIND_FEATHER else KIND_EMBER,
+                startX = originX + nextSignedFloat() * 12f,
+                startY = originY - 24f + nextSignedFloat() * 8f,
+                velocityX = nextSignedFloat() * (if (escaped) 48f else 24f),
+                velocityY = -18f - nextUnitFloat() * (if (escaped) 32f else 14f),
+                lifetimeMs = if (escaped) 480f else 320f,
+                pixelSize = 2f,
+                argb = if (isAngel) 0xFFF7F8FC.toInt() else 0xFFE6253A.toInt()
+            )
+        }
+    }
+
     /**
      * Memancarkan partikel ambien dunia *Seven Sins Realm* (obor Neraka, kilau lentera Surga,
      * percikan lava, bulu jatuh, kilau Excalibur, uap Sloth, koin Greed) tanpa alokasi objek.
@@ -537,6 +587,66 @@ class ParticlePool(
                             argb = 0xFF7BF08C.toInt()
                         )
                     }
+                    CharacterSkin.GLUTTONY -> {
+                        spawn(
+                            particleKind = KIND_EXCALIBUR_SPARKLE,
+                            startX = botX + nextSignedFloat() * 10f,
+                            startY = botY - 22f + nextSignedFloat() * 4f,
+                            velocityX = nextSignedFloat() * 10f,
+                            velocityY = -16f - nextUnitFloat() * 8f,
+                            lifetimeMs = 560f + nextUnitFloat() * 280f,
+                            pixelSize = if (nextPositiveInt() % 2 == 0) 2f else 1f,
+                            argb = if (nextPositiveInt() % 3 == 0) 0xFFFFC82E.toInt() else 0xFFFF6A1A.toInt()
+                        )
+                    }
+                    CharacterSkin.WRATH -> {
+                        spawn(
+                            particleKind = KIND_EXCALIBUR_SPARKLE,
+                            startX = botX + nextSignedFloat() * 12f,
+                            startY = botY - 28f + nextSignedFloat() * 6f,
+                            velocityX = nextSignedFloat() * 12f,
+                            velocityY = -20f - nextUnitFloat() * 12f,
+                            lifetimeMs = 420f + nextUnitFloat() * 220f,
+                            pixelSize = if (nextPositiveInt() % 2 == 0) 2f else 1f,
+                            argb = if (nextPositiveInt() % 3 == 0) 0xFFFFC82E.toInt() else 0xFFFF6A1A.toInt()
+                        )
+                    }
+                    CharacterSkin.ENVY -> {
+                        spawn(
+                            particleKind = KIND_ZZ_SMOKE,
+                            startX = botX - 12f + nextSignedFloat() * 3f,
+                            startY = botY - 34f + nextSignedFloat() * 4f,
+                            velocityX = -3f + nextSignedFloat() * 5f,
+                            velocityY = -12f - nextUnitFloat() * 8f,
+                            lifetimeMs = 760f + nextUnitFloat() * 320f,
+                            pixelSize = 2f,
+                            argb = if (nextPositiveInt() % 2 == 0) 0xFF9AE04B.toInt() else 0xFF7BF08C.toInt()
+                        )
+                    }
+                    CharacterSkin.LUST -> {
+                        spawn(
+                            particleKind = KIND_EXCALIBUR_SPARKLE,
+                            startX = botX + nextSignedFloat() * 12f,
+                            startY = botY - 26f + nextSignedFloat() * 8f,
+                            velocityX = nextSignedFloat() * 8f,
+                            velocityY = -14f - nextUnitFloat() * 10f,
+                            lifetimeMs = 520f + nextUnitFloat() * 240f,
+                            pixelSize = if (nextPositiveInt() % 2 == 0) 2f else 1f,
+                            argb = if (nextPositiveInt() % 2 == 0) 0xFFFF5CA8.toInt() else 0xFFFFB6DC.toInt()
+                        )
+                    }
+                    CharacterSkin.PRIDE -> {
+                        spawn(
+                            particleKind = KIND_EXCALIBUR_SPARKLE,
+                            startX = botX + nextSignedFloat() * 14f,
+                            startY = botY - 30f + nextSignedFloat() * 8f,
+                            velocityX = nextSignedFloat() * 6f,
+                            velocityY = -14f - nextUnitFloat() * 10f,
+                            lifetimeMs = 520f + nextUnitFloat() * 260f,
+                            pixelSize = if (nextPositiveInt() % 2 == 0) 2f else 1f,
+                            argb = if (nextPositiveInt() % 2 == 0) 0xFFFFF394.toInt() else 0xFFFFC82E.toInt()
+                        )
+                    }
                     CharacterSkin.COMMANDER,
                     CharacterSkin.DEVIL -> {
                         spawn(
@@ -574,6 +684,61 @@ class ParticlePool(
                         lifetimeMs = 640f + nextUnitFloat() * 300f,
                         pixelSize = 1f,
                         argb = 0xFF966246.toInt()
+                    )
+                } else if (skin == CharacterSkin.GLUTTONY && nextPositiveInt() % 5 == 0) {
+                    spawn(
+                        particleKind = KIND_ZZ_SMOKE,
+                        startX = botX + (if (nextPositiveInt() % 2 == 0) -9f else 9f),
+                        startY = botY - 36f,
+                        velocityX = nextSignedFloat() * 4f,
+                        velocityY = -10f - nextUnitFloat() * 6f,
+                        lifetimeMs = 740f + nextUnitFloat() * 280f,
+                        pixelSize = 1f,
+                        argb = 0xFFAAB6C8.toInt()
+                    )
+                } else if (skin == CharacterSkin.WRATH && nextPositiveInt() % 5 == 0) {
+                    spawn(
+                        particleKind = KIND_EXCALIBUR_SPARKLE,
+                        startX = botX + nextSignedFloat() * 10f,
+                        startY = botY - 30f,
+                        velocityX = nextSignedFloat() * 6f,
+                        velocityY = -12f - nextUnitFloat() * 6f,
+                        lifetimeMs = 520f + nextUnitFloat() * 220f,
+                        pixelSize = 1f,
+                        argb = 0xFFE6253A.toInt()
+                    )
+                } else if (skin == CharacterSkin.ENVY && nextPositiveInt() % 5 == 0) {
+                    spawn(
+                        particleKind = KIND_ZZ_SMOKE,
+                        startX = botX - 11f + nextSignedFloat() * 2f,
+                        startY = botY - 34f,
+                        velocityX = -2f + nextSignedFloat() * 4f,
+                        velocityY = -9f - nextUnitFloat() * 5f,
+                        lifetimeMs = 760f + nextUnitFloat() * 280f,
+                        pixelSize = 1f,
+                        argb = 0xFF499E3D.toInt()
+                    )
+                } else if (skin == CharacterSkin.LUST && nextPositiveInt() % 5 == 0) {
+                    spawn(
+                        particleKind = KIND_EXCALIBUR_SPARKLE,
+                        startX = botX + nextSignedFloat() * 10f,
+                        startY = botY - 26f,
+                        velocityX = nextSignedFloat() * 5f,
+                        velocityY = -10f - nextUnitFloat() * 6f,
+                        lifetimeMs = 540f + nextUnitFloat() * 220f,
+                        pixelSize = 1f,
+                        argb = 0xFFFF5CA8.toInt()
+                    )
+                } else if (skin == CharacterSkin.PRIDE && nextPositiveInt() % 5 == 0) {
+                    spawn(
+                        particleKind = KIND_EXCALIBUR_SPARKLE,
+                        startX = botX + nextSignedFloat() * 12f,
+                        startY = botY - 32f,
+                        velocityX = nextSignedFloat() * 4f,
+                        velocityY = -10f - nextUnitFloat() * 6f,
+                        lifetimeMs = 540f + nextUnitFloat() * 240f,
+                        pixelSize = 1f,
+                        argb = 0xFFFFF394.toInt()
                     )
                 }
             }

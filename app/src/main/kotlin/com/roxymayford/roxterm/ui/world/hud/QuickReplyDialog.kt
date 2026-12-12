@@ -65,6 +65,7 @@ import com.roxymayford.roxterm.audio.PanelSfxEffect
 import com.roxymayford.roxterm.audio.SfxId
 import com.roxymayford.roxterm.audio.rememberPanelSfxHandle
 import com.roxymayford.roxterm.domain.model.AgentRosterEntry
+import com.roxymayford.roxterm.domain.model.BotAppearanceRandomizer
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
 import com.roxymayford.roxterm.domain.model.HostKeyPin
@@ -210,10 +211,18 @@ fun QuickReplyOverlayBar(
             } else {
                 QuickReplyActionTileRow(
                     enabled = !isSending,
-                    onSendYes = { onSendQuickReply(agent.sessionName, "y", true) },
-                    onSendNo = { onSendQuickReply(agent.sessionName, "n", true) },
-                    onSendEnter = { onSendQuickReply(agent.sessionName, "", true) },
-                    onSendCtrlC = { onSendQuickReply(agent.sessionName, "\u0003", false) }
+                    onSendYes = {
+                        onSendQuickReply(agent.sessionName, "y", true)
+                    },
+                    onSendNo = {
+                        onSendQuickReply(agent.sessionName, "n", true)
+                    },
+                    onSendEnter = {
+                        onSendQuickReply(agent.sessionName, "", true)
+                    },
+                    onSendCtrlC = {
+                        onSendQuickReply(agent.sessionName, "\u0003", false)
+                    }
                 )
 
                 GrowtopiaCommandInputRow(
@@ -221,7 +230,9 @@ fun QuickReplyOverlayBar(
                     draftText = draftText,
                     isSending = isSending,
                     onDraftChanged = onDraftChanged,
-                    onSend = { onSendQuickReply(agent.sessionName, draftText, true) }
+                    onSend = {
+                        onSendQuickReply(agent.sessionName, draftText, true)
+                    }
                 )
             }
         }
@@ -268,6 +279,7 @@ fun BotInteractModalDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val panelSfx = rememberPanelSfxHandle()
+        val playSfx = LocalRoxSfx.current
         GrowtopiaFramePanel(
             modifier = Modifier
                 .fillMaxWidth()
@@ -396,7 +408,10 @@ fun BotInteractModalDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                     GrowtopiaWoodButton(
-                        onClick = { onReviveSession(agent.sessionName, reviveWorkdir) },
+                        onClick = {
+                            panelSfx.suppressNextClose = true
+                            onReviveSession(agent.sessionName, reviveWorkdir)
+                        },
                         enabled = reviveWorkdirValid,
                         containerColor = GrowtopiaEmeraldDeep,
                         topHighlightColor = GrowtopiaEmeraldOnline,
@@ -448,6 +463,7 @@ fun BotInteractModalDialog(
                     if (onAttachFile != null) {
                         GrowtopiaWoodButton(
                             onClick = {
+                                panelSfx.suppressNextClose = true
                                 onDismiss()
                                 onAttachFile(agent.sessionName)
                             },
@@ -470,6 +486,7 @@ fun BotInteractModalDialog(
                     if (onOpenOutbox != null) {
                         GrowtopiaWoodButton(
                             onClick = {
+                                panelSfx.suppressNextClose = true
                                 onDismiss()
                                 onOpenOutbox(agent.sessionName)
                             },
@@ -491,18 +508,22 @@ fun BotInteractModalDialog(
                     QuickReplyActionTileRow(
                         enabled = !isSending,
                         onSendYes = {
+                            panelSfx.suppressNextClose = true
                             onQuickReply(agent.sessionName, "y", true)
                             onDismiss()
                         },
                         onSendNo = {
+                            panelSfx.suppressNextClose = true
                             onQuickReply(agent.sessionName, "n", true)
                             onDismiss()
                         },
                         onSendEnter = {
+                            panelSfx.suppressNextClose = true
                             onQuickReply(agent.sessionName, "", true)
                             onDismiss()
                         },
                         onSendCtrlC = {
+                            panelSfx.suppressNextClose = true
                             onQuickReply(agent.sessionName, "\u0003", false)
                             onDismiss()
                         }
@@ -529,9 +550,11 @@ fun BotInteractModalDialog(
                     selectedSkin = agent.assignedSkin,
                     selectedVariant = agent.paletteVariant,
                     onSkinSelected = { skin ->
+                        playSfx(SfxId.KEY_TICK)
                         onChangeAppearance(agent.sessionName, skin, null, null)
                     },
                     onVariantSelected = { variant ->
+                        playSfx(SfxId.KEY_TICK)
                         onChangeAppearance(agent.sessionName, null, variant, null)
                     }
                 )
@@ -570,6 +593,7 @@ fun BotInteractModalDialog(
                                 }
                                 GrowtopiaWoodButton(
                                     onClick = {
+                                        panelSfx.suppressNextClose = true
                                         confirmDelete = false
                                         onDeleteAgent(agent.sessionName)
                                     },
@@ -646,6 +670,8 @@ fun CreateAgentSessionDialog(
     onDismiss: () -> Unit,
     onCreateSession: (name: String, workdir: String, skin: CharacterSkin, variant: PaletteVariant) -> Unit,
     suggestedSkin: CharacterSkin = CharacterSkin.ENGINEER,
+    suggestedVariant: PaletteVariant = PaletteVariant.DEFAULT,
+    dialogNonce: Long = 0L,
     initialWorkdir: String = "~",
     projectDirectories: List<ProjectDirectory> = emptyList(),
     isLoadingProjectDirectories: Boolean = false,
@@ -678,11 +704,15 @@ fun CreateAgentSessionDialog(
             auto.ifEmpty { suggestedName }
         }
     }
-    var sessionName by remember(suggestedName, initialNormalizedWorkdir) { mutableStateOf(initialSuggestedName) }
-    var hasManualSessionName by remember(suggestedName, initialNormalizedWorkdir) { mutableStateOf(false) }
-    var workdir by remember(initialNormalizedWorkdir) { mutableStateOf(initialNormalizedWorkdir) }
-    var selectedSkin by remember(suggestedName, suggestedSkin) { mutableStateOf(suggestedSkin) }
-    var selectedVariant by remember { mutableStateOf(PaletteVariant.DEFAULT) }
+    var sessionName by remember(dialogNonce, suggestedName, initialNormalizedWorkdir) {
+        mutableStateOf(initialSuggestedName)
+    }
+    var hasManualSessionName by remember(dialogNonce, suggestedName, initialNormalizedWorkdir) {
+        mutableStateOf(false)
+    }
+    var workdir by remember(dialogNonce, initialNormalizedWorkdir) { mutableStateOf(initialNormalizedWorkdir) }
+    var selectedSkin by remember(dialogNonce, suggestedSkin) { mutableStateOf(suggestedSkin) }
+    var selectedVariant by remember(dialogNonce, suggestedVariant) { mutableStateOf(suggestedVariant) }
     var showCreateFolderModal by remember { mutableStateOf(false) }
     var newFolderDraft by remember { mutableStateOf("") }
     val nameValid = WorldMovementMath.isValidSessionName(sessionName)
@@ -692,7 +722,7 @@ fun CreateAgentSessionDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        PanelSfxEffect()
+        val panelSfx = rememberPanelSfxHandle()
         GrowtopiaFramePanel(
             modifier = Modifier
                 .fillMaxWidth()
@@ -778,11 +808,39 @@ fun CreateAgentSessionDialog(
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
-                GrowtopiaOutlinedPixelText(
-                    text = "Pilih Karakter & Varian",
-                    color = GrowtopiaGoldBorder,
-                    fontSize = 12.sp
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GrowtopiaOutlinedPixelText(
+                        text = "Pilih Karakter & Varian",
+                        color = GrowtopiaGoldBorder,
+                        fontSize = 12.sp
+                    )
+                    GrowtopiaWoodButton(
+                        onClick = {
+                            val rolled = BotAppearanceRandomizer.pickRandomAppearance(
+                                existingRoster = emptyList(),
+                                previousSkin = selectedSkin
+                            )
+                            selectedSkin = rolled.skin
+                            selectedVariant = rolled.paletteVariant
+                        },
+                        containerColor = GrowtopiaPanelBevel,
+                        topHighlightColor = GrowtopiaGoldBorder,
+                        bottomShadowColor = GrowtopiaPanelBg,
+                        rivetColor = null,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        accessibilityLabel = "Acak karakter dan varian bot"
+                    ) {
+                        GrowtopiaOutlinedPixelText(
+                            text = "Acak",
+                            color = GrowtopiaGoldTrim,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
                 SkinAndVariantPickerTiles(
                     selectedSkin = selectedSkin,
                     selectedVariant = selectedVariant,
@@ -804,7 +862,10 @@ fun CreateAgentSessionDialog(
                         GrowtopiaOutlinedPixelText(text = "Batal", fontSize = 13.sp)
                     }
                     GrowtopiaWoodButton(
-                        onClick = { onCreateSession(sessionName, workdir, selectedSkin, selectedVariant) },
+                        onClick = {
+                            panelSfx.suppressNextClose = true
+                            onCreateSession(sessionName, workdir, selectedSkin, selectedVariant)
+                        },
                         enabled = nameValid && workdirValid,
                         containerColor = GrowtopiaAmberAction,
                         topHighlightColor = GrowtopiaGoldBorder,
@@ -2155,6 +2216,69 @@ private fun CharacterPixelEmblem(
                 drawRect(GrowtopiaPanelBg, Offset(2f * u, 2.5f * u), Size(4f * u, 2.5f * u))
                 drawRect(GrowtopiaSapphireLight, Offset(2.5f * u, 3.3f * u), Size(3f * u, 0.8f * u))
                 drawRect(GrowtopiaGoldBorder, Offset(2f * u, 6f * u), Size(4f * u, u))
+            }
+            CharacterSkin.GLUTTONY -> {
+                val shell = accentTint ?: GrowtopiaTealTrim
+                drawRect(GrowtopiaOutline, Offset(1f * u, 1.5f * u), Size(6f * u, 5f * u))
+                drawRect(shell, Offset(2.2f * u, 0.4f * u), Size(3.6f * u, 1.6f * u))
+                drawRect(GrowtopiaGoldTrim, Offset(3.4f * u, 0.8f * u), Size(1.2f * u, 1.1f * u))
+                drawRect(shell, Offset(1.5f * u, 2f * u), Size(5f * u, 3.8f * u))
+                drawRect(GrowtopiaOutline, Offset(2f * u, 3.2f * u), Size(4f * u, 2.3f * u))
+                drawRect(GrowtopiaBubbleWhite, Offset(2.3f * u, 3.2f * u), Size(0.8f * u, 0.7f * u))
+                drawRect(GrowtopiaBubbleWhite, Offset(4.9f * u, 3.2f * u), Size(0.8f * u, 0.7f * u))
+                drawRect(GrowtopiaAmberAction, Offset(2.5f * u, 3.9f * u), Size(3f * u, 1.3f * u))
+                drawRect(GrowtopiaPanelBevel, Offset(1.5f * u, 6f * u), Size(5f * u, u))
+            }
+            CharacterSkin.WRATH -> {
+                val shell = accentTint ?: GrowtopiaCrimson
+                drawRect(GrowtopiaOutline, Offset(1f * u, 1.5f * u), Size(6f * u, 5f * u))
+                drawRect(GrowtopiaBubbleWhite, Offset(1.4f * u, 0.2f * u), Size(u, 1.6f * u))
+                drawRect(GrowtopiaBubbleWhite, Offset(5.6f * u, 0.2f * u), Size(u, 1.6f * u))
+                drawRect(shell, Offset(1.5f * u, 2f * u), Size(5f * u, 3.8f * u))
+                drawRect(GrowtopiaPanelBevel, Offset(2.4f * u, 3.3f * u), Size(3.2f * u, 2.2f * u))
+                drawRect(GrowtopiaAmberAction, Offset(2.9f * u, 3.7f * u), Size(2.2f * u, 1.4f * u))
+                drawRect(GrowtopiaGoldTrim, Offset(3.6f * u, 3.9f * u), Size(0.8f * u, u))
+                drawRect(GrowtopiaPanelBevel, Offset(1.5f * u, 6f * u), Size(5f * u, u))
+            }
+            CharacterSkin.ENVY -> {
+                val shell = accentTint ?: Color(0xFF499E3D)
+                val toxicGlow = Color(0xFF9AE04B)
+                drawRect(GrowtopiaOutline, Offset(1f * u, 1.5f * u), Size(6f * u, 5f * u))
+                drawRect(toxicGlow, Offset(1.5f * u, 0.3f * u), Size(u, 1.2f * u))
+                drawRect(toxicGlow, Offset(3.5f * u, 0.1f * u), Size(u, 1.4f * u))
+                drawRect(toxicGlow, Offset(5.5f * u, 0.3f * u), Size(u, 1.2f * u))
+                drawRect(shell, Offset(1.5f * u, 2f * u), Size(5f * u, 3.8f * u))
+                drawRect(GrowtopiaGoldBorder, Offset(2.7f * u, 2.3f * u), Size(2.6f * u, 1.8f * u))
+                drawRect(toxicGlow, Offset(3.1f * u, 2.7f * u), Size(1.8f * u, u))
+                drawRect(GrowtopiaOutline, Offset(2.2f * u, 4.4f * u), Size(3.6f * u, 1.1f * u))
+                drawRect(GrowtopiaBubbleWhite, Offset(2.5f * u, 4.4f * u), Size(0.7f * u, 0.6f * u))
+                drawRect(GrowtopiaBubbleWhite, Offset(4.8f * u, 4.4f * u), Size(0.7f * u, 0.6f * u))
+                drawRect(GrowtopiaPanelBevel, Offset(1.5f * u, 6f * u), Size(5f * u, u))
+            }
+            CharacterSkin.LUST -> {
+                val shell = accentTint ?: GrowtopiaBubbleWhite
+                val pinkMid = Color(0xFFC82A78)
+                val pinkGlow = Color(0xFFFF5CA8)
+                drawRect(GrowtopiaOutline, Offset(1.2f * u, 1.4f * u), Size(5.6f * u, 5f * u))
+                drawRect(pinkGlow, Offset(0.5f * u, 1.6f * u), Size(1.2f * u, 3.2f * u))
+                drawRect(shell, Offset(1.8f * u, 0.2f * u), Size(u, 1.4f * u))
+                drawRect(shell, Offset(5.2f * u, 0.2f * u), Size(u, 1.4f * u))
+                drawRect(shell, Offset(1.7f * u, 1.8f * u), Size(4.6f * u, 3.2f * u))
+                drawRect(pinkGlow, Offset(2.3f * u, 2.8f * u), Size(u, 0.9f * u))
+                drawRect(pinkGlow, Offset(4.7f * u, 2.8f * u), Size(u, 0.9f * u))
+                drawRect(pinkMid, Offset(2.8f * u, 5.2f * u), Size(2.4f * u, 1.4f * u))
+            }
+            CharacterSkin.PRIDE -> {
+                val shell = accentTint ?: GrowtopiaBubbleWhite
+                drawRect(GrowtopiaOutline, Offset(1f * u, 1.5f * u), Size(6f * u, 5f * u))
+                drawRect(GrowtopiaGoldTrim, Offset(2.2f * u, 0.1f * u), Size(3.6f * u, 1.5f * u))
+                drawRect(shell, Offset(1.5f * u, 1.8f * u), Size(5f * u, 3.8f * u))
+                drawRect(GrowtopiaGoldBorder, Offset(1.7f * u, 2.1f * u), Size(4.6f * u, 0.8f * u))
+                drawRect(GrowtopiaOutline, Offset(1.8f * u, 2.9f * u), Size(4.4f * u, 1.3f * u))
+                drawRect(GrowtopiaGoldTrim, Offset(2.2f * u, 3.1f * u), Size(u, 0.9f * u))
+                drawRect(GrowtopiaGoldTrim, Offset(4.8f * u, 3.1f * u), Size(u, 0.9f * u))
+                drawRect(GrowtopiaPanelHighlight, Offset(2.2f * u, 4.4f * u), Size(3.6f * u, 1.1f * u))
+                drawRect(GrowtopiaGoldBorder, Offset(1.5f * u, 6f * u), Size(5f * u, u))
             }
         }
     }

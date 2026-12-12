@@ -39,7 +39,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -55,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -63,6 +67,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -170,7 +177,8 @@ fun SingleUploadDialog(
     onClearSavedDownloadHistory: () -> Unit = {},
     onClearMissingDownloads: () -> Unit = {},
     onOpenSavedDownload: (DownloadTaskItem) -> Unit = {},
-    onShareSavedDownload: (DownloadTaskItem) -> Unit = {}
+    onShareSavedDownload: (DownloadTaskItem) -> Unit = {},
+    onRefreshAgents: () -> Unit = {}
 ) {
     if (!uiState.isDialogOpen) return
 
@@ -262,7 +270,8 @@ fun SingleUploadDialog(
         onClearSavedDownloadHistory = onClearSavedDownloadHistory,
         onClearMissingDownloads = onClearMissingDownloads,
         onOpenSavedDownload = onOpenSavedDownload,
-        onShareSavedDownload = onShareSavedDownload
+        onShareSavedDownload = onShareSavedDownload,
+        onRefreshAgents = onRefreshAgents
     )
 }
 
@@ -312,7 +321,8 @@ fun SingleUploadDialogContent(
     onClearSavedDownloadHistory: () -> Unit = {},
     onClearMissingDownloads: () -> Unit = {},
     onOpenSavedDownload: (DownloadTaskItem) -> Unit = {},
-    onShareSavedDownload: (DownloadTaskItem) -> Unit = {}
+    onShareSavedDownload: (DownloadTaskItem) -> Unit = {},
+    onRefreshAgents: () -> Unit = {}
 ) {
     val agentValid = WorldMovementMath.isValidSessionName(uiState.selectedTargetAgent)
     val canEdit = !uiState.isEnqueuing && !uiState.isStaging
@@ -455,6 +465,7 @@ fun SingleUploadDialogContent(
                         showTemplateOptions = showTemplateOptions,
                         onToggleTemplateOptions = { showTemplateOptions = !showTemplateOptions },
                         onSelectAgent = onSelectAgent,
+                        onRefreshAgents = onRefreshAgents,
                         onCaptionChanged = onCaptionChanged,
                         onSelectPreset = onSelectPreset,
                         onCustomTemplateChanged = onCustomTemplateChanged,
@@ -632,6 +643,7 @@ private fun ComposerTabContent(
     showTemplateOptions: Boolean,
     onToggleTemplateOptions: () -> Unit,
     onSelectAgent: (String) -> Unit,
+    onRefreshAgents: () -> Unit,
     onCaptionChanged: (String) -> Unit,
     onSelectPreset: (AgentUploadPreset) -> Unit,
     onCustomTemplateChanged: (String) -> Unit,
@@ -645,6 +657,9 @@ private fun ComposerTabContent(
     onRemoveStagedItem: (String) -> Unit,
     onClearStagedBatch: () -> Unit
 ) {
+    var agentMenuExpanded by remember { mutableStateOf(false) }
+    var showManualAgentInput by rememberSaveable { mutableStateOf(false) }
+
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!uiState.isSshConnected) {
             Text(
@@ -665,60 +680,259 @@ private fun ComposerTabContent(
                 color = GrowtopiaGoldBorder,
                 fontSize = 12.sp
             )
-            AgentStatusTag(status = uiState.selectedAgentStatus)
-        }
-
-        if (uiState.availableAgents.isNotEmpty()) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                for (agent in uiState.availableAgents) {
-                    val selected = agent == uiState.selectedTargetAgent
-                    val status = uiState.agentStatuses[agent]
-                    val dotColor = when (status) {
-                        AgentStatus.IDLE -> GrowtopiaEmeraldOnline
-                        AgentStatus.WORKING, AgentStatus.WAITING_APPROVAL -> RoxStatusApproval
-                        AgentStatus.ERROR -> RoxStatusError
-                        AgentStatus.OFFLINE, null -> null
-                    }
-                    GrowtopiaWoodButton(
-                        onClick = { onSelectAgent(agent) },
-                        enabled = canEdit,
-                        containerColor = if (selected) GrowtopiaTealDark else GrowtopiaSlotBg,
-                        topHighlightColor = if (selected) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = dotColor,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        accessibilityLabel = "Pilih agen tujuan $agent"
+                if (uiState.isSshConnected) {
+                    val refreshActive = canEdit && !uiState.isRefreshingAgents
+                    Box(
+                        modifier = Modifier
+                            .background(GrowtopiaSlotBg)
+                            .border(1.dp, GrowtopiaPanelHighlight)
+                            .clickable(enabled = refreshActive, role = Role.Button) {
+                                onRefreshAgents()
+                            }
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .semantics {
+                                contentDescription = "Segarkan daftar sesi agen tmux"
+                            }
                     ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = agent,
-                            color = if (selected) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
+                        Text(
+                            text = if (uiState.isRefreshingAgents) "Memuat…" else "Segarkan",
+                            color = if (refreshActive) GrowtopiaGoldTrim else RoxTextSecondary,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 10.sp
                         )
                     }
                 }
+                AgentStatusTag(status = uiState.selectedAgentStatus)
             }
         }
 
-        OutlinedTextField(
-            value = uiState.selectedTargetAgent,
-            onValueChange = onSelectAgent,
-            enabled = canEdit,
-            label = { Text("Nama Sesi Agen Tujuan") },
-            isError = uiState.selectedTargetAgent.isNotEmpty() && !agentValid,
-            singleLine = true,
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedTextColor = RoxTextPrimary,
-                unfocusedTextColor = RoxTextPrimary,
-                focusedBorderColor = GrowtopiaGoldBorder,
-                unfocusedBorderColor = GrowtopiaPanelHighlight
-            ),
-            modifier = Modifier.fillMaxWidth()
+        val selectedName = uiState.selectedTargetAgent.trim()
+        val selectedLive = selectedName in uiState.liveSessionNames
+        val (selectedBadgeText, selectedBadgeColor) = resolveAgentStatusBadge(
+            status = uiState.selectedAgentStatus,
+            isLive = selectedLive
         )
+        val selectorBorder = when {
+            selectedName.isNotEmpty() && !agentValid -> RoxStatusError
+            agentMenuExpanded || selectedName.isNotEmpty() -> GrowtopiaGoldBorder
+            else -> GrowtopiaPanelHighlight
+        }
+
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .background(GrowtopiaSlotBg)
+                    .border(1.5.dp, selectorBorder)
+                    .clickable(enabled = canEdit) {
+                        agentMenuExpanded = true
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .semantics {
+                        role = Role.DropdownList
+                        contentDescription = if (selectedName.isNotEmpty()) {
+                            "Dropdown agen tujuan: $selectedName. Ketuk untuk memilih dari ${uiState.availableAgents.size} agen."
+                        } else {
+                            "Pilih sesi agen tujuan dari daftar"
+                        }
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(selectedBadgeColor)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when {
+                            selectedName.isNotEmpty() -> selectedName
+                            uiState.isRefreshingAgents -> "Memuat agen tersedia…"
+                            else -> "Pilih agen tujuan…"
+                        },
+                        color = if (selectedName.isNotEmpty()) GrowtopiaGoldTrim else RoxTextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = when {
+                            selectedName.isNotEmpty() ->
+                                "$selectedBadgeText • Ketuk ganti (${uiState.availableAgents.size} tersedia)"
+                            uiState.availableAgents.isNotEmpty() ->
+                                "${uiState.availableAgents.size} agen siap dipilih"
+                            uiState.isSshConnected ->
+                                "Ketuk untuk menyegarkan atau ketik manual"
+                            else ->
+                                "Belum ada daftar agen lokal, ketik manual di bawah"
+                        },
+                        color = RoxTextSecondary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (uiState.availableAgents.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .background(GrowtopiaPanelBg)
+                            .border(1.dp, GrowtopiaPanelHighlight)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${uiState.availableAgents.size}",
+                            color = GrowtopiaBubbleWhite,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp
+                        )
+                    }
+                }
+                Text(
+                    text = if (agentMenuExpanded) "▲" else "▼",
+                    color = GrowtopiaGoldTrim,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp
+                )
+            }
+
+            DropdownMenu(
+                expanded = agentMenuExpanded,
+                onDismissRequest = { agentMenuExpanded = false },
+                containerColor = GrowtopiaPanelBg
+            ) {
+                if (uiState.availableAgents.isEmpty()) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = if (uiState.isRefreshingAgents) {
+                                    "Memuat sesi tmux aktif…"
+                                } else {
+                                    "Belum ada agen terdeteksi"
+                                },
+                                color = RoxTextSecondary,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp
+                            )
+                        },
+                        onClick = {},
+                        enabled = false
+                    )
+                    if (uiState.isSshConnected && !uiState.isRefreshingAgents) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = "Segarkan daftar agen",
+                                    color = GrowtopiaGoldTrim,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            },
+                            onClick = {
+                                agentMenuExpanded = false
+                                onRefreshAgents()
+                            }
+                        )
+                    }
+                } else {
+                    for (agent in uiState.availableAgents) {
+                        val isSelected = agent == uiState.selectedTargetAgent
+                        val isLive = agent in uiState.liveSessionNames
+                        val (badgeLabel, badgeColor) = resolveAgentStatusBadge(
+                            status = uiState.agentStatuses[agent],
+                            isLive = isLive
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(badgeColor)
+                                    )
+                                    Text(
+                                        text = agent,
+                                        color = if (isSelected) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (isSelected) "$badgeLabel ✓" else badgeLabel,
+                                        color = badgeColor,
+                                        fontFamily = FontFamily.Monospace,
+                                        fontSize = 10.sp,
+                                        maxLines = 1
+                                    )
+                                }
+                            },
+                            onClick = {
+                                onSelectAgent(agent)
+                                showManualAgentInput = false
+                                agentMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+                HorizontalDivider(color = GrowtopiaWoodDark)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = if (showManualAgentInput) {
+                                "Sembunyikan input manual"
+                            } else {
+                                "Ketik nama sesi manual…"
+                            },
+                            color = GrowtopiaGoldBorder,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 11.sp
+                        )
+                    },
+                    onClick = {
+                        showManualAgentInput = !showManualAgentInput
+                        agentMenuExpanded = false
+                    }
+                )
+            }
+        }
+
+        if (showManualAgentInput || (uiState.availableAgents.isEmpty() && !uiState.isRefreshingAgents)) {
+            OutlinedTextField(
+                value = uiState.selectedTargetAgent,
+                onValueChange = onSelectAgent,
+                enabled = canEdit,
+                label = { Text("Nama Sesi Agen Tujuan") },
+                isError = uiState.selectedTargetAgent.isNotEmpty() && !agentValid,
+                singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = RoxTextPrimary,
+                    unfocusedTextColor = RoxTextPrimary,
+                    focusedBorderColor = GrowtopiaGoldBorder,
+                    unfocusedBorderColor = GrowtopiaPanelHighlight
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1665,6 +1879,18 @@ private fun QueueTaskCard(
             }
         }
     }
+}
+
+private fun resolveAgentStatusBadge(
+    status: AgentStatus?,
+    isLive: Boolean
+): Pair<String, Color> = when (status) {
+    AgentStatus.IDLE -> (if (isLive) "LIVE • IDLE" else "IDLE") to GrowtopiaEmeraldOnline
+    AgentStatus.WORKING -> "BEKERJA" to RoxStatusApproval
+    AgentStatus.WAITING_APPROVAL -> "BUTUH IZIN" to RoxStatusApproval
+    AgentStatus.ERROR -> "ERROR" to RoxStatusError
+    AgentStatus.OFFLINE -> "OFFLINE" to RoxTextSecondary
+    null -> if (isLive) "LIVE" to GrowtopiaEmeraldOnline else "TERSIMPAN" to RoxTextSecondary
 }
 
 @Composable

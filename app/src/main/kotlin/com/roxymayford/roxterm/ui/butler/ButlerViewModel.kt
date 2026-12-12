@@ -443,7 +443,7 @@ class ButlerViewModel(
                 _uiState.update { it.copy(isBusy = false, isEditorOpen = false) }
                 _effects.trySend(
                     ButlerUiEffect.ToastMessage(
-                        if (existing == null) "Agenda baru dicatat Butler" else "Agenda diperbarui Butler"
+                        if (existing == null) "Agenda baru dicatat Ratatoskr" else "Agenda diperbarui Ratatoskr"
                     )
                 )
             } catch (e: CancellationException) {
@@ -612,7 +612,7 @@ class ButlerViewModel(
                     _uiState.update { it.copy(isBusy = false) }
                     _effects.trySend(ButlerUiEffect.PlaySfx(SfxId.SEND))
                     _effects.trySend(
-                        ButlerUiEffect.ToastMessage("Dikirim ke @${result.agent} (dipantau Butler)")
+                        ButlerUiEffect.ToastMessage("Dikirim ke @${result.agent} (dipantau Ratatoskr)")
                     )
                 }
                 is ButlerDispatchResult.Queued -> {
@@ -785,7 +785,7 @@ class ButlerViewModel(
                 _uiState.update {
                     it.copy(
                         isBusy = false,
-                        errorBanner = e.message ?: "Gagal mengimpor cadangan JSON Butler."
+                        errorBanner = e.message ?: "Gagal mengimpor cadangan JSON Ratatoskr."
                     )
                 }
             }

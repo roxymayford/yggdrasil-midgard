@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "butler_npc",
-  "sheet": "sheet.png",
+  "image": "sheet.png",
   "frameWidth": 48,
   "frameHeight": 48,
   "columns": 8,

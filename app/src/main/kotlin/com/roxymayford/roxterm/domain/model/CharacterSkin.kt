@@ -7,5 +7,10 @@ enum class CharacterSkin {
     DEVIL,
     ENGINEER,
     CYBORG,
-    COMMANDER
+    COMMANDER,
+    GLUTTONY,
+    WRATH,
+    ENVY,
+    LUST,
+    PRIDE
 }

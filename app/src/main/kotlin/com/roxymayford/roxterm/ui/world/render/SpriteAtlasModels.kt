@@ -68,7 +68,8 @@ data class CharacterAtlas(
     val columns: Int,
     val anchor: AtlasPoint,
     val animations: Map<String, AtlasAnimation>,
-    val wearables: List<WearableSpec> = emptyList()
+    val wearables: List<WearableSpec> = emptyList(),
+    val sheet: String? = null
 )
 
 /**
@@ -296,7 +297,12 @@ object SpriteAtlasParser {
         ) {
             "Anchor (${parsed.anchor.x}, ${parsed.anchor.y}) di luar frame ${parsed.frameWidth}x${parsed.frameHeight}"
         }
-        requireSafeRelativeFile(parsed.image, "image")
+        val effectiveImage = if (parsed.image == "body_sheet.png" && !parsed.sheet.isNullOrBlank()) {
+            parsed.sheet
+        } else {
+            parsed.image
+        }
+        requireSafeRelativeFile(effectiveImage, "image")
         parsed.compositeImage?.let { requireSafeRelativeFile(it, "compositeImage") }
         require(parsed.animations.isNotEmpty()) { "Daftar animasi karakter tidak boleh kosong" }
 
@@ -313,7 +319,10 @@ object SpriteAtlasParser {
             requireSafeRelativeFile(wearable.sheet, "wearable '${wearable.id}'")
         }
 
-        return parsed.copy(wearables = parsed.wearables.sortedBy { it.zOrder })
+        return parsed.copy(
+            image = effectiveImage,
+            wearables = parsed.wearables.sortedBy { it.zOrder }
+        )
     }
 
     /**

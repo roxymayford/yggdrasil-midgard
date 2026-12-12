@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.compose.runtime.Immutable
 import com.roxymayford.roxterm.audio.ConnectionSoundPolicy
 import com.roxymayford.roxterm.audio.RoxSoundController
@@ -64,6 +65,7 @@ import com.roxymayford.roxterm.data.upload.UploadManager
 import com.roxymayford.roxterm.data.upload.UploadQueueProcessor
 import com.roxymayford.roxterm.data.upload.VideoInboxExtractor
 import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.ButlerTodoLogic
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.PendingShareBatch
 import com.roxymayford.roxterm.domain.model.PendingShareItem
@@ -83,12 +85,17 @@ import com.roxymayford.roxterm.service.PowerLockController
 import com.roxymayford.roxterm.service.RoxTermConnectionService
 import com.roxymayford.roxterm.ui.world.PlayerNamePolicy
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
+import com.roxymayford.roxterm.widget.RatatoskrWidgetStore
+import com.roxymayford.roxterm.widget.RatatoskrWidgetUpdater
+import com.roxymayford.roxterm.widget.SharedPreferencesScreenTimeStorage
+import com.roxymayford.roxterm.widget.YggScreenTimeTracker
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import java.util.UUID
@@ -357,6 +364,12 @@ class AppDependencies private constructor(
     )
     val customPlayerName: StateFlow<String> = _customPlayerName.asStateFlow()
 
+    val ratatoskrWidgetStore: RatatoskrWidgetStore = RatatoskrWidgetStore(appContext)
+    val yggScreenTimeTracker: YggScreenTimeTracker = YggScreenTimeTracker(
+        storage = SharedPreferencesScreenTimeStorage(appContext),
+        elapsedClockMs = { SystemClock.elapsedRealtime() }
+    )
+
     private val observersStarted = AtomicBoolean(false)
 
     /**
@@ -424,11 +437,58 @@ class AppDependencies private constructor(
                             RoxTermConnectionService.stop(appContext)
                         }
                     }
+                    val isConnectedNow = nextState is ConnectionState.Connected
+                    val resolvedName = PlayerNamePolicy.resolveDisplayName(
+                        customName = _customPlayerName.value,
+                        connectionState = nextState
+                    )
+                    val nameChanged = ratatoskrWidgetStore.updateUserName(resolvedName)
+                    val statuses = _latestAgentStatuses.value
+                    val activeCount = if (isConnectedNow) {
+                        statuses.values.count { it != AgentStatus.OFFLINE }
+                    } else {
+                        0
+                    }
+                    val workingCount = if (isConnectedNow) {
+                        statuses.values.count { it == AgentStatus.WORKING }
+                    } else {
+                        0
+                    }
+                    val agentChanged = ratatoskrWidgetStore.updateAgentStats(
+                        activeCount = activeCount,
+                        workingCount = workingCount,
+                        isConnected = isConnectedNow,
+                        nowEpochMs = System.currentTimeMillis()
+                    )
+                    if (nameChanged || agentChanged) {
+                        pushRatatoskrWidgetUpdateIfActive()
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 SafeLogger.w(TAG, "Connection lifecycle observer terminated", e)
+            }
+        }
+        appScope.launch {
+            try {
+                combine(butlerRepository.todosFlow, butlerRepository.statsFlow) { items, stats ->
+                    ButlerTodoLogic.summarize(items, System.currentTimeMillis(), stats)
+                }.collect { summary ->
+                    val changed = ratatoskrWidgetStore.updateTaskStats(
+                        pendingCount = summary.pendingCount,
+                        overdueCount = summary.overdueCount,
+                        butlerLevel = summary.level,
+                        nowEpochMs = System.currentTimeMillis()
+                    )
+                    if (changed) {
+                        pushRatatoskrWidgetUpdateIfActive()
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                SafeLogger.w(TAG, "Ratatoskr widget todo observer terminated", e)
             }
         }
         appScope.launch {
@@ -572,6 +632,13 @@ class AppDependencies private constructor(
             clean
         )
         _customPlayerName.value = clean
+        val resolvedName = PlayerNamePolicy.resolveDisplayName(
+            customName = clean,
+            connectionState = connectionStateMachine.state.value
+        )
+        if (ratatoskrWidgetStore.updateUserName(resolvedName)) {
+            pushRatatoskrWidgetUpdateIfActive()
+        }
     }
 
     /**
@@ -581,10 +648,17 @@ class AppDependencies private constructor(
     fun onAppForeground() {
         isAppForeground.set(true)
         soundController.setAppForeground(true)
+        yggScreenTimeTracker.onForeground()
         ensureCoreObserversStarted()
         refreshBatteryOptimizationState()
         refreshMidgardMemoryStatus()
         midgardKernelClient.setAppBackground(false)
+        val resolvedName = PlayerNamePolicy.resolveDisplayName(
+            customName = _customPlayerName.value,
+            connectionState = connectionStateMachine.state.value
+        )
+        ratatoskrWidgetStore.updateUserName(resolvedName)
+        pushRatatoskrWidgetUpdateIfActive()
         appScope.launch {
             if (realmExclusivityCoordinator.shouldScheduleSshBackgroundWork()) {
                 runCatching { uploadManager.schedulePendingWork() }
@@ -625,6 +699,36 @@ class AppDependencies private constructor(
     fun updateWorldAgentSnapshot(agents: List<String>, statuses: Map<String, AgentStatus>) {
         _knownAgents.value = agents
         _latestAgentStatuses.value = statuses
+        val isConnected = connectionStateMachine.state.value is ConnectionState.Connected
+        val activeCount = statuses.values.count { it != AgentStatus.OFFLINE }
+        val workingCount = statuses.values.count { it == AgentStatus.WORKING }
+        val changed = ratatoskrWidgetStore.updateAgentStats(
+            activeCount = activeCount,
+            workingCount = workingCount,
+            isConnected = isConnected,
+            nowEpochMs = System.currentTimeMillis()
+        )
+        if (changed) {
+            pushRatatoskrWidgetUpdateIfActive()
+        }
+    }
+
+    /**
+     * Menyegarkan widget home screen 2x2 Ratatoskr bila terpasang di launcher pengguna.
+     * Bila [forceUpdate] bernilai `false`, hanya memicu redraw bila menit screen time berubah.
+     */
+    fun pushRatatoskrWidgetUpdateIfActive(forceUpdate: Boolean = true) {
+        if (!RatatoskrWidgetUpdater.hasActiveWidgets(appContext)) {
+            return
+        }
+        val nowMs = System.currentTimeMillis()
+        val prevMinute = ratatoskrWidgetStore.readSnapshot().todayScreenTimeMs / 60_000L
+        val todayMs = yggScreenTimeTracker.flushAndReadTodayMs()
+        val nextMinute = todayMs / 60_000L
+        ratatoskrWidgetStore.updateScreenTime(todayMs, nowMs)
+        if (forceUpdate || nextMinute != prevMinute) {
+            RatatoskrWidgetUpdater.updateAllWidgets(appContext, ratatoskrWidgetStore.readSnapshot())
+        }
     }
 
     /**
@@ -743,6 +847,9 @@ class AppDependencies private constructor(
         isAppForeground.set(false)
         soundController.setAppForeground(false)
         midgardKernelClient.setAppBackground(true)
+        val todayMs = yggScreenTimeTracker.onBackground()
+        ratatoskrWidgetStore.updateScreenTime(todayMs, System.currentTimeMillis())
+        pushRatatoskrWidgetUpdateIfActive()
     }
 
     /**

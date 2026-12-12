@@ -223,7 +223,9 @@ fun RoxTermNavHost(
             dispatchers = deps.dispatchers,
             downloadManager = deps.downloadManager,
             exportPreferencesDataStore = deps.exportPreferencesDataStore,
-            fileSaver = deps.fileSaver
+            fileSaver = deps.fileSaver,
+            tmuxRepository = deps.tmuxRepository,
+            rosterDataStore = deps.rosterDataStore
         )
     }
 
@@ -300,6 +302,8 @@ fun RoxTermNavHost(
         .collectAsStateWithLifecycle(initialValue = UploadPreferencesState())
     val exportPreferences by deps.exportPreferencesDataStore.preferencesFlow
         .collectAsStateWithLifecycle(initialValue = ExportPreferencesState())
+    val isRatatoskrBubbleHidden by deps.rosterDataStore.ratatoskrBubbleHiddenFlow
+        .collectAsStateWithLifecycle(initialValue = false)
     var exportAllowlistFeedback by remember { mutableStateOf<String?>(null) }
     val pendingShareBatch by deps.pendingShareBatch.collectAsStateWithLifecycle()
     val currentBackStack by navController.currentBackStackEntryAsState()
@@ -422,8 +426,12 @@ fun RoxTermNavHost(
         }
     }
 
+    val playSfx: (SfxId) -> Unit = remember(deps) {
+        { sfxId -> deps.soundController.play(sfxId) }
+    }
+
     CompositionLocalProvider(
-        LocalRoxSfx provides { sfxId -> deps.soundController.play(sfxId) }
+        LocalRoxSfx provides playSfx
     ) {
         NavHost(
             navController = navController,
@@ -637,7 +645,7 @@ fun RoxTermNavHost(
                         knownAgents = agents
                         knownAgentStatuses = statuses
                         deps.updateWorldAgentSnapshot(agents, statuses)
-                        singleUploadViewModel.updateKnownAgentStatuses(statuses)
+                        singleUploadViewModel.updateKnownAgentSnapshot(agents, statuses)
                         butlerViewModel.updateWorldSnapshot(agents, statuses)
                         outboxViewModel.updateKnownAgents(agents)
                     },
@@ -653,6 +661,12 @@ fun RoxTermNavHost(
                     onOpenYggdrasil = openYggdrasilRoute,
                     onOpenHomeDirectory = {
                         homeDirectoryViewModel.openDialog()
+                    },
+                    isRatatoskrBubbleHidden = isRatatoskrBubbleHidden,
+                    onHideRatatoskrBubble = {
+                        navScope.launch {
+                            deps.rosterDataStore.setRatatoskrBubbleHidden(true)
+                        }
                     }
                 )
             }
@@ -692,7 +706,11 @@ fun RoxTermNavHost(
                                 preferredAgent = safeSessionName,
                                 availableAgents = mergedAgents
                             )
-                        }
+                        },
+                        spriteAtlasLoader = deps.spriteAtlasLoader,
+                        activeTransferCount = singleUploadState.totalActiveTransferCount,
+                        hasOutboxNotification = safeSessionName in outboxHighlightAgents,
+                        reducedMotion = reducedMotion
                     )
                 }
             }
@@ -943,7 +961,8 @@ fun RoxTermNavHost(
                         is ExportIntentLaunchResult.Failed ->
                             singleUploadViewModel.reportDownloadShareFeedback(res.reason, isError = true)
                     }
-                }
+                },
+                onRefreshAgents = singleUploadViewModel::refreshAvailableAgents
             )
         }
 
@@ -1093,7 +1112,13 @@ fun RoxTermNavHost(
                 onSyncWithServer = butlerViewModel::syncWithServer,
                 onBuildExportJson = butlerViewModel::buildExportJson,
                 onImportJson = butlerViewModel::importFromJson,
-                onNotifyMessage = butlerViewModel::notifyUiMessage
+                onNotifyMessage = butlerViewModel::notifyUiMessage,
+                isBubbleHidden = isRatatoskrBubbleHidden,
+                onToggleBubbleHidden = { hidden ->
+                    navScope.launch {
+                        deps.rosterDataStore.setRatatoskrBubbleHidden(hidden)
+                    }
+                }
             )
         }
     }

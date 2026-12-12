@@ -22,27 +22,36 @@ import org.junit.jupiter.api.Test
 class RealmLayoutTest {
 
     @Test
-    fun `base build creates 75x24 three-zone open-air world with centered white door and solid dirt lock`() {
+    fun `base build creates 141x24 three-zone open-air world with equal hell earth and heaven zones`() {
         val world = RealmLayout.build(agentCount = 5)
         val map = world.tileMap
         val bounds = world.zoneBounds
 
-        assertEquals(75, map.width)
+        assertEquals(141, map.width)
         assertEquals(24, map.height)
         assertEquals(32, map.tileSize)
-        assertEquals(2400f, map.worldWidthPx)
+        assertEquals(4512f, map.worldWidthPx)
         assertEquals(768f, map.worldHeightPx)
-        assertEquals(5, world.booths.size)
+        assertEquals(12, world.booths.size)
 
-        // Zona Bumi berada tepat di tengah (radius ±4 = 9 tile: tx 33..41) dengan center tx = 37.
-        assertEquals(37, bounds.centerTileX)
-        assertEquals(32, bounds.hellEndTileX)
-        assertEquals(42, bounds.heavenStartTileX)
-        assertEquals(WorldZone.HELL, bounds.zoneAtTile(32))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(33))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(37))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(41))
-        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(42))
+        // Ketiga zona sama lebar (47 / 47 / 47 tile): Neraka tx 0..46, Bumi tx 47..93 (center 70), Surga tx 94..140.
+        assertEquals(70, bounds.centerTileX)
+        assertEquals(46, bounds.hellEndTileX)
+        assertEquals(94, bounds.heavenStartTileX)
+        val hellTiles = bounds.hellEndTileX + 1
+        val earthTiles = bounds.heavenStartTileX - bounds.hellEndTileX - 1
+        val heavenTiles = map.width - bounds.heavenStartTileX
+        assertEquals(47, hellTiles)
+        assertEquals(47, earthTiles)
+        assertEquals(47, heavenTiles)
+        assertEquals(earthTiles, hellTiles)
+        assertEquals(earthTiles, heavenTiles)
+
+        assertEquals(WorldZone.HELL, bounds.zoneAtTile(46))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(47))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(70))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(93))
+        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(94))
 
         // Posisi spawn & White Door di pusat Bumi di atas Bedrock, dengan blok Dirt Lock solid di row 18.
         val centerTx = bounds.centerTileX
@@ -57,7 +66,7 @@ class RealmLayoutTest {
         assertEquals(TileType.WORLD_LOCK, map.tileAt(centerTx, floorRow - 2))
         assertTrue(map.isSolid(centerTx, floorRow - 2))
 
-        // Tanah Bumi ±4 blok memiliki grass_top di row 20 dan dirt di row 21, dikelilingi bedrock row 22..23.
+        // Tanah Bumi ±23 blok memiliki grass_top di row 20 dan dirt di row 21, dikelilingi bedrock row 22..23.
         for (offset in -RealmLayout.EARTH_RADIUS_TILES..RealmLayout.EARTH_RADIUS_TILES) {
             val tx = centerTx + offset
             assertEquals(TileType.DIRT, map.tileAt(tx, 21))
@@ -83,37 +92,44 @@ class RealmLayoutTest {
         assertEquals(TileType.CLOUD_TOP, map.tileAt(bounds.heavenStartTileX, 20))
         assertEquals(TileType.MARBLE_BRICK, map.tileAt(bounds.heavenStartTileX, 21))
 
-        // Bilik ganjil (index 0,2,4) masuk Neraka; bilik genap (index 1,3) masuk Surga.
-        assertEquals(WorldZone.HELL, world.booths[0].zone)
-        assertEquals(WorldZone.HEAVEN, world.booths[1].zone)
+        // 2 bilik utama di sisi kanan Bumi + 5 bilik di Neraka & 5 di Surga (total 12 bilik dasar).
+        assertEquals(WorldZone.EARTH, world.booths[0].zone)
+        assertEquals(WorldZone.EARTH, world.booths[1].zone)
         assertEquals(WorldZone.HELL, world.booths[2].zone)
         assertEquals(WorldZone.HEAVEN, world.booths[3].zone)
-        assertEquals(WorldZone.HELL, world.booths[4].zone)
+        assertEquals(2, world.booths.count { it.zone == WorldZone.EARTH })
+        assertEquals(5, world.booths.count { it.zone == WorldZone.HELL })
+        assertEquals(5, world.booths.count { it.zone == WorldZone.HEAVEN })
+        assertTrue(world.torches.any { it.zone == WorldZone.EARTH })
         assertTrue(world.torches.any { it.zone == WorldZone.HELL })
         assertTrue(world.torches.any { it.zone == WorldZone.HEAVEN })
     }
 
     @Test
-    fun `world expands symmetrically across hell and heaven beyond six agents without overlapping booths`() {
-        val world8 = RealmLayout.build(agentCount = 8)
-        assertEquals(95, world8.tileMap.width)
-        assertEquals(8, world8.booths.size)
-        assertEquals(4, world8.booths.count { it.zone == WorldZone.HELL })
-        assertEquals(4, world8.booths.count { it.zone == WorldZone.HEAVEN })
+    fun `world expands symmetrically across hell and heaven beyond twelve agents without overlapping booths`() {
+        val world14 = RealmLayout.build(agentCount = 14)
+        assertEquals(157, world14.tileMap.width)
+        assertEquals(14, world14.booths.size)
+        assertEquals(2, world14.booths.count { it.zone == WorldZone.EARTH })
+        assertEquals(6, world14.booths.count { it.zone == WorldZone.HELL })
+        assertEquals(6, world14.booths.count { it.zone == WorldZone.HEAVEN })
 
-        val world10 = RealmLayout.build(agentCount = 10)
-        assertEquals(115, world10.tileMap.width)
-        assertEquals(10, world10.booths.size)
+        val world16 = RealmLayout.build(agentCount = 16)
+        assertEquals(173, world16.tileMap.width)
+        assertEquals(16, world16.booths.size)
+        assertEquals(2, world16.booths.count { it.zone == WorldZone.EARTH })
+        assertEquals(7, world16.booths.count { it.zone == WorldZone.HELL })
+        assertEquals(7, world16.booths.count { it.zone == WorldZone.HEAVEN })
 
         // Bumi tetap berpusat tepat di tengah peta.
-        assertEquals(world10.tileMap.width / 2, world10.zoneBounds.centerTileX)
+        assertEquals(world16.tileMap.width / 2, world16.zoneBounds.centerTileX)
 
-        val byZone = world10.booths.groupBy { it.zone }
+        val byZone = world16.booths.groupBy { it.zone }
         for ((zone, zoneBooths) in byZone) {
             val sorted = zoneBooths.sortedBy { it.x }
             for (i in sorted.indices) {
                 val b = sorted[i]
-                assertTrue(b.doorX > 32f && b.x < world10.tileMap.worldWidthPx - 32f)
+                assertTrue(b.doorX > 32f && b.x < world16.tileMap.worldWidthPx - 32f)
                 assertTrue(b.doorX < b.signX && b.signX < b.x, "Urutan properti bilik $zone tidak valid")
                 if (i > 0) {
                     val prev = sorted[i - 1]
@@ -125,18 +141,22 @@ class RealmLayoutTest {
 
     @Test
     fun `every booth has flat one-way floor at least 5 tiles wide and reachable step heights`() {
-        val world = RealmLayout.build(agentCount = 8)
+        val world = RealmLayout.build(agentCount = 16)
         val map = world.tileMap
 
-        for (zone in listOf(WorldZone.HELL, WorldZone.HEAVEN)) {
-            val expectedTile = if (zone == WorldZone.HELL) TileType.ONE_WAY_HELL else TileType.ONE_WAY_CLOUD
+        for (zone in listOf(WorldZone.EARTH, WorldZone.HELL, WorldZone.HEAVEN)) {
+            val expectedTile = when (zone) {
+                WorldZone.EARTH -> TileType.ONE_WAY_PLATFORM
+                WorldZone.HELL -> TileType.ONE_WAY_HELL
+                WorldZone.HEAVEN -> TileType.ONE_WAY_CLOUD
+            }
             val zoneBooths = world.booths.filter { it.zone == zone }.sortedBy { it.slotIndex }
             for (i in zoneBooths.indices) {
                 val booth = zoneBooths[i]
                 val platformRow = (booth.y / map.tileSize).toInt()
                 val centerTx = (booth.signX / map.tileSize).toInt()
                 var contiguous = 0
-                for (tx in (centerTx - 4)..(centerTx + 6)) {
+                for (tx in (centerTx - 3)..(centerTx + 5)) {
                     if (map.tileAt(tx, platformRow) == expectedTile) {
                         contiguous++
                     }
@@ -228,8 +248,25 @@ class RealmLayoutTest {
         assertTrue(lavaRunner.posX < world.lavaStartTileX * 32f, "Pemain harus mendarat di sisi kiri lava")
         assertTrue(lavaRunner.grounded && lavaRunner.posY <= 20f * 32f)
 
-        // 5. Dari tanah Surga dekat bilik 1 (Heaven slot 0), melompat naik ke platform one-way awan (row 18).
-        val heavenBooth = world.booths[1]
+        // 5. Dari tanah Bumi & Surga, melompat naik ke platform one-way bilik Bumi (slot 0) dan bilik Surga.
+        val earthBooth = world.booths[0]
+        val earthClimber = PlayerBody(posX = earthBooth.doorX - 48f, posY = 20f * 32f, grounded = true)
+        var reachedEarthBooth = false
+        for (t in 1..90) {
+            PlatformerPhysics.step(
+                body = earthClimber,
+                input = InputState(right = true, jumpPressed = (t == 1), jumpHeld = true),
+                tileMap = world.tileMap,
+                tuning = tuning
+            )
+            if (earthClimber.grounded && abs(earthClimber.posY - earthBooth.y) < 0.5f) {
+                reachedEarthBooth = true
+                break
+            }
+        }
+        assertTrue(reachedEarthBooth, "Pemain harus dapat memanjat platform bilik utama di Bumi")
+
+        val heavenBooth = world.booths.first { it.zone == WorldZone.HEAVEN }
         val heavenClimber = PlayerBody(posX = heavenBooth.doorX - 48f, posY = 20f * 32f, grounded = true)
         var reachedHeavenBooth = false
         for (t in 1..90) {
@@ -248,35 +285,89 @@ class RealmLayoutTest {
     }
 
     @Test
-    fun `places royal butler on open earth ground right beside white door`() {
+    fun `places ratatoskr butler beside yggdrasil tree and erebus on right of white door`() {
         val world = RealmLayout.build()
-        assertEquals(world.spawnX + 2f * RealmLayout.TILE_SIZE, world.butlerX)
+        assertEquals(world.spawnX - 48f, world.butlerX)
         assertEquals(world.spawnY, world.butlerY)
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.butlerX))
 
+        assertEquals(world.spawnX + 2f * RealmLayout.TILE_SIZE, world.erebusX)
+        assertEquals(world.spawnY, world.erebusY)
+        assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.erebusX))
+
         val butlerTileX = (world.butlerX / RealmLayout.TILE_SIZE).toInt()
         assertEquals(TileType.GRASS_TOP, world.tileMap.tileAt(butlerTileX, RealmLayout.GROUND_SURFACE_ROW))
-        val propAboveFeet = world.tileMap.tileAt(butlerTileX, RealmLayout.GROUND_SURFACE_ROW - 1)
-        assertFalse(propAboveFeet == TileType.FLOWER)
-        assertFalse(propAboveFeet == TileType.BUSH)
+        val butlerPropAboveFeet = world.tileMap.tileAt(butlerTileX, RealmLayout.GROUND_SURFACE_ROW - 1)
+        assertFalse(butlerPropAboveFeet == TileType.FLOWER)
+        assertFalse(butlerPropAboveFeet == TileType.BUSH)
+
+        val erebusTileX = (world.erebusX / RealmLayout.TILE_SIZE).toInt()
+        assertEquals(TileType.GRASS_TOP, world.tileMap.tileAt(erebusTileX, RealmLayout.GROUND_SURFACE_ROW))
+        val erebusPropAboveFeet = world.tileMap.tileAt(erebusTileX, RealmLayout.GROUND_SURFACE_ROW - 1)
+        assertFalse(erebusPropAboveFeet == TileType.FLOWER)
+        assertFalse(erebusPropAboveFeet == TileType.BUSH)
     }
 
     @Test
     fun `places yggdrasil world tree cleanly on earth ground left of white door`() {
         val world = RealmLayout.build()
-        assertEquals(world.spawnX - 3f * RealmLayout.TILE_SIZE, world.yggdrasilX)
+        assertEquals(world.spawnX - 4f * RealmLayout.TILE_SIZE, world.yggdrasilX)
         assertEquals(world.spawnY, world.yggdrasilY)
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.yggdrasilX))
 
         val centerTileX = world.zoneBounds.centerTileX
         val yggTileX = (world.yggdrasilX / RealmLayout.TILE_SIZE).toInt()
-        assertEquals(centerTileX - 3, yggTileX)
-        // Ruang 3 ubin di sisi kiri White Door bebas dekorasi agar akar 64x96 Yggdrasil tampil bersih.
-        for (tx in (yggTileX - 1)..(yggTileX + 1)) {
+        assertEquals(centerTileX - 4, yggTileX)
+        // Ruang 5 ubin di sisi kiri White Door bebas dekorasi agar akar Pohon Raksasa 192x224 Yggdrasil tampil bersih.
+        for (tx in (yggTileX - 2)..(yggTileX + 2)) {
             assertEquals(TileType.GRASS_TOP, world.tileMap.tileAt(tx, RealmLayout.GROUND_SURFACE_ROW))
             assertEquals(TileType.AIR, world.tileMap.tileAt(tx, RealmLayout.GROUND_SURFACE_ROW - 1))
         }
+        assertTrue(world.yggdrasilX < world.butlerX)
+        assertTrue(world.butlerX < world.whiteDoorX)
+        assertTrue(world.whiteDoorX < world.erebusX)
+    }
+
+    @Test
+    fun `removes floating platforms left of yggdrasil and places sanctuary nest and dining on earth`() {
+        val world = RealmLayout.build()
+        val map = world.tileMap
+        val center = world.zoneBounds.centerTileX
+
+        // Tidak ada platform one-way ataupun bilik bot di sisi kiri Yggdrasil.
+        for (row in 16..19) {
+            for (tx in (center - 21)..(center - 7)) {
+                assertFalse(
+                    map.tileAt(tx, row) == TileType.ONE_WAY_PLATFORM,
+                    "Tidak boleh ada platform bot di sebelah kiri Yggdrasil (tx=$tx, row=$row)"
+                )
+                assertEquals(TileType.AIR, map.tileAt(tx, row))
+            }
+        }
+        val earthBooths = world.booths.filter { it.zone == WorldZone.EARTH }
+        assertEquals(2, earthBooths.size)
+        for (booth in earthBooths) {
+            assertTrue(booth.x > world.spawnX, "Bilik Bumi hanya di sisi kanan White Door")
+        }
+
+        // Susunan padang rumput terbuka: Tempat Makan -> Sarang NPC -> Yggdrasil -> Butler -> White Door.
+        assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.diningX))
+        assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.nestX))
+        assertEquals(world.spawnY, world.diningY)
+        assertEquals(world.spawnY, world.nestY)
+        assertTrue(world.diningX < world.nestX)
+        assertTrue(world.nestX < world.yggdrasilX)
         assertTrue(world.yggdrasilX < world.whiteDoorX)
-        assertTrue(world.whiteDoorX < world.butlerX)
+        assertTrue(world.nestX - world.diningX >= 6f * RealmLayout.TILE_SIZE)
+        assertTrue(world.yggdrasilX - world.nestX >= 6f * RealmLayout.TILE_SIZE)
+
+        val nestTileX = (world.nestX / RealmLayout.TILE_SIZE).toInt()
+        val diningTileX = (world.diningX / RealmLayout.TILE_SIZE).toInt()
+        for (tx in (nestTileX - 2)..(nestTileX + 2)) {
+            assertEquals(TileType.GRASS_TOP, map.tileAt(tx, RealmLayout.GROUND_SURFACE_ROW))
+        }
+        for (tx in (diningTileX - 2)..(diningTileX + 2)) {
+            assertEquals(TileType.GRASS_TOP, map.tileAt(tx, RealmLayout.GROUND_SURFACE_ROW))
+        }
     }
 }

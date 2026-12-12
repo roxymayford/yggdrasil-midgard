@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "celestial_moon",
+  "image": "sheet.png",
+  "frameWidth": 64,
+  "frameHeight": 64,
+  "columns": 4,
+  "anchor": {
+    "x": 32,
+    "y": 32
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        240,
+        240,
+        240,
+        240
+      ],
+      "fps": 4.2,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

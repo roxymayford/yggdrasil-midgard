@@ -316,7 +316,7 @@ object ButlerReminderNotificationHelper {
             parts.add("Agen tertaut: ${item.linkedAgent}")
         }
         if (parts.isEmpty()) {
-            parts.add("Butler menanti arahan Tuan. Ketuk untuk membuka papan To-Do.")
+            parts.add("Ratatoskr menanti arahan Tuan. Ketuk untuk membuka papan To-Do.")
         }
         return parts.joinToString(" • ")
     }

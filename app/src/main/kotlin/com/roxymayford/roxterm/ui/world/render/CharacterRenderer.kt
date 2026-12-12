@@ -45,6 +45,7 @@ object CharacterRenderer {
     private val yggdrasilAuraColor = Color(0xFF7BF08C)
     private val yggdrasilTrunkFallbackColor = Color(0xFF966246)
     private val yggdrasilCanopyFallbackColor = Color(0xFF499E3D)
+    private val nestStrawFallbackColor = Color(0xFFFFF2CE)
 
     private val commanderFilter = ColorFilter.colorMatrix(
         ColorMatrix(
@@ -88,6 +89,7 @@ object CharacterRenderer {
     ) {
         val doorEntry = tileset?.spec?.props?.get(doorPropKey) ?: tileset?.spec?.props?.get("door")
         val isHeavenDoor = doorPropKey == "pearly_door"
+        val isEarthDoor = doorPropKey == "earth_door"
         val doorW = doorEntry?.w ?: 32
         val doorH = doorEntry?.h ?: 48
         val anchorX = doorEntry?.anchor?.x ?: 16
@@ -120,11 +122,24 @@ object CharacterRenderer {
             val sy = dstY.toFloat()
             val sw = dstW.toFloat()
             val sh = dstH.toFloat()
-            val frameColor = if (isHeavenDoor) Color(0xFFF7F8FC) else doorArchColor
+            val frameColor = when {
+                isHeavenDoor -> Color(0xFFF7F8FC)
+                isEarthDoor -> Color(0xFF966246)
+                else -> doorArchColor
+            }
             val coreColor = if (isHighlighted) {
-                if (isMissing) doorPortalMissing else if (isHeavenDoor) Color(0xFF3FD8FF) else doorPortalOpen
+                when {
+                    isMissing -> doorPortalMissing
+                    isHeavenDoor -> Color(0xFF3FD8FF)
+                    isEarthDoor -> Color(0xFF7BF08C)
+                    else -> doorPortalOpen
+                }
             } else {
-                if (isHeavenDoor) Color(0xFFFFF2CE) else doorPortalClosed
+                when {
+                    isHeavenDoor -> Color(0xFFFFF2CE)
+                    isEarthDoor -> Color(0xFF6A4131)
+                    else -> doorPortalClosed
+                }
             }
             drawScope.drawRect(color = doorOuterColor, topLeft = Offset(sx + sw * 0.08f, sy + sh * 0.04f), size = Size(sw * 0.84f, sh * 0.96f))
             drawScope.drawRect(color = frameColor, topLeft = Offset(sx + sw * 0.14f, sy + sh * 0.09f), size = Size(sw * 0.72f, sh * 0.89f))
@@ -426,7 +441,7 @@ object CharacterRenderer {
     }
 
     /**
-     * Menggambar prop **Pohon Yggdrasil** (`64×96`, anchor `(32, 94)`) di zona Bumi dengan
+     * Menggambar prop **Pohon Dunia Raksasa Yggdrasil** (`192×224`, anchor `(96, 220)`) di zona Bumi dengan
      * animasi `idle` / `glow` saat pemain berada dalam jangkauan interaksi, serta fallback prosedural
      * bila atlas aset belum tersedia.
      */
@@ -444,9 +459,11 @@ object CharacterRenderer {
     ) {
         val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
         val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+        val spriteW = (loaded?.atlas?.frameWidth ?: 192).toFloat()
+        val spriteH = (loaded?.atlas?.frameHeight ?: 224).toFloat()
 
-        val shadowW = (44f * worldScale).roundToInt().toFloat()
-        val shadowH = (8f * worldScale).roundToInt().toFloat()
+        val shadowW = (spriteW * 0.68f * worldScale).roundToInt().toFloat()
+        val shadowH = (12f * worldScale).roundToInt().toFloat()
         drawScope.drawOval(
             color = shadowColor,
             topLeft = Offset(anchorScreenX - shadowW * 0.5f, anchorScreenY - shadowH * 0.45f),
@@ -459,8 +476,8 @@ object CharacterRenderer {
             } else {
                 0.50f + 0.38f * (0.5f + 0.5f * sin(elapsedMs * 0.006).toFloat())
             }
-            val ringW = (52f * worldScale).roundToInt().toFloat()
-            val ringH = (12f * worldScale).roundToInt().toFloat()
+            val ringW = (spriteW * 0.72f * worldScale).roundToInt().toFloat()
+            val ringH = (14f * worldScale).roundToInt().toFloat()
             val borderPx = maxOf(2f, worldScale.roundToInt().toFloat())
             val ringLeft = anchorScreenX - ringW * 0.5f
             val ringTop = anchorScreenY - ringH * 0.5f
@@ -497,8 +514,8 @@ object CharacterRenderer {
             return
         }
 
-        val w = (64f * worldScale).roundToInt().toFloat()
-        val h = (96f * worldScale).roundToInt().toFloat()
+        val w = (spriteW * worldScale).roundToInt().toFloat()
+        val h = (spriteH * worldScale).roundToInt().toFloat()
         val left = (anchorScreenX - w * 0.5f).roundToInt().toFloat()
         val top = (anchorScreenY - h).roundToInt().toFloat()
         drawScope.drawRect(doorOuterColor, Offset(left + w * 0.36f, top + h * 0.42f), Size(w * 0.28f, h * 0.56f))
@@ -506,6 +523,66 @@ object CharacterRenderer {
         drawScope.drawRect(doorOuterColor, Offset(left + w * 0.12f, top + h * 0.10f), Size(w * 0.76f, h * 0.36f))
         drawScope.drawRect(yggdrasilCanopyFallbackColor, Offset(left + w * 0.15f, top + h * 0.13f), Size(w * 0.70f, h * 0.30f))
         drawScope.drawRect(doorTrimGold, Offset(left + w * 0.47f, top + h * 0.22f), Size(w * 0.06f, h * 0.06f))
+    }
+
+    /**
+     * Menggambar prop area sanctuary (`npc_nest` atau `npc_dining`) di padang rumput Bumi
+     * sebelah Yggdrasil dengan `FilterQuality.None` dan nol alokasi di `60 Hz`.
+     */
+    fun drawSanctuaryProp(
+        drawScope: DrawScope,
+        loaded: LoadedCharacterAtlas?,
+        worldX: Float,
+        worldY: Float,
+        animName: String,
+        fallbackWidthPx: Float,
+        fallbackHeightPx: Float,
+        isNestFallback: Boolean,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long
+    ) {
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+        if (loaded != null) {
+            val atlas = loaded.atlas
+            val clip = selectAnimation(atlas = atlas, requestedName = animName)
+            val frameIndex = if (clip != null) {
+                SpriteAtlasParser.resolveAnimationFrame(clip, elapsedMs)
+            } else {
+                0
+            }
+            val col = frameIndex % atlas.columns
+            val row = frameIndex / atlas.columns
+            val dstLeft = (anchorScreenX - atlas.anchor.x * worldScale).roundToInt()
+            val dstTop = (anchorScreenY - atlas.anchor.y * worldScale).roundToInt()
+            val dstW = (atlas.frameWidth * worldScale).roundToInt().coerceAtLeast(1)
+            val dstH = (atlas.frameHeight * worldScale).roundToInt().coerceAtLeast(1)
+
+            drawScope.drawImage(
+                image = loaded.bodySheet,
+                srcOffset = IntOffset(col * atlas.frameWidth, row * atlas.frameHeight),
+                srcSize = IntSize(atlas.frameWidth, atlas.frameHeight),
+                dstOffset = IntOffset(dstLeft, dstTop),
+                dstSize = IntSize(dstW, dstH),
+                filterQuality = FilterQuality.None
+            )
+            return
+        }
+
+        val w = (fallbackWidthPx * worldScale).roundToInt().toFloat()
+        val h = (fallbackHeightPx * worldScale).roundToInt().toFloat()
+        val left = (anchorScreenX - w * 0.5f).roundToInt().toFloat()
+        val top = (anchorScreenY - h).roundToInt().toFloat()
+        drawScope.drawRect(doorOuterColor, Offset(left + w * 0.08f, top + h * 0.62f), Size(w * 0.84f, h * 0.36f))
+        drawScope.drawRect(yggdrasilTrunkFallbackColor, Offset(left + w * 0.11f, top + h * 0.65f), Size(w * 0.78f, h * 0.30f))
+        if (isNestFallback) {
+            drawScope.drawRect(nestStrawFallbackColor, Offset(left + w * 0.16f, top + h * 0.68f), Size(w * 0.68f, h * 0.16f))
+        } else {
+            drawScope.drawRect(doorTrimGold, Offset(left + w * 0.18f, top + h * 0.30f), Size(w * 0.64f, h * 0.08f))
+        }
     }
 
     /**
@@ -755,6 +832,77 @@ object CharacterRenderer {
             color = nameplateTextColor,
             topLeft = Offset(textLeft, textTop)
         )
+    }
+
+    /**
+     * Menggambar bilah progres pelepasan diri (*tap/hold to break free*) di atas Devil saat digigit naga.
+     */
+    fun drawEscapePromptGauge(
+        drawScope: DrawScope,
+        promptLayout: TextLayoutResult,
+        progress: Float,
+        worldX: Float,
+        worldY: Float,
+        spriteHeadHeightWorldPx: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+        val clampedProgress = progress.coerceIn(0f, 1f)
+        val textW = promptLayout.size.width.toFloat()
+        val textH = promptLayout.size.height.toFloat()
+        val barH = maxOf(6f, (3.2f * worldScale).roundToInt().toFloat())
+        val padX = 10f
+        val padY = 5f
+        val boxW = maxOf(textW + padX * 2f, 128f)
+        val boxH = padY * 2f + textH + 4f + barH
+        val maxLeft = (drawScope.size.width - boxW - 4f).coerceAtLeast(4f)
+        val boxLeft = (anchorScreenX - boxW * 0.5f).roundToInt().toFloat().coerceIn(4f, maxLeft)
+        val boxTop = (anchorScreenY - spriteHeadHeightWorldPx * worldScale - boxH - 28f)
+            .roundToInt()
+            .toFloat()
+            .coerceAtLeast(4f)
+
+        val border = 2f
+        drawScope.drawRect(
+            color = nameplateOuterColor,
+            topLeft = Offset(boxLeft - border, boxTop - border),
+            size = Size(boxW + border * 2f, boxH + border * 2f)
+        )
+        drawScope.drawRect(
+            color = doorPortalMissing,
+            topLeft = Offset(boxLeft, boxTop),
+            size = Size(boxW, boxH)
+        )
+        drawScope.drawRect(
+            color = nameplateFillColor,
+            topLeft = Offset(boxLeft + border, boxTop + border),
+            size = Size(boxW - border * 2f, boxH - border * 2f)
+        )
+        val textLeft = (boxLeft + (boxW - textW) * 0.5f).roundToInt().toFloat()
+        val textTop = (boxTop + padY).roundToInt().toFloat()
+        drawScope.drawText(
+            textLayoutResult = promptLayout,
+            color = nameplateBorderColor,
+            topLeft = Offset(textLeft, textTop)
+        )
+        val trackW = boxW - padX * 2f
+        val trackLeft = boxLeft + padX
+        val trackTop = textTop + textH + 4f
+        drawScope.drawRect(
+            color = nameplateOuterColor,
+            topLeft = Offset(trackLeft, trackTop),
+            size = Size(trackW, barH)
+        )
+        if (clampedProgress > 0.01f) {
+            drawScope.drawRect(
+                color = nameplateBorderColor,
+                topLeft = Offset(trackLeft + 1f, trackTop + 1f),
+                size = Size(((trackW - 2f) * clampedProgress).coerceAtLeast(2f), (barH - 2f).coerceAtLeast(2f))
+            )
+        }
     }
 
     /**

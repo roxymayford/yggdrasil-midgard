@@ -82,7 +82,9 @@ fun GrowtopiaControlsOverlay(
     onHapticTick: () -> Unit = {},
     modifier: Modifier = Modifier,
     isNearButler: Boolean = false,
-    isNearYggdrasil: Boolean = false
+    isNearYggdrasil: Boolean = false,
+    isNearErebus: Boolean = false,
+    isPlayerGrabbed: Boolean = false
 ) {
     val actVisual = remember(
         nearbyBot,
@@ -90,7 +92,9 @@ fun GrowtopiaControlsOverlay(
         isPlayerAtDoor,
         activeDoorSessionName,
         isNearButler,
-        isNearYggdrasil
+        isNearYggdrasil,
+        isNearErebus,
+        isPlayerGrabbed
     ) {
         resolveActTargetVisual(
             nearbyBot = nearbyBot,
@@ -98,7 +102,9 @@ fun GrowtopiaControlsOverlay(
             isPlayerAtDoor = isPlayerAtDoor,
             activeDoorSessionName = activeDoorSessionName,
             isNearButler = isNearButler,
-            isNearYggdrasil = isNearYggdrasil
+            isNearYggdrasil = isNearYggdrasil,
+            isNearErebus = isNearErebus,
+            isPlayerGrabbed = isPlayerGrabbed
         )
     }
 
@@ -465,8 +471,19 @@ private fun resolveActTargetVisual(
     isPlayerAtDoor: Boolean,
     activeDoorSessionName: String?,
     isNearButler: Boolean = false,
-    isNearYggdrasil: Boolean = false
+    isNearYggdrasil: Boolean = false,
+    isNearErebus: Boolean = false,
+    isPlayerGrabbed: Boolean = false
 ): ActTargetVisual {
+    if (isPlayerGrabbed) {
+        return ActTargetVisual(
+            label = "LEPAS!",
+            subtitle = "TAP / TAHAN!",
+            highlighted = true,
+            borderColor = RoxStatusError,
+            containerColor = Color(0xFF6B1424)
+        )
+    }
     if (isPlayerAtDoor && activeDoorSessionName != null) {
         val isMissing = nearbyBot?.sessionName == activeDoorSessionName && nearbyBot.isSessionMissing
         return ActTargetVisual(
@@ -504,7 +521,7 @@ private fun resolveActTargetVisual(
     if (isNearButler) {
         return ActTargetVisual(
             label = "TODO",
-            subtitle = "Butler",
+            subtitle = "Ratatoskr",
             highlighted = true,
             borderColor = Color(0xFFFFC82E),
             containerColor = Color(0xFF2B1D42)
@@ -517,6 +534,15 @@ private fun resolveActTargetVisual(
             highlighted = true,
             borderColor = Color(0xFF7BF08C),
             containerColor = Color(0xFF1C3D42)
+        )
+    }
+    if (isNearErebus) {
+        return ActTargetVisual(
+            label = "VAULT",
+            subtitle = "Erebus",
+            highlighted = true,
+            borderColor = Color(0xFF8F5CE6),
+            containerColor = Color(0xFF2B1D42)
         )
     }
     return ActTargetVisual(

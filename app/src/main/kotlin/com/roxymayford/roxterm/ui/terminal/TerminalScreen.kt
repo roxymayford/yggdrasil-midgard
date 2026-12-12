@@ -68,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -89,6 +90,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.roxymayford.roxterm.audio.LocalRoxSfx
 import com.roxymayford.roxterm.audio.SfxId
+import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.data.ssh.PtyBridgeState
 import com.roxymayford.roxterm.data.ssh.TerminalOutputSink
@@ -112,6 +114,8 @@ import com.roxymayford.roxterm.ui.theme.RoxSurface
 import com.roxymayford.roxterm.ui.theme.RoxSurfaceElevated
 import com.roxymayford.roxterm.ui.theme.RoxTextPrimary
 import com.roxymayford.roxterm.ui.theme.RoxTextSecondary
+import com.roxymayford.roxterm.ui.world.render.LoadedCharacterAtlas
+import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
 import com.termux.terminal.KeyHandler
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
@@ -121,6 +125,7 @@ import com.termux.view.TerminalView
 import com.termux.view.TerminalViewClient
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 
 /**
  * Rute Compose berstatus (*stateful*) yang menghubungkan [TerminalViewModel] ke [TerminalScreen]
@@ -135,7 +140,11 @@ fun TerminalRoute(
     onAttachFileClick: (() -> Unit)? = null,
     onOpenBrowserClick: (() -> Unit)? = null,
     activeTunnelCount: Int = 0,
-    onOpenOutboxClick: (() -> Unit)? = null
+    onOpenOutboxClick: (() -> Unit)? = null,
+    spriteAtlasLoader: SpriteAtlasLoader? = null,
+    activeTransferCount: Int = 0,
+    hasOutboxNotification: Boolean = false,
+    reducedMotion: Boolean = false
 ) {
     val viewModel: TerminalViewModel = viewModel(
         key = "terminal_$sessionName",
@@ -151,7 +160,11 @@ fun TerminalRoute(
         onAttachFileClick = onAttachFileClick,
         onOpenBrowserClick = onOpenBrowserClick,
         activeTunnelCount = activeTunnelCount,
-        onOpenOutboxClick = onOpenOutboxClick
+        onOpenOutboxClick = onOpenOutboxClick,
+        spriteAtlasLoader = spriteAtlasLoader,
+        activeTransferCount = activeTransferCount,
+        hasOutboxNotification = hasOutboxNotification,
+        reducedMotion = reducedMotion
     )
 }
 
@@ -166,7 +179,11 @@ fun TerminalRoute(
     onAttachFileClick: (() -> Unit)? = null,
     onOpenBrowserClick: (() -> Unit)? = null,
     activeTunnelCount: Int = 0,
-    onOpenOutboxClick: (() -> Unit)? = null
+    onOpenOutboxClick: (() -> Unit)? = null,
+    spriteAtlasLoader: SpriteAtlasLoader? = null,
+    activeTransferCount: Int = 0,
+    hasOutboxNotification: Boolean = false,
+    reducedMotion: Boolean = false
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -183,6 +200,20 @@ fun TerminalRoute(
 
     var terminalViewRef by remember { mutableStateOf<TerminalView?>(null) }
     var terminalSessionRef by remember { mutableStateOf<TerminalSession?>(null) }
+    var erebusAtlas by remember { mutableStateOf<LoadedCharacterAtlas?>(null) }
+
+    LaunchedEffect(context, spriteAtlasLoader) {
+        try {
+            val loader = spriteAtlasLoader ?: SpriteAtlasLoader(DefaultAppDispatchers)
+            erebusAtlas = loader.loadCharacter(context, "erebus_npc")
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.w("TerminalRoute", "Gagal memuat sprite popup Erebus: ${ex.message}")
+        }
+    }
+
+    val latestPlaySfx by rememberUpdatedState(playSfx)
 
     val controller = remember(viewModel, context) {
         TermuxBridgeController(
@@ -194,7 +225,8 @@ fun TerminalRoute(
                 if (terminalViewRef?.isAttachedToWindow == true) {
                     focusRequester.requestFocus()
                 }
-            }
+            },
+            onPlaySfx = { sfxId -> latestPlaySfx(sfxId) }
         )
     }
 
@@ -266,8 +298,12 @@ fun TerminalRoute(
 
     TerminalScreen(
         state = state,
-        onDetachClick = viewModel::detachAndNavigateBack,
+        onDetachClick = {
+            playSfx(SfxId.PANEL_CLOSE)
+            viewModel.detachAndNavigateBack()
+        },
         onRetryClick = {
+            playSfx(SfxId.INTERACT)
             val view = terminalViewRef
             val emulator = view?.mEmulator
             if (view != null && emulator != null) {
@@ -305,6 +341,7 @@ fun TerminalRoute(
             ensureTerminalFocus()
         },
         onZoomStep = { delta ->
+            playSfx(SfxId.KEY_TICK)
             viewModel.setFontSizeSp((state.fontSizeSp + delta).toFloat())
             ensureTerminalFocus()
         },
@@ -319,12 +356,16 @@ fun TerminalRoute(
                     terminalSessionRef = session
                 },
                 onNativeLibraryError = viewModel::postUserMessage,
-                onBackClick = viewModel::detachAndNavigateBack,
+                onBackClick = {
+                    playSfx(SfxId.PANEL_CLOSE)
+                    viewModel.detachAndNavigateBack()
+                },
                 modifier = canvasModifier
             )
         },
         modifier = modifier,
         onKeyboardClick = {
+            playSfx(SfxId.KEY_TICK)
             val view = terminalViewRef
             if (view != null && view.isAttachedToWindow) {
                 val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
@@ -342,7 +383,11 @@ fun TerminalRoute(
         onAttachFileClick = onAttachFileClick,
         onOpenBrowserClick = onOpenBrowserClick,
         activeTunnelCount = activeTunnelCount,
-        onOpenOutboxClick = onOpenOutboxClick
+        onOpenOutboxClick = onOpenOutboxClick,
+        erebusAtlas = erebusAtlas,
+        activeTransferCount = activeTransferCount,
+        hasOutboxNotification = hasOutboxNotification,
+        reducedMotion = reducedMotion
     )
 }
 
@@ -367,12 +412,18 @@ fun TerminalScreen(
     onAttachFileClick: (() -> Unit)? = null,
     onOpenBrowserClick: (() -> Unit)? = null,
     activeTunnelCount: Int = 0,
-    onOpenOutboxClick: (() -> Unit)? = null
+    onOpenOutboxClick: (() -> Unit)? = null,
+    erebusAtlas: LoadedCharacterAtlas? = null,
+    activeTransferCount: Int = 0,
+    hasOutboxNotification: Boolean = false,
+    reducedMotion: Boolean = false
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val playSfx = LocalRoxSfx.current
     var extraKeysOverride by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var isHeaderHidden by rememberSaveable { mutableStateOf(DEFAULT_TERMINAL_HEADER_HIDDEN) }
+    var isErebusHidden by rememberSaveable { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -400,10 +451,15 @@ fun TerminalScreen(
                     showKeyboardButton = true,
                     isExtraKeysVisible = layoutMode.shouldShowExtraKeys,
                     onToggleExtraKeys = {
-                        extraKeysOverride = !layoutMode.shouldShowExtraKeys
+                        val nextVisible = !layoutMode.shouldShowExtraKeys
+                        playSfx(if (nextVisible) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
+                        extraKeysOverride = nextVisible
                     },
                     onKeyboardClick = onKeyboardClick,
-                    onHideHeader = { isHeaderHidden = true },
+                    onHideHeader = {
+                        playSfx(SfxId.TOGGLE_OFF)
+                        isHeaderHidden = true
+                    },
                     onDetachClick = onDetachClick,
                     onCopyClick = onCopyClick,
                     onPasteClick = onPasteClick,
@@ -428,15 +484,35 @@ fun TerminalScreen(
                     .weight(1f)
                     .fillMaxWidth()
                     .background(RoxBgVoid)
+                    .clipToBounds()
             ) {
                 terminalCanvas(Modifier.fillMaxSize())
 
                 if (isHeaderHidden) {
                     TerminalShowHeaderPill(
-                        onClick = { isHeaderHidden = false },
+                        onClick = {
+                            playSfx(SfxId.TOGGLE_ON)
+                            isHeaderHidden = false
+                        },
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 6.dp, end = 6.dp)
+                    )
+                }
+
+                if (layoutMode.shouldShowExtraKeys && onOpenOutboxClick != null) {
+                    TerminalErebusPeekPopup(
+                        erebusAtlas = erebusAtlas,
+                        isHidden = isErebusHidden,
+                        onHiddenChanged = { isErebusHidden = it },
+                        onOpenOutbox = onOpenOutboxClick,
+                        isLandscape = isLandscape,
+                        reducedMotion = reducedMotion,
+                        activeTransferCount = activeTransferCount,
+                        hasOutboxNotification = hasOutboxNotification,
+                        isOffline = state.bridgeState is PtyBridgeState.Error ||
+                            state.bridgeState is PtyBridgeState.Detached,
+                        modifier = Modifier.align(Alignment.BottomEnd)
                     )
                 }
             }
@@ -1192,7 +1268,8 @@ private class TermuxBridgeController(
     private val viewModel: TerminalViewModel,
     private val terminalViewProvider: () -> TerminalView?,
     private val terminalSessionProvider: () -> TerminalSession?,
-    private val onRequestComposeFocus: () -> Unit = {}
+    private val onRequestComposeFocus: () -> Unit = {},
+    private val onPlaySfx: (SfxId) -> Unit = {}
 ) : TerminalViewClient, TerminalSessionClient, TerminalOutputSink {
 
     private var pendingHardwareLeftAlt = false
@@ -1345,6 +1422,7 @@ private class TermuxBridgeController(
     }
 
     override fun onBell(session: TerminalSession?) {
+        onPlaySfx(SfxId.ALERT_APPROVAL)
         terminalViewProvider()?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
     }
 

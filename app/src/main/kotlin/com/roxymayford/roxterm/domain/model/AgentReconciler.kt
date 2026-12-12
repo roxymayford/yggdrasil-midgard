@@ -41,7 +41,12 @@ object AgentReconciler {
     private val botSkinSlots = listOf(
         CharacterSkin.ENGINEER,
         CharacterSkin.CYBORG,
-        CharacterSkin.COMMANDER
+        CharacterSkin.COMMANDER,
+        CharacterSkin.GLUTTONY,
+        CharacterSkin.WRATH,
+        CharacterSkin.ENVY,
+        CharacterSkin.LUST,
+        CharacterSkin.PRIDE
     )
 
     /**

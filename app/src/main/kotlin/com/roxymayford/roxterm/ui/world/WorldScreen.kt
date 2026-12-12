@@ -86,6 +86,7 @@ import com.roxymayford.roxterm.ui.world.physics.PlatformerPhysics
 import com.roxymayford.roxterm.ui.world.physics.PlatformerTuning
 import com.roxymayford.roxterm.ui.world.physics.PlayerBody
 import com.roxymayford.roxterm.ui.world.render.BakedTileMap
+import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
 import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
 import com.roxymayford.roxterm.ui.world.render.ParallaxBackgroundRenderer
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
@@ -148,14 +149,18 @@ class WorldSimulationState {
     )
     val cameraSnapshot = WorldCameraSnapshot()
     val particlePool = ParticlePool(ParticlePool.MAX_PARTICLES)
+    val animalNpcController = AmbientAnimalNpcController()
+    val livingInteraction = LivingWorldInteractionController()
     val inputController = PlatformerInputController()
     val tuning = PlatformerTuning()
     val frameTick = mutableLongStateOf(0L)
+    val isPlayerGrabbedState = mutableStateOf(false)
 
     var accumulatorSec = 0f
     var elapsedMs = 0L
     var actionAnimRemainingMs = 0L
     var squashProgressMs = SQUASH_DURATION_MS
+    var playerIdleSec = 0f
     var lastReportedPlayerX = RealmLayout.DEFAULT_SPAWN_X
     var lastReportedPlayerY = RealmLayout.DEFAULT_SPAWN_Y
     var lastSyncedWorldSpawnX = RealmLayout.DEFAULT_SPAWN_X
@@ -192,6 +197,9 @@ class WorldSimulationState {
      */
     fun pauseForRouteExit() {
         inputController.clearAll()
+        livingInteraction.clear(animalNpcController.npcs)
+        isPlayerGrabbedState.value = false
+        playerIdleSec = 0f
         actionAnimRemainingMs = 0L
         playerBody.vx = 0f
         if (playerBody.grounded) {
@@ -218,6 +226,9 @@ class WorldSimulationState {
      */
     fun respawnToSpawn(world: RealmWorld) {
         inputController.clearAll()
+        livingInteraction.clear(animalNpcController.npcs)
+        isPlayerGrabbedState.value = false
+        playerIdleSec = 0f
         actionAnimRemainingMs = RealmLayout.INTERACT_DURATION_MS
         playerBody.reset(world.spawnX, world.spawnY)
         playerBody.grounded = true
@@ -246,7 +257,8 @@ class WorldSimulationState {
         rawDtMs: Float,
         world: RealmWorld,
         nodes: List<WorldAgentNode>,
-        reduceCameraShake: Boolean
+        reduceCameraShake: Boolean,
+        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS
     ) {
         val clampedDtMs = rawDtMs.coerceIn(1f, MAX_FRAME_DT_MS)
         val stepDtMs = clampedDtMs.roundToInt().toLong()
@@ -266,47 +278,132 @@ class WorldSimulationState {
         accumulatorSec += minOf(dtSec, PlatformerPhysics.FIXED_DT * MAX_STEPS_PER_FRAME)
         var steps = 0
         var doubleJumpedThisFrame = false
+        var jumpPressedInFrame = false
+        var actionPressedInFrame = false
         while (accumulatorSec >= PlatformerPhysics.FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
             val tickInput = inputController.consumePhysicsTickInput()
-            PlatformerPhysics.step(
-                body = playerBody,
-                input = tickInput,
-                tileMap = world.tileMap,
-                tuning = tuning,
-                dt = PlatformerPhysics.FIXED_DT
-            )
-            if (playerBody.justJumped) {
-                squashProgressMs = 0f
-                particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
-                particlePool.emitAngelWingSparkles(
-                    originX = playerBody.posX,
-                    originY = playerBody.posY,
-                    facingRight = playerBody.facingRight,
-                    isJumpBurst = true
+            jumpPressedInFrame = jumpPressedInFrame || tickInput.jumpPressed
+            actionPressedInFrame = actionPressedInFrame || tickInput.actionPressed
+            if (!livingInteraction.isPlayerGrabbed) {
+                PlatformerPhysics.step(
+                    body = playerBody,
+                    input = tickInput,
+                    tileMap = world.tileMap,
+                    tuning = tuning,
+                    dt = PlatformerPhysics.FIXED_DT
                 )
-                sfxSink.onJump()
-            }
-            if (playerBody.justDoubleJumped) {
-                doubleJumpedThisFrame = true
-                squashProgressMs = 0f
-                particlePool.emitDoubleJumpWingsBurst(playerBody.posX, playerBody.posY)
-                particlePool.emitAngelWingSparkles(
-                    originX = playerBody.posX,
-                    originY = playerBody.posY,
-                    facingRight = playerBody.facingRight,
-                    isJumpBurst = true
-                )
-                sfxSink.onDoubleJump()
-            }
-            if (playerBody.justLanded) {
-                squashProgressMs = 0f
-                particlePool.emitLandingDust(playerBody.posX, playerBody.posY, playerBody.landedSpeed)
-                if (playerBody.landedSpeed >= MIN_LANDING_SFX_SPEED) {
-                    sfxSink.onLand(playerBody.landedSpeed)
+                if (playerBody.justJumped) {
+                    squashProgressMs = 0f
+                    particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                    particlePool.emitAngelWingSparkles(
+                        originX = playerBody.posX,
+                        originY = playerBody.posY,
+                        facingRight = playerBody.facingRight,
+                        isJumpBurst = true
+                    )
+                    sfxSink.onJump()
                 }
+                if (playerBody.justDoubleJumped) {
+                    doubleJumpedThisFrame = true
+                    squashProgressMs = 0f
+                    particlePool.emitDoubleJumpWingsBurst(playerBody.posX, playerBody.posY)
+                    particlePool.emitAngelWingSparkles(
+                        originX = playerBody.posX,
+                        originY = playerBody.posY,
+                        facingRight = playerBody.facingRight,
+                        isJumpBurst = true
+                    )
+                    sfxSink.onDoubleJump()
+                }
+                if (playerBody.justLanded) {
+                    squashProgressMs = 0f
+                    particlePool.emitLandingDust(playerBody.posX, playerBody.posY, playerBody.landedSpeed)
+                    if (playerBody.landedSpeed >= MIN_LANDING_SFX_SPEED) {
+                        sfxSink.onLand(playerBody.landedSpeed)
+                    }
+                }
+            } else {
+                playerBody.vx = 0f
             }
             accumulatorSec -= PlatformerPhysics.FIXED_DT
             steps++
+        }
+
+        val hasActiveMove = inputController.hasActiveMovementInput()
+        if (playerBody.grounded &&
+            !hasActiveMove &&
+            abs(playerBody.vx) < 4f &&
+            actionAnimRemainingMs == 0L &&
+            !livingInteraction.isPlayerGrabbed
+        ) {
+            playerIdleSec += dtSec
+        } else {
+            playerIdleSec = 0f
+        }
+
+        animalNpcController.update(world, dtSec, elapsedMs, daySeconds)
+
+        val interactionRes = livingInteraction.step(
+            dtSec = dtSec,
+            playerX = playerBody.posX,
+            playerY = playerBody.posY,
+            playerGrounded = playerBody.grounded,
+            playerIdleSec = playerIdleSec,
+            leftHeld = inputController.leftHeld,
+            rightHeld = inputController.rightHeld,
+            jumpHeld = inputController.jumpHeld,
+            actionHeld = inputController.actionHeld,
+            jumpPressedEdge = jumpPressedInFrame,
+            actionPressedEdge = actionPressedInFrame,
+            playerHasMoveInput = hasActiveMove || actionAnimRemainingMs > 0L,
+            schedulePhase = AmbientSchedule.phaseFor(daySeconds),
+            world = world,
+            npcs = animalNpcController.npcs
+        )
+        if (interactionRes.overridePlayerX != null) {
+            playerBody.posX = interactionRes.overridePlayerX
+            playerBody.vx = 0f
+        }
+        if (interactionRes.overridePlayerY != null) {
+            playerBody.posY = interactionRes.overridePlayerY
+            playerBody.vy = 0f
+            playerBody.grounded = true
+        }
+        if (interactionRes.overridePlayerFacingRight != null) {
+            playerBody.facingRight = interactionRes.overridePlayerFacingRight
+        }
+        if (interactionRes.impulsePlayerVx != null) {
+            playerBody.vx = interactionRes.impulsePlayerVx
+        }
+        if (interactionRes.impulsePlayerVy != null) {
+            playerBody.vy = interactionRes.impulsePlayerVy
+            playerBody.grounded = false
+        }
+        if (interactionRes.cameraTrauma > 0f) {
+            addTrauma(interactionRes.cameraTrauma, reduceCameraShake)
+        }
+        if (interactionRes.emitPeeDroplet) {
+            particlePool.emitPeeSplash(playerBody.posX, playerBody.posY)
+        }
+        if (interactionRes.emitHeartParticle) {
+            particlePool.emitHeartBurst(playerBody.posX, playerBody.posY)
+        }
+        if (interactionRes.emitStruggleFeathers) {
+            particlePool.emitWingStruggleBurst(playerBody.posX, playerBody.posY, escaped = false)
+        }
+        if (interactionRes.emitEscapeBurst) {
+            squashProgressMs = 0f
+            particlePool.emitWingStruggleBurst(playerBody.posX, playerBody.posY, escaped = true)
+        }
+        when (interactionRes.soundCue) {
+            LivingInteractionSfx.PRANK_START,
+            LivingInteractionSfx.FRIENDLY_CHIRP -> sfxSink.onFootstep()
+            LivingInteractionSfx.ESCAPE_FREE -> sfxSink.onJump()
+            null -> Unit
+        }
+        val grabbedNow = livingInteraction.isPlayerGrabbed
+        if (isPlayerGrabbedState.value != grabbedNow) {
+            isPlayerGrabbedState.value = grabbedNow
         }
 
         if (playerBody.grounded && abs(playerBody.vx) > 80f) {
@@ -339,7 +436,12 @@ class WorldSimulationState {
         playerPose.vy = playerBody.vy
         playerPose.facingRight = playerBody.facingRight
         playerPose.grounded = playerBody.grounded
-        val nextAnim = if (actionAnimRemainingMs > 0L) "action" else playerBody.animName
+        val nextAnim = when {
+            livingInteraction.isPlayerGrabbed -> PlayerReactionKind.SHOCKED.clipName
+            actionAnimRemainingMs > 0L -> "action"
+            interactionRes.activeClipOverride != null -> interactionRes.activeClipOverride
+            else -> playerBody.animName
+        }
         if (nextAnim != playerPose.animName || (doubleJumpedThisFrame && nextAnim == "jump_up")) {
             playerPose.animName = nextAnim
             playerPose.animElapsedMs = 0L
@@ -468,7 +570,9 @@ fun WorldRoute(
     onOpenYggdrasil: () -> Unit = {},
     onOpenHomeDirectory: () -> Unit = {},
     outboxHighlightAgents: Set<String> = emptySet(),
-    outboxReactionPulse: Pair<String, Long>? = null
+    outboxReactionPulse: Pair<String, Long>? = null,
+    isRatatoskrBubbleHidden: Boolean = false,
+    onHideRatatoskrBubble: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -477,6 +581,7 @@ fun WorldRoute(
     val latestOpenTerminal by rememberUpdatedState(onOpenTerminal)
     val latestOnOpenButler by rememberUpdatedState(onOpenButler)
     val latestOnOpenYggdrasil by rememberUpdatedState(onOpenYggdrasil)
+    val latestOnOpenOutbox by rememberUpdatedState(onOpenOutbox)
     val latestHaptic by rememberUpdatedState(hapticFeedback)
 
     DisposableEffect(viewModel, worldSfxSink) {
@@ -538,6 +643,7 @@ fun WorldRoute(
     val agentStatusesSnapshot = remember(uiState.agentNodes) {
         uiState.agentNodes.associate { it.sessionName to it.status }
     }
+    val latestAvailableAgents by rememberUpdatedState(availableAgentsSnapshot)
     LaunchedEffect(availableAgentsSnapshot, agentStatusesSnapshot) {
         onAgentSnapshotUpdated(availableAgentsSnapshot, agentStatusesSnapshot)
     }
@@ -596,6 +702,14 @@ fun WorldRoute(
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             viewModel.openYggdrasilEvents.collect {
                 latestOnOpenYggdrasil()
+            }
+        }
+    }
+
+    LaunchedEffect(viewModel, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            viewModel.openErebusEvents.collect {
+                latestOnOpenOutbox(null, latestAvailableAgents)
             }
         }
     }
@@ -659,7 +773,9 @@ fun WorldRoute(
         onCreateProjectDirectory = viewModel::onCreateProjectDirectory,
         onClearCreateProjectDirectoryError = viewModel::clearCreateProjectDirectoryError,
         outboxHighlightAgents = outboxHighlightAgents,
-        outboxReactionPulse = outboxReactionPulse
+        outboxReactionPulse = outboxReactionPulse,
+        isRatatoskrBubbleHidden = isRatatoskrBubbleHidden,
+        onHideRatatoskrBubble = onHideRatatoskrBubble
     )
 }
 
@@ -718,7 +834,9 @@ fun WorldScreen(
     onCreateProjectDirectory: ((parentPath: String, folderName: String, onSuccess: (String) -> Unit) -> Unit)? = null,
     onClearCreateProjectDirectoryError: () -> Unit = {},
     outboxHighlightAgents: Set<String> = emptySet(),
-    outboxReactionPulse: Pair<String, Long>? = null
+    outboxReactionPulse: Pair<String, Long>? = null,
+    isRatatoskrBubbleHidden: Boolean = false,
+    onHideRatatoskrBubble: () -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -822,6 +940,7 @@ fun WorldScreen(
                 val shouldThrottle30Fps = allIdle &&
                     simulation.playerBody.grounded &&
                     !hasActiveInput &&
+                    !simulation.livingInteraction.isAnyInteractionActive &&
                     idleMillis >= IDLE_THROTTLE_AFTER_MS
 
                 if (shouldThrottle30Fps) {
@@ -835,7 +954,8 @@ fun WorldScreen(
                     rawDtMs = rawDtMs,
                     world = latestWorld,
                     nodes = nodes,
-                    reduceCameraShake = latestReduceShake
+                    reduceCameraShake = latestReduceShake,
+                    daySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
                 )
                 simulation.frameTick.longValue = simulation.frameTick.longValue + 1L
 
@@ -902,13 +1022,22 @@ fun WorldScreen(
                             onOpenTerminalConfirmed(sessionName)
                         },
                         onHardwareAction = {
-                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                            if (simulation.livingInteraction.isPlayerGrabbed) {
+                                simulation.livingInteraction.registerEscapeTap()
+                                onControlHaptic()
+                            } else {
+                                simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                                latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                            }
                         },
                         onWhiteDoorTapped = effectiveRespawnToHome,
                         butlerSummary = butlerSummary,
+                        isButlerBubbleHidden = isRatatoskrBubbleHidden,
                         onButlerTapped = onOpenButler,
+                        onHideButlerBubble = onHideRatatoskrBubble,
                         onYggdrasilTapped = onOpenYggdrasil,
+                        activeUploadCount = activeUploadCount,
+                        onErebusTapped = { onOpenOutbox(null) },
                         outboxHighlightAgents = outboxHighlightAgents,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -959,12 +1088,19 @@ fun WorldScreen(
                     isLandscape = false,
                     uiAtlas = spriteBundle?.ui,
                     onActionTriggered = {
-                        simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                        latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        if (simulation.livingInteraction.isPlayerGrabbed) {
+                            simulation.livingInteraction.registerEscapeTap()
+                            onControlHaptic()
+                        } else {
+                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        }
                     },
                     onHapticTick = onControlHaptic,
                     isNearButler = uiState.isNearButler,
-                    isNearYggdrasil = uiState.isNearYggdrasil
+                    isNearYggdrasil = uiState.isNearYggdrasil,
+                    isNearErebus = uiState.isNearErebus,
+                    isPlayerGrabbed = simulation.isPlayerGrabbedState.value
                 )
             }
         } else {
@@ -983,13 +1119,22 @@ fun WorldScreen(
                         onOpenTerminalConfirmed(sessionName)
                     },
                     onHardwareAction = {
-                        simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                        latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        if (simulation.livingInteraction.isPlayerGrabbed) {
+                            simulation.livingInteraction.registerEscapeTap()
+                            onControlHaptic()
+                        } else {
+                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        }
                     },
                     onWhiteDoorTapped = effectiveRespawnToHome,
                     butlerSummary = butlerSummary,
+                    isButlerBubbleHidden = isRatatoskrBubbleHidden,
                     onButlerTapped = onOpenButler,
+                    onHideButlerBubble = onHideRatatoskrBubble,
                     onYggdrasilTapped = onOpenYggdrasil,
+                    activeUploadCount = activeUploadCount,
+                    onErebusTapped = { onOpenOutbox(null) },
                     outboxHighlightAgents = outboxHighlightAgents,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1065,12 +1210,19 @@ fun WorldScreen(
                     isLandscape = true,
                     uiAtlas = spriteBundle?.ui,
                     onActionTriggered = {
-                        simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                        latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        if (simulation.livingInteraction.isPlayerGrabbed) {
+                            simulation.livingInteraction.registerEscapeTap()
+                            onControlHaptic()
+                        } else {
+                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
+                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                        }
                     },
                     onHapticTick = onControlHaptic,
                     isNearButler = uiState.isNearButler,
                     isNearYggdrasil = uiState.isNearYggdrasil,
+                    isNearErebus = uiState.isNearErebus,
+                    isPlayerGrabbed = simulation.isPlayerGrabbedState.value,
                     modifier = Modifier.align(Alignment.BottomCenter)
                 )
             }
@@ -1190,6 +1342,8 @@ fun WorldScreen(
         CreateAgentSessionDialog(
             suggestedName = uiState.createDialogSuggestedName,
             suggestedSkin = uiState.createDialogSuggestedSkin,
+            suggestedVariant = uiState.createDialogSuggestedVariant,
+            dialogNonce = uiState.createDialogNonce,
             initialWorkdir = uiState.createDialogInitialWorkdir,
             onDismiss = onDismissCreateSessionDialog,
             onCreateSession = onCreateAgentSession,
@@ -1282,8 +1436,12 @@ private fun WorldPlatformerViewport(
     onHardwareAction: () -> Unit,
     onWhiteDoorTapped: () -> Unit = {},
     butlerSummary: ButlerSummary = ButlerSummary(),
+    isButlerBubbleHidden: Boolean = false,
     onButlerTapped: () -> Unit = {},
+    onHideButlerBubble: () -> Unit = {},
     onYggdrasilTapped: () -> Unit = {},
+    activeUploadCount: Int = 0,
+    onErebusTapped: () -> Unit = {},
     outboxHighlightAgents: Set<String> = emptySet(),
     modifier: Modifier = Modifier
 ) {
@@ -1297,6 +1455,7 @@ private fun WorldPlatformerViewport(
     val latestOnWhiteDoorTapped by rememberUpdatedState(onWhiteDoorTapped)
     val latestOnButlerTapped by rememberUpdatedState(onButlerTapped)
     val latestOnYggdrasilTapped by rememberUpdatedState(onYggdrasilTapped)
+    val latestOnErebusTapped by rememberUpdatedState(onErebusTapped)
     val hardwareActionDown = remember { booleanArrayOf(false) }
     val textMeasurer = rememberTextMeasurer()
     val playerNameTextStyle = remember {
@@ -1313,6 +1472,14 @@ private fun WorldPlatformerViewport(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Ellipsis
+        )
+    }
+    val escapePromptLayout = remember(playerNameTextStyle, textMeasurer) {
+        textMeasurer.measure(
+            text = "SAYAP DIGIGIT! TAP / TAHAN!",
+            style = playerNameTextStyle,
+            maxLines = 1,
+            softWrap = false
         )
     }
 
@@ -1370,6 +1537,7 @@ private fun WorldPlatformerViewport(
                         true
                     }
                     Key.E, Key.Enter -> {
+                        simulation.inputController.setActionHeld(GameAction.ACTION, isDown)
                         if (isDown && !hardwareActionDown[0]) {
                             hardwareActionDown[0] = true
                             latestHardwareAction()
@@ -1441,11 +1609,19 @@ private fun WorldPlatformerViewport(
                         return@detectTapGestures
                     }
 
-                    if (abs(worldX - latestWorld.yggdrasilX) <= 34f &&
-                        worldY in (latestWorld.yggdrasilY - 94f)..(latestWorld.yggdrasilY + 8f)
+                    if (abs(worldX - latestWorld.yggdrasilX) <= 84f &&
+                        worldY in (latestWorld.yggdrasilY - 216f)..(latestWorld.yggdrasilY + 8f)
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnYggdrasilTapped()
+                        return@detectTapGestures
+                    }
+
+                    if (abs(worldX - latestWorld.erebusX) <= 30f &&
+                        worldY in (latestWorld.erebusY - 52f)..(latestWorld.erebusY + 10f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnErebusTapped()
                         return@detectTapGestures
                     }
                 }
@@ -1477,13 +1653,18 @@ private fun WorldPlatformerViewport(
             val effectiveCamX = snap.cameraOriginX - shakeWorldX
             val effectiveCamY = snap.cameraOriginY - shakeWorldY
 
+            val currentDaySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
+
             ParallaxBackgroundRenderer.draw(
                 drawScope = this,
                 backgrounds = spriteBundle?.backgrounds,
                 zoneBounds = worldLayout.zoneBounds,
                 cameraOriginX = effectiveCamX,
                 cameraOriginY = effectiveCamY,
-                worldScale = worldScale
+                worldScale = worldScale,
+                daySeconds = currentDaySeconds,
+                elapsedMs = simulation.elapsedMs,
+                reduceFlashing = uiState.reduceFlashing
             )
 
             if (bakedTileMap != null) {
@@ -1539,7 +1720,11 @@ private fun WorldPlatformerViewport(
                     val isDoorHot = occupyingNode != null &&
                         uiState.isPlayerAtDoor &&
                         uiState.activeDoorSessionName == occupyingNode.sessionName
-                    val doorPropKey = if (booth.zone == WorldZone.HEAVEN) "pearly_door" else "door"
+                    val doorPropKey = when (booth.zone) {
+                        WorldZone.HEAVEN -> "pearly_door"
+                        WorldZone.EARTH -> "earth_door"
+                        WorldZone.HELL -> "door"
+                    }
                     CharacterRenderer.drawDoorProp(
                         drawScope = this,
                         tileset = tileset,
@@ -1573,9 +1758,9 @@ private fun WorldPlatformerViewport(
                 }
             }
 
-            // Gambar Pohon Yggdrasil di zona Bumi sisi kiri White Door (di belakang karakter).
-            if (worldLayout.yggdrasilX + 40f >= effectiveCamX &&
-                worldLayout.yggdrasilX - 40f <= effectiveCamX + visibleWorldW
+            // Gambar Pohon Dunia Raksasa Yggdrasil di zona Bumi sisi kiri White Door (di belakang karakter).
+            if (worldLayout.yggdrasilX + 112f >= effectiveCamX &&
+                worldLayout.yggdrasilX - 112f <= effectiveCamX + visibleWorldW
             ) {
                 CharacterRenderer.drawYggdrasilTreeProp(
                     drawScope = this,
@@ -1591,7 +1776,81 @@ private fun WorldPlatformerViewport(
                 )
             }
 
+            val schedulePhase = AmbientSchedule.phaseFor(currentDaySeconds)
+
+            // Gambar prop Sarang NPC & Tempat Makan Pagi di padang rumput sebelah kiri Yggdrasil.
+            if (worldLayout.nestX + 112f >= effectiveCamX &&
+                worldLayout.nestX - 112f <= effectiveCamX + visibleWorldW
+            ) {
+                val nestAnim = if (schedulePhase == AmbientSchedulePhase.NEST_SLEEP) "night" else "idle"
+                CharacterRenderer.drawSanctuaryProp(
+                    drawScope = this,
+                    loaded = spriteBundle?.npcNestAtlas,
+                    worldX = worldLayout.nestX,
+                    worldY = worldLayout.nestY,
+                    animName = nestAnim,
+                    fallbackWidthPx = 192f,
+                    fallbackHeightPx = 72f,
+                    isNestFallback = true,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
+                )
+            }
+            if (worldLayout.diningX + 96f >= effectiveCamX &&
+                worldLayout.diningX - 96f <= effectiveCamX + visibleWorldW
+            ) {
+                val diningAnim = if (schedulePhase == AmbientSchedulePhase.MORNING_MEAL) "meal" else "idle"
+                CharacterRenderer.drawSanctuaryProp(
+                    drawScope = this,
+                    loaded = spriteBundle?.npcDiningAtlas,
+                    worldX = worldLayout.diningX,
+                    worldY = worldLayout.diningY,
+                    animName = diningAnim,
+                    fallbackWidthPx = 160f,
+                    fallbackHeightPx = 64f,
+                    isNestFallback = false,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
+                )
+            }
+
             if (spriteBundle != null) {
+                // Gambar hewan bot NPC 2.5D yang berjalan/terbang mandiri di belakang karakter utama.
+                val animalNpcs = simulation.animalNpcController.npcs
+                val perchedBatIdx = simulation.livingInteraction.perchedBatIndex
+                for (i in animalNpcs.indices) {
+                    if (i == perchedBatIdx) continue
+                    val npc = animalNpcs[i]
+                    if (npc.x + 144f < effectiveCamX ||
+                        npc.x - 144f > effectiveCamX + visibleWorldW
+                    ) {
+                        continue
+                    }
+                    val npcAtlas = spriteBundle.ambientAnimalAtlas(npc.spriteId) ?: continue
+                    CharacterRenderer.drawCharacter(
+                        drawScope = this,
+                        loaded = npcAtlas,
+                        worldX = npc.x,
+                        worldY = npc.y,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        facingRight = npc.facingRight,
+                        animName = npc.animName,
+                        animElapsedMs = npc.animElapsedMs,
+                        status = AgentStatus.IDLE,
+                        skin = CharacterSkin.DEVIL,
+                        paletteVariant = PaletteVariant.DEFAULT,
+                        isHighlighted = false,
+                        reduceFlashing = uiState.reduceFlashing,
+                        drawShadow = !npc.isAirborne
+                    )
+                }
+
                 // Gambar seluruh Bot agen pada bilik masing-masing (di belakang Devil pemain).
                 for (i in nodes.indices) {
                     val node = nodes[i]
@@ -1622,7 +1881,7 @@ private fun WorldPlatformerViewport(
                     )
                 }
 
-                // Gambar NPC Royal Butler di samping White Door & pos agen.
+                // Gambar NPC Butler Ratatoskr di sebelah Pohon Yggdrasil.
                 val butlerAtlas = spriteBundle.butlerAtlas
                 if (butlerAtlas != null) {
                     val butlerAnim = butlerSummary.mood.animName
@@ -1648,6 +1907,47 @@ private fun WorldPlatformerViewport(
                         skin = CharacterSkin.DEVIL,
                         paletteVariant = PaletteVariant.DEFAULT,
                         isHighlighted = uiState.isNearButler || butlerSummary.mood == ButlerMood.PROUD,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+
+                // Gambar NPC Erebus (pilar ungu bermata putih) sebagai Penjaga Brankas Outbox di sisi kanan.
+                val erebusAtlas = spriteBundle.erebusAtlas
+                if (erebusAtlas != null) {
+                    val isErebusAlert = uiState.connectionState is ConnectionState.Failed ||
+                        uiState.connectionState is ConnectionState.HostKeyMismatch
+                    val isErebusWorking = activeUploadCount > 0
+                    val isErebusReady = outboxHighlightAgents.isNotEmpty()
+                    val isErebusOffline = uiState.connectionState is ConnectionState.Disconnected
+                    val erebusAnim = when {
+                        isErebusWorking -> "working"
+                        isErebusAlert -> "alert"
+                        uiState.isNearErebus -> "greet"
+                        isErebusReady -> "ready"
+                        isErebusOffline -> "offline"
+                        else -> "idle"
+                    }
+                    val erebusStatus = when {
+                        isErebusWorking -> AgentStatus.WORKING
+                        isErebusAlert -> AgentStatus.ERROR
+                        isErebusOffline -> AgentStatus.OFFLINE
+                        else -> AgentStatus.IDLE
+                    }
+                    CharacterRenderer.drawCharacter(
+                        drawScope = this,
+                        loaded = erebusAtlas,
+                        worldX = worldLayout.erebusX,
+                        worldY = worldLayout.erebusY,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        facingRight = simulation.playerPose.x >= worldLayout.erebusX,
+                        animName = erebusAnim,
+                        animElapsedMs = simulation.elapsedMs,
+                        status = erebusStatus,
+                        skin = CharacterSkin.DEVIL,
+                        paletteVariant = PaletteVariant.DEFAULT,
+                        isHighlighted = uiState.isNearErebus || isErebusReady,
                         reduceFlashing = uiState.reduceFlashing
                     )
                 }
@@ -1678,7 +1978,49 @@ private fun WorldPlatformerViewport(
                         drawShadow = simulation.playerPose.grounded
                     )
                 }
+
+                // Gambar bat_bot di atas mahkota Devil saat sedang bertengger manja.
+                if (perchedBatIdx in animalNpcs.indices) {
+                    val perchedBat = animalNpcs[perchedBatIdx]
+                    val batAtlas = spriteBundle.ambientAnimalAtlas(perchedBat.spriteId)
+                    if (batAtlas != null) {
+                        CharacterRenderer.drawCharacter(
+                            drawScope = this,
+                            loaded = batAtlas,
+                            worldX = perchedBat.x,
+                            worldY = perchedBat.y,
+                            cameraOriginX = effectiveCamX,
+                            cameraOriginY = effectiveCamY,
+                            worldScale = worldScale,
+                            facingRight = perchedBat.facingRight,
+                            animName = perchedBat.animName,
+                            animElapsedMs = perchedBat.animElapsedMs,
+                            status = AgentStatus.IDLE,
+                            skin = CharacterSkin.DEVIL,
+                            paletteVariant = PaletteVariant.DEFAULT,
+                            isHighlighted = false,
+                            reduceFlashing = uiState.reduceFlashing,
+                            drawShadow = false
+                        )
+                    }
+                }
             }
+
+            ParallaxBackgroundRenderer.drawWorldNightAndTorchLighting(
+                drawScope = this,
+                zoneBounds = worldLayout.zoneBounds,
+                torches = worldLayout.torches,
+                whiteDoorX = worldLayout.whiteDoorX,
+                whiteDoorY = worldLayout.whiteDoorY,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale,
+                daySeconds = currentDaySeconds,
+                elapsedMs = simulation.elapsedMs,
+                reduceFlashing = uiState.reduceFlashing,
+                playerWorldX = simulation.playerPose.x,
+                playerWorldY = simulation.playerPose.y
+            )
 
             simulation.particlePool.draw(
                 drawScope = this,
@@ -1703,6 +2045,19 @@ private fun WorldPlatformerViewport(
                 cameraOriginY = effectiveCamY,
                 worldScale = worldScale
             )
+            if (simulation.livingInteraction.isPlayerGrabbed) {
+                CharacterRenderer.drawEscapePromptGauge(
+                    drawScope = this,
+                    promptLayout = escapePromptLayout,
+                    progress = simulation.livingInteraction.escapeProgress,
+                    worldX = simulation.playerPose.x,
+                    worldY = simulation.playerPose.y,
+                    spriteHeadHeightWorldPx = headClearanceWorldPx,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale
+                )
+            }
         }
 
         AgentSpeechBubblesOverlay(
@@ -1717,7 +2072,9 @@ private fun WorldPlatformerViewport(
             butlerSummary = butlerSummary,
             butlerX = worldLayout.butlerX,
             butlerY = worldLayout.butlerY,
+            isButlerBubbleHidden = isButlerBubbleHidden,
             onButlerTapped = onButlerTapped,
+            onHideButlerBubble = onHideButlerBubble,
             outboxActiveAgents = outboxHighlightAgents,
             modifier = Modifier.fillMaxSize()
         )

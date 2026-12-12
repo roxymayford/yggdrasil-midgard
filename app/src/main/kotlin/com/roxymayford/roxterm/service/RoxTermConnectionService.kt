@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import com.roxymayford.roxterm.R
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.core.common.SshResult
@@ -20,6 +21,7 @@ import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.TunnelStatus
 import com.roxymayford.roxterm.ui.MainActivity
 import com.roxymayford.roxterm.ui.navigation.AppDependencies
+import com.roxymayford.roxterm.widget.RatatoskrWidgetUpdater
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -44,6 +46,7 @@ class RoxTermConnectionService : Service() {
     private var serviceScope: CoroutineScope? = null
     private var stateObserverJob: Job? = null
     private var heartbeatJob: Job? = null
+    private var widgetCycleTickCount: Int = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -193,6 +196,13 @@ class RoxTermConnectionService : Service() {
             throw e
         } catch (e: Exception) {
             SafeLogger.w(TAG, "Butler reminder heartbeat check failed", e)
+        }
+        widgetCycleTickCount = (widgetCycleTickCount + 1) % 3
+        if (widgetCycleTickCount == 0 && RatatoskrWidgetUpdater.hasActiveWidgets(this)) {
+            val isScreenInteractive = getSystemService(PowerManager::class.java)?.isInteractive ?: false
+            if (isScreenInteractive) {
+                deps.pushRatatoskrWidgetUpdateIfActive(forceUpdate = false)
+            }
         }
         val currentState = deps.sshRepository.connectionState.value
         if (currentState !is ConnectionState.Connected) {
