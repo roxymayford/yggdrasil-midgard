@@ -101,8 +101,8 @@ class SettingsHubViewModel(
     private val onSetReducedMotion: (Boolean) -> Unit,
     private val onSetWakeLock: (Boolean) -> Unit,
     private val onSetCustomPlayerName: (String) -> Unit,
-    private val onScheduleUploadWork: () -> Unit,
-    private val onScheduleDownloadWork: () -> Unit,
+    private val onScheduleUploadWork: suspend () -> Unit,
+    private val onScheduleDownloadWork: suspend () -> Unit,
     private val resolveHomeRealPath: suspend () -> SshResult<String>,
     private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
     private val dispatchers: AppDispatchers = DefaultAppDispatchers
@@ -447,8 +447,8 @@ class SettingsHubViewModel(
             onSetReducedMotion: (Boolean) -> Unit,
             onSetWakeLock: (Boolean) -> Unit,
             onSetCustomPlayerName: (String) -> Unit,
-            onScheduleUploadWork: () -> Unit,
-            onScheduleDownloadWork: () -> Unit,
+            onScheduleUploadWork: suspend () -> Unit,
+            onScheduleDownloadWork: suspend () -> Unit,
             resolveHomeRealPath: suspend () -> SshResult<String>,
             dispatchers: AppDispatchers = DefaultAppDispatchers
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {

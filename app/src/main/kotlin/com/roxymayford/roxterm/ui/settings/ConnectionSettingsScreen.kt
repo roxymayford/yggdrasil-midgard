@@ -71,6 +71,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.roxymayford.roxterm.BuildConfig
+import com.roxymayford.roxterm.audio.PanelSfxEffect
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.AgentSession
