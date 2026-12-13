@@ -87,7 +87,7 @@ class SettingsHubViewModelTest {
 
         var uploadScheduleCount = 0
         var downloadScheduleCount = 0
-        var homeResolveResult: SshResult<String> = SshResult.Failure("offline")
+        var homeResolveResult: SshResult<String> = SshResult.Failure.NetworkUnreachable("offline")
 
         val vm = SettingsHubViewModel(
             worldPreferencesDataStore = worldStore,
