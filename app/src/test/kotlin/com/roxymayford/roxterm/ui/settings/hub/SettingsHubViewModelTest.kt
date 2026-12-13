@@ -24,9 +24,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -43,36 +40,32 @@ class SettingsHubViewModelTest {
     @TempDir
     lateinit var tempDir: Path
 
-    private fun TestScope.testDispatchers(): AppDispatchers {
-        val d = StandardTestDispatcher(testScheduler)
-        return object : AppDispatchers {
-            override val io: CoroutineDispatcher = d
-            override val default: CoroutineDispatcher = d
-            override val main: CoroutineDispatcher = d
-        }
+    private val testDispatchers = object : AppDispatchers {
+        override val io: CoroutineDispatcher = Dispatchers.Unconfined
+        override val default: CoroutineDispatcher = Dispatchers.Unconfined
+        override val main: CoroutineDispatcher = Dispatchers.Unconfined
     }
 
     @Test
     fun `combines flows, applies direct setters, persists tab, and validates allowlist`() = runTest {
-        val dispatchers = testDispatchers()
-        Dispatchers.setMain(dispatchers.main)
+        Dispatchers.setMain(Dispatchers.Unconfined)
 
         val worldStore = WorldPreferencesDataStore(
             produceFile = { tempDir.resolve("hub_world.preferences_pb").toFile() },
-            dispatchers = dispatchers,
+            dispatchers = testDispatchers,
             scope = backgroundScope
         )
         val uploadStore = UploadPreferencesDataStore(
             dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
                 tempDir.resolve("hub_upload.preferences_pb").toFile()
             },
-            dispatchers = dispatchers
+            dispatchers = testDispatchers
         )
         val exportStore = ExportPreferencesDataStore(
             dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
                 tempDir.resolve("hub_export.preferences_pb").toFile()
             },
-            dispatchers = dispatchers
+            dispatchers = testDispatchers
         )
 
         val powerFlow = MutableStateFlow(PowerShaderConstraint.NONE)
@@ -85,8 +78,8 @@ class SettingsHubViewModelTest {
         val customNameFlow = MutableStateFlow("")
         val connectionFlow = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
 
-        var uploadScheduleCount = 0
-        var downloadScheduleCount = 0
+        val uploadScheduleCount = MutableStateFlow(0)
+        val downloadScheduleCount = MutableStateFlow(0)
         var homeResolveResult: SshResult<String> = SshResult.Failure.NetworkUnreachable("offline")
 
         val vm = SettingsHubViewModel(
@@ -109,21 +102,19 @@ class SettingsHubViewModelTest {
             onSetReducedMotion = { reducedMotionFlow.value = it },
             onSetWakeLock = { wakeLockFlow.value = it },
             onSetCustomPlayerName = { customNameFlow.value = it },
-            onScheduleUploadWork = { uploadScheduleCount++ },
-            onScheduleDownloadWork = { downloadScheduleCount++ },
+            onScheduleUploadWork = { uploadScheduleCount.value += 1 },
+            onScheduleDownloadWork = { downloadScheduleCount.value += 1 },
             resolveHomeRealPath = { homeResolveResult },
             nowEpochMsProvider = { 1_750_000_000_000L },
-            dispatchers = dispatchers
+            dispatchers = testDispatchers
         )
 
         try {
-            val collectJob = backgroundScope.launch(dispatchers.main) {
+            val collectJob = backgroundScope.launch(Dispatchers.Unconfined) {
                 vm.uiState.collect {}
             }
-            advanceUntilIdle()
 
-            val initial = vm.uiState.value
-            assertTrue(initial.isInitialized)
+            val initial = vm.uiState.first { it.isInitialized }
             assertEquals(SettingsTab.GRAFIK, initial.selectedTab)
             assertEquals(HdShaderLevel.BALANCED, initial.worldPrefs.hdShaderLevel)
             assertTrue(initial.worldPrefs.worldHeaderHiddenByDefault)
@@ -140,17 +131,18 @@ class SettingsHubViewModelTest {
                 shouldDowngradeOneStep = true,
                 reason = PowerDowngradeReason.LOW_BATTERY
             )
-            advanceUntilIdle()
 
-            val graphicsState = vm.uiState.value
-            assertEquals(HdShaderLevel.MAX, graphicsState.worldPrefs.hdShaderLevel)
+            val graphicsState = vm.uiState.first {
+                it.worldPrefs.hdShaderLevel == HdShaderLevel.MAX &&
+                    it.worldPrefs.seasonOverrideMode == SeasonOverrideMode.WINTER &&
+                    it.worldPrefs.weatherOverrideMode == WeatherOverrideMode.RAIN &&
+                    !it.worldPrefs.cinematicPostFxEnabled &&
+                    it.worldPrefs.reduceFlashing &&
+                    it.worldPrefs.reduceCameraShake &&
+                    it.powerDowngradeReason == PowerDowngradeReason.LOW_BATTERY
+            }
             assertEquals(HdShaderLevel.EXTREME, graphicsState.effectiveHdShaderLevel)
-            assertEquals(PowerDowngradeReason.LOW_BATTERY, graphicsState.powerDowngradeReason)
             assertEquals(WorldSeason.WINTER, graphicsState.activeSeason)
-            assertEquals(WeatherOverrideMode.RAIN, graphicsState.worldPrefs.weatherOverrideMode)
-            assertFalse(graphicsState.worldPrefs.cinematicPostFxEnabled)
-            assertTrue(graphicsState.worldPrefs.reduceFlashing)
-            assertTrue(graphicsState.worldPrefs.reduceCameraShake)
 
             // Kontrol & tab persistence
             vm.setLeftHandedDpad(true)
@@ -158,15 +150,21 @@ class SettingsHubViewModelTest {
             vm.setWorldInventoryHiddenByDefault(false)
             vm.setSelectedTab(SettingsTab.KONTROL)
             vm.setCustomPlayerName("RoxyDev")
-            advanceUntilIdle()
 
-            val kontrolState = vm.uiState.value
-            assertTrue(kontrolState.worldPrefs.leftHandedDpad)
-            assertFalse(kontrolState.worldPrefs.worldHeaderHiddenByDefault)
-            assertFalse(kontrolState.worldPrefs.worldInventoryHiddenByDefault)
+            val kontrolState = vm.uiState.first {
+                it.worldPrefs.leftHandedDpad &&
+                    !it.worldPrefs.worldHeaderHiddenByDefault &&
+                    !it.worldPrefs.worldInventoryHiddenByDefault &&
+                    it.selectedTab == SettingsTab.KONTROL &&
+                    it.effectivePlayerDisplayName == "RoxyDev"
+            }
             assertEquals(SettingsTab.KONTROL, kontrolState.selectedTab)
-            assertEquals("RoxyDev", kontrolState.effectivePlayerDisplayName)
-            assertEquals(SettingsTab.KONTROL.storageName, worldStore.preferencesFlow.first().settingsLastTab)
+            assertEquals(
+                SettingsTab.KONTROL.storageName,
+                worldStore.preferencesFlow.first {
+                    it.settingsLastTab == SettingsTab.KONTROL.storageName
+                }.settingsLastTab
+            )
 
             // Suara & Sistem callbacks
             vm.setHapticsEnabled(false)
@@ -174,12 +172,19 @@ class SettingsHubViewModelTest {
             vm.setSfxVolumePercent(45)
             vm.setReducedMotionEnabled(true)
             vm.setWakeLockEnabled(true)
-            advanceUntilIdle()
-            assertFalse(vm.uiState.value.hapticsEnabled)
-            assertFalse(vm.uiState.value.sfxEnabled)
-            assertEquals(45, vm.uiState.value.sfxVolumePercent)
-            assertTrue(vm.uiState.value.reducedMotionEnabled)
-            assertTrue(vm.uiState.value.wakeLockEnabled)
+
+            val audioSysState = vm.uiState.first {
+                !it.hapticsEnabled &&
+                    !it.sfxEnabled &&
+                    it.sfxVolumePercent == 45 &&
+                    it.reducedMotionEnabled &&
+                    it.wakeLockEnabled
+            }
+            assertFalse(audioSysState.hapticsEnabled)
+            assertFalse(audioSysState.sfxEnabled)
+            assertEquals(45, audioSysState.sfxVolumePercent)
+            assertTrue(audioSysState.reducedMotionEnabled)
+            assertTrue(audioSysState.wakeLockEnabled)
 
             // Upload & Export settings
             vm.updateUploadDefaults(
@@ -195,39 +200,46 @@ class SettingsHubViewModelTest {
             vm.setExportVerifySha256(false)
             vm.setExportSavePerAgent(false)
             vm.setExportNetworkPolicy(DownloadNetworkPolicy.ALLOW_ALL)
-            advanceUntilIdle()
 
-            assertEquals(1, uploadScheduleCount)
-            assertEquals(1, downloadScheduleCount)
-            val fileState = vm.uiState.value
+            val fileState = vm.uiState.first {
+                it.uploadPreferences.defaultPreset == AgentUploadPreset.AT_PATH &&
+                    !it.uploadPreferences.defaultAutoEnter &&
+                    it.uploadPreferences.networkPolicy == UploadNetworkPolicy.WIFI_ONLY_ALL &&
+                    it.uploadPreferences.resizeImages1568 &&
+                    !it.uploadPreferences.stripExifAndGps &&
+                    it.exportPreferences.showHiddenFiles &&
+                    !it.exportPreferences.autoRefreshEnabled &&
+                    !it.exportPreferences.warnSensitiveAndRisky &&
+                    !it.exportPreferences.verifySha256 &&
+                    !it.exportPreferences.savePerAgentSubfolder &&
+                    it.exportPreferences.networkPolicy == DownloadNetworkPolicy.ALLOW_ALL
+            }
+            assertEquals(1, uploadScheduleCount.first { it == 1 })
+            assertEquals(1, downloadScheduleCount.first { it == 1 })
             assertEquals(AgentUploadPreset.AT_PATH, fileState.uploadPreferences.defaultPreset)
-            assertFalse(fileState.uploadPreferences.defaultAutoEnter)
-            assertEquals(UploadNetworkPolicy.WIFI_ONLY_ALL, fileState.uploadPreferences.networkPolicy)
-            assertTrue(fileState.uploadPreferences.resizeImages1568)
-            assertFalse(fileState.uploadPreferences.stripExifAndGps)
-            assertTrue(fileState.exportPreferences.showHiddenFiles)
-            assertFalse(fileState.exportPreferences.autoRefreshEnabled)
-            assertFalse(fileState.exportPreferences.warnSensitiveAndRisky)
-            assertFalse(fileState.exportPreferences.verifySha256)
-            assertFalse(fileState.exportPreferences.savePerAgentSubfolder)
-            assertEquals(DownloadNetworkPolicy.ALLOW_ALL, fileState.exportPreferences.networkPolicy)
 
             // Allowlist gagal saat SSH offline
             vm.addExportAllowlistRoot("~/RoxTerm")
-            advanceUntilIdle()
-            assertTrue(vm.uiState.value.exportAllowlistFeedback?.contains("SSH") == true)
+            val offlineState = vm.uiState.first {
+                it.exportAllowlistFeedback?.contains("SSH") == true
+            }
+            assertTrue(offlineState.exportAllowlistFeedback?.contains("SSH") == true)
 
             // Allowlist berhasil saat SSH terhubung, lalu hapus
             homeResolveResult = SshResult.Success("/home/ubuntu")
             vm.addExportAllowlistRoot("~/RoxTerm")
-            advanceUntilIdle()
-            assertTrue(vm.uiState.value.exportPreferences.allowedProjectRoots.contains("/home/ubuntu/RoxTerm"))
-            assertTrue(vm.uiState.value.exportAllowlistFeedback?.contains("ditambahkan") == true)
+            val addedState = vm.uiState.first {
+                it.exportPreferences.allowedProjectRoots.contains("/home/ubuntu/RoxTerm") &&
+                    it.exportAllowlistFeedback?.contains("ditambahkan") == true
+            }
+            assertTrue(addedState.exportPreferences.allowedProjectRoots.contains("/home/ubuntu/RoxTerm"))
 
             vm.removeExportAllowlistRoot("/home/ubuntu/RoxTerm")
-            advanceUntilIdle()
-            assertFalse(vm.uiState.value.exportPreferences.allowedProjectRoots.contains("/home/ubuntu/RoxTerm"))
-            assertTrue(vm.uiState.value.exportAllowlistFeedback?.contains("dihapus") == true)
+            val removedState = vm.uiState.first {
+                !it.exportPreferences.allowedProjectRoots.contains("/home/ubuntu/RoxTerm") &&
+                    it.exportAllowlistFeedback?.contains("dihapus") == true
+            }
+            assertFalse(removedState.exportPreferences.allowedProjectRoots.contains("/home/ubuntu/RoxTerm"))
 
             collectJob.cancel()
         } finally {
