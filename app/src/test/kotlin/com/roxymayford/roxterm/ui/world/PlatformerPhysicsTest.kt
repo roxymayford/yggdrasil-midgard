@@ -263,6 +263,48 @@ class PlatformerPhysicsTest {
         assertEquals(1, body.airJumpsRemaining)
     }
 
+    @Test
+    fun `liquid lake allows swimming while frozen winter lake becomes solid walkable ice and lifts submerged player`() {
+        val builder = TileMapBuilder(width = 24, height = 18)
+        builder.fillRect(0, 14, 23, 14, TileType.GRASS_TOP)
+        builder.fillRect(0, 15, 23, 15, TileType.DIRT)
+        builder.fillRect(0, 16, 23, 17, TileType.BEDROCK)
+        // Buat cekungan danau di kolom 8..14 baris 14..15.
+        builder.fillRect(8, 14, 14, 14, TileType.WATER)
+        builder.fillRect(8, 15, 14, 15, TileType.WATER_DEEP)
+        val map = builder.build()
+        val tuning = PlatformerTuning()
+        val surfaceY = 14f * 32f
+
+        // 1. Danau cair (isWaterFrozen = false): pemain tenggelam lembut ke dalam air & bisa berenang naik.
+        val swimmer = PlayerBody(posX = 11f * 32f + 16f, posY = surfaceY, grounded = false)
+        var enteredWater = false
+        repeat(25) {
+            PlatformerPhysics.step(swimmer, InputState.IDLE, map, tuning, isWaterFrozen = false)
+            if (swimmer.justEnteredWater) enteredWater = true
+        }
+        assertTrue(enteredWater, "Pemain harus terdeteksi memasuki air danau")
+        assertTrue(swimmer.inWater)
+        assertTrue(swimmer.posY > surfaceY + 8f, "Pemain harus masuk ke dalam danau cair")
+        assertTrue(swimmer.posY <= 16f * 32f, "Dasar bedrock harus menahan pemain di bawah danau")
+
+        // 2. Transisi mendadak ke musim Salju (isWaterFrozen = true) saat terendam -> otomatis terangkat ke permukaan es!
+        PlatformerPhysics.step(swimmer, InputState.IDLE, map, tuning, isWaterFrozen = true)
+        assertFalse(swimmer.inWater, "Saat membeku, pemain tidak boleh terjebak di dalam es")
+        assertTrue(swimmer.grounded)
+        assertTrue(swimmer.onIce, "Pemain harus berdiri di atas permukaan es danau beku")
+        assertEquals(surfaceY, swimmer.posY, 0.5f)
+
+        // 3. Berjalan melintasi danau beku tetap menapak solid di surfaceY tanpa jatuh ke dalam air.
+        val skater = PlayerBody(posX = 7f * 32f, posY = surfaceY, grounded = true)
+        repeat(70) {
+            PlatformerPhysics.step(skater, InputState(right = true), map, tuning, isWaterFrozen = true)
+            assertEquals(surfaceY, skater.posY, 0.5f)
+        }
+        assertTrue(skater.posX > 10f * 32f)
+        assertTrue(skater.onIce)
+    }
+
     private fun walkOffLedge(
         map: TileMap,
         tuning: PlatformerTuning,

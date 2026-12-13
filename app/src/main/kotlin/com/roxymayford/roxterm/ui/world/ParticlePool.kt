@@ -465,6 +465,70 @@ class ParticlePool(
         }
     }
 
+    /** Memancarkan cipratan tetes air piksel dari Danau Bumi saat melempar kail, sambaran ikan, atau nyebur. */
+    fun emitWaterSplash(originX: Float, originY: Float, isBig: Boolean = false) {
+        val count = if (isBig) 12 else 7
+        for (i in 0 until count) {
+            val dir = if (i % 2 == 0) -1f else 1f
+            val speedX = dir * ((if (isBig) 16f else 10f) + nextUnitFloat() * (if (isBig) 32f else 20f))
+            val speedY = -((if (isBig) 28f else 18f) + nextUnitFloat() * (if (isBig) 34f else 22f))
+            val argb = when (i % 3) {
+                0 -> 0xFFD9F5FF.toInt()
+                1 -> 0xFF6DD4FF.toInt()
+                else -> 0xFF2F8DF0.toInt()
+            }
+            spawn(
+                particleKind = KIND_COIN_GEAR,
+                startX = originX + nextSignedFloat() * 6f,
+                startY = originY - 2f,
+                velocityX = speedX,
+                velocityY = speedY,
+                lifetimeMs = (if (isBig) 420f else 310f) + nextUnitFloat() * 160f,
+                pixelSize = if (i % 2 == 0) 2f else 1.5f,
+                argb = argb
+            )
+        }
+    }
+
+    /** Memancarkan percikan perayaan berwarna kelangkaan ikan saat ikan berhasil dipancing. */
+    fun emitFishCatchBurst(originX: Float, originY: Float, rarityArgb: Int) {
+        for (i in 0 until 14) {
+            val spreadX = (i - 6.5f) * 5.0f
+            val argb = if (i % 2 == 0) rarityArgb else 0xFFFFF394.toInt()
+            spawn(
+                particleKind = KIND_EXCALIBUR_SPARKLE,
+                startX = originX + nextSignedFloat() * 8f,
+                startY = originY - 26f + nextSignedFloat() * 8f,
+                velocityX = spreadX,
+                velocityY = -20f - nextUnitFloat() * 24f,
+                lifetimeMs = 460f + nextUnitFloat() * 260f,
+                pixelSize = if (i % 3 == 0) 2f else 1.5f,
+                argb = argb
+            )
+        }
+    }
+
+    /** Memancarkan remah & kilau hangat di Tempat Makan NPC saat hewan roaming menyantap ikan. */
+    fun emitDiningFeastCrumbs(originX: Float, originY: Float) {
+        for (i in 0 until 6) {
+            val isHeart = i % 3 == 0
+            spawn(
+                particleKind = if (isHeart) KIND_EXCALIBUR_SPARKLE else KIND_COIN_GEAR,
+                startX = originX + nextSignedFloat() * 6f,
+                startY = originY - 4f,
+                velocityX = nextSignedFloat() * 18f,
+                velocityY = -16f - nextUnitFloat() * 16f,
+                lifetimeMs = 340f + nextUnitFloat() * 180f,
+                pixelSize = if (isHeart) 2f else 1.5f,
+                argb = when (i % 3) {
+                    0 -> 0xFFFF7AA8.toInt()
+                    1 -> 0xFFFFF2CE.toInt()
+                    else -> 0xFFFFC82E.toInt()
+                }
+            )
+        }
+    }
+
     /**
      * Memancarkan partikel ambien dunia *Seven Sins Realm* (obor Neraka, kilau lentera Surga,
      * percikan lava, bulu jatuh, kilau Excalibur, uap Sloth, koin Greed) tanpa alokasi objek.
@@ -485,7 +549,8 @@ class ParticlePool(
         hasGreed: Boolean,
         lavaStartTileX: Int = 30,
         lavaWidthTiles: Int = RealmLayout.LAVA_PIT_WIDTH_TILES,
-        lavaRow: Int = RealmLayout.GROUND_SURFACE_ROW
+        lavaRow: Int = RealmLayout.GROUND_SURFACE_ROW,
+        emitSwordSparkles: Boolean = true
     ) {
         ambientAccumMs += dtMs
         if (ambientAccumMs < AMBIENT_TICK_MS) return
@@ -561,7 +626,7 @@ class ParticlePool(
         }
 
         // Kilau Excalibur & bulu jatuh dari Devil pemain.
-        if (nextPositiveInt() % 4 == 0) {
+        if (emitSwordSparkles && nextPositiveInt() % 4 == 0) {
             val swordOffsetX = if (playerFacingRight) 14f else -14f
             spawn(
                 particleKind = KIND_EXCALIBUR_SPARKLE,

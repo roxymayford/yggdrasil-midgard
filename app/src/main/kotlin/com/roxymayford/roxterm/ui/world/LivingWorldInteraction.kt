@@ -166,7 +166,9 @@ class LivingWorldInteractionController(
         playerHasMoveInput: Boolean,
         schedulePhase: AmbientSchedulePhase,
         world: RealmWorld,
-        npcs: List<AmbientAnimalNpc>
+        npcs: List<AmbientAnimalNpc>,
+        isPlayerFishing: Boolean = false,
+        isLakeFrozen: Boolean = false
     ): LivingInteractionStepResult {
         if (dtSec <= 0f) return EMPTY_RESULT
 
@@ -188,8 +190,8 @@ class LivingWorldInteractionController(
         prevJumpHeld = jumpHeld
         prevActionHeld = actionHeld
 
-        if (schedulePhase != AmbientSchedulePhase.FREE_ROAM) {
-            if (activeNpcIndex >= 0 || playerReaction != PlayerReactionKind.NONE) {
+        if (schedulePhase != AmbientSchedulePhase.FREE_ROAM || isPlayerFishing) {
+            if (activeNpcIndex >= 0 || (!isPlayerFishing && playerReaction != PlayerReactionKind.NONE)) {
                 clear(npcs)
             }
             return EMPTY_RESULT
@@ -231,7 +233,8 @@ class LivingWorldInteractionController(
                         playerY = playerY,
                         playerIdleSec = playerIdleSec,
                         world = world,
-                        npcs = npcs
+                        npcs = npcs,
+                        isLakeFrozen = isLakeFrozen
                     )
                     if (startedResult != null) {
                         return startedResult
@@ -265,7 +268,8 @@ class LivingWorldInteractionController(
                 actionHeld = actionHeld,
                 leftHeld = leftHeld,
                 rightHeld = rightHeld,
-                tapEdgeTriggered = jumpEdge || actEdge || leftEdge || rightEdge
+                tapEdgeTriggered = jumpEdge || actEdge || leftEdge || rightEdge,
+                isLakeFrozen = isLakeFrozen
             )
             NpcInteractionKind.CAT_PEE_PRANK -> stepCatPeePrank(
                 npc = npc,
@@ -280,7 +284,8 @@ class LivingWorldInteractionController(
                 playerX = playerX,
                 playerY = playerY,
                 playerHasMoveInput = playerHasMoveInput,
-                world = world
+                world = world,
+                isLakeFrozen = isLakeFrozen
             )
             NpcInteractionKind.BAT_SWOOP_STARTLE -> stepBatStartle(
                 npc = npc,
@@ -314,9 +319,11 @@ class LivingWorldInteractionController(
         playerY: Float,
         playerIdleSec: Float,
         world: RealmWorld,
-        npcs: List<AmbientAnimalNpc>
+        npcs: List<AmbientAnimalNpc>,
+        isLakeFrozen: Boolean
     ): LivingInteractionStepResult? {
         if (isCloseToLava(playerX, world, extraMargin = 44f)) return null
+        if (isCloseToLiquidLake(playerX, world, extraMargin = 40f, isLakeFrozen = isLakeFrozen)) return null
 
         var bestNpcIdx = -1
         var bestDist = Float.MAX_VALUE
@@ -531,7 +538,8 @@ class LivingWorldInteractionController(
         actionHeld: Boolean,
         leftHeld: Boolean,
         rightHeld: Boolean,
-        tapEdgeTriggered: Boolean
+        tapEdgeTriggered: Boolean,
+        isLakeFrozen: Boolean
     ): LivingInteractionStepResult {
         val prevHeldBoost = if (jumpHeld || actionHeld || leftHeld || rightHeld) DRAGON_HOLD_RATE * dtSec else 0f
         val tapBoost = (if (tapEdgeTriggered) 1 else 0) + pendingTapBoosts
@@ -557,13 +565,15 @@ class LivingWorldInteractionController(
             )
         }
 
-        // Seret pemain perlahan menjauhi kolam lava dan dinding peta
+        // Seret pemain perlahan menjauhi kolam lava, danau air cair, dan dinding peta
         val nextX = dragPosX + dragDir * DRAGON_DRAG_SPEED_PX * dtSec
         val lavaLeft = world.lavaStartTileX * RealmLayout.TILE_SIZE.toFloat() - 28f
         val lavaRight = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat() + 28f
+        val inLiquidLake = !isLakeFrozen &&
+            nextX in (world.lakeLeftWorldX - 28f)..(world.lakeRightWorldX + 28f)
         val worldLeftLimit = 80f
         val worldRightLimit = world.tileMap.worldWidthPx - 80f
-        if (nextX <= worldLeftLimit || nextX >= worldRightLimit || nextX in lavaLeft..lavaRight) {
+        if (nextX <= worldLeftLimit || nextX >= worldRightLimit || nextX in lavaLeft..lavaRight || inLiquidLake) {
             dragDir = -dragDir
         } else {
             dragPosX = nextX
@@ -627,7 +637,8 @@ class LivingWorldInteractionController(
         playerX: Float,
         playerY: Float,
         playerHasMoveInput: Boolean,
-        world: RealmWorld
+        world: RealmWorld,
+        isLakeFrozen: Boolean
     ): LivingInteractionStepResult {
         if (playerHasMoveInput || activeElapsedSec >= activeDurationSec) {
             finishInteraction(npc, npcIdx, wasMischief = true)
@@ -644,7 +655,9 @@ class LivingWorldInteractionController(
             nudgeImpulseApplied = true
             val dir = -offsetDir
             val testX = playerX + dir * 28f
-            if (!isCloseToLava(testX, world, extraMargin = 32f)) {
+            if (!isCloseToLava(testX, world, extraMargin = 32f) &&
+                !isCloseToLiquidLake(testX, world, extraMargin = 32f, isLakeFrozen = isLakeFrozen)
+            ) {
                 impulseVx = dir * 125f
             }
         }
@@ -763,6 +776,16 @@ class LivingWorldInteractionController(
         val lavaLeft = world.lavaStartTileX * RealmLayout.TILE_SIZE.toFloat() - extraMargin
         val lavaRight = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat() + extraMargin
         return posX in lavaLeft..lavaRight
+    }
+
+    private fun isCloseToLiquidLake(
+        posX: Float,
+        world: RealmWorld,
+        extraMargin: Float,
+        isLakeFrozen: Boolean
+    ): Boolean {
+        if (isLakeFrozen || world.lakeWidthTiles <= 0) return false
+        return posX in (world.lakeLeftWorldX - extraMargin)..(world.lakeRightWorldX + extraMargin)
     }
 
     private fun nextUnitFloat(): Float {

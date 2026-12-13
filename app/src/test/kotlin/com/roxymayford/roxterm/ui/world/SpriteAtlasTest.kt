@@ -677,4 +677,76 @@ class SpriteAtlasTest {
         assertEquals(listOf(12, 13, 14, 15), shelterAtlas.animations.getValue("roof_snow").frames)
         assertEquals(0, shelterAtlas.wearables.size)
     }
+
+    @Test
+    fun `parses devil_unarmed, fishing_rack, lake_dock, and inventory_items assets cleanly`() {
+        val unarmedFile = listOf(
+            File("src/main/assets/characters/devil_unarmed/devil_unarmed.json"),
+            File("app/src/main/assets/characters/devil_unarmed/devil_unarmed.json")
+        ).firstOrNull { it.isFile }
+        val resolvedUnarmed = requireNotNull(unarmedFile) { "devil_unarmed.json harus tersedia di assets/characters/devil_unarmed" }
+        val unarmedAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedUnarmed.readText(Charsets.UTF_8),
+            expectedId = "devil_unarmed"
+        )
+        assertEquals(128, unarmedAtlas.frameWidth)
+        assertEquals(128, unarmedAtlas.frameHeight)
+        assertEquals(64, unarmedAtlas.anchor.x)
+        assertEquals(118, unarmedAtlas.anchor.y)
+        assertTrue(File(resolvedUnarmed.parentFile, unarmedAtlas.image).isFile)
+
+        val rackFile = listOf(
+            File("src/main/assets/props/fishing_rack/fishing_rack.json"),
+            File("app/src/main/assets/props/fishing_rack/fishing_rack.json")
+        ).firstOrNull { it.isFile }
+        val resolvedRack = requireNotNull(rackFile) { "fishing_rack.json harus tersedia di assets/props/fishing_rack" }
+        val rackAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedRack.readText(Charsets.UTF_8),
+            expectedId = "fishing_rack"
+        )
+        assertEquals(48, rackAtlas.frameWidth)
+        assertEquals(64, rackAtlas.frameHeight)
+        assertTrue(rackAtlas.animations.containsKey("with_rod"))
+        assertTrue(rackAtlas.animations.containsKey("empty"))
+        assertTrue(File(resolvedRack.parentFile, rackAtlas.image).isFile)
+
+        val dockFile = listOf(
+            File("src/main/assets/props/lake_dock/lake_dock.json"),
+            File("app/src/main/assets/props/lake_dock/lake_dock.json")
+        ).firstOrNull { it.isFile }
+        val resolvedDock = requireNotNull(dockFile) { "lake_dock.json harus tersedia di assets/props/lake_dock" }
+        val dockAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedDock.readText(Charsets.UTF_8),
+            expectedId = "lake_dock"
+        )
+        assertEquals(64, dockAtlas.frameWidth)
+        assertEquals(48, dockAtlas.frameHeight)
+        assertTrue(dockAtlas.animations.containsKey("idle"))
+        assertTrue(File(resolvedDock.parentFile, dockAtlas.image).isFile)
+
+        val itemsFile = listOf(
+            File("src/main/assets/items/inventory_items.json"),
+            File("app/src/main/assets/items/inventory_items.json")
+        ).firstOrNull { it.isFile }
+        val resolvedItems = requireNotNull(itemsFile) { "inventory_items.json harus tersedia di assets/items" }
+        val itemsSpec = SpriteAtlasParser.parseInventoryItemsAtlas(resolvedItems.readText(Charsets.UTF_8))
+        assertEquals(32, itemsSpec.iconSize)
+        assertEquals(4, itemsSpec.columns)
+        assertTrue(File(resolvedItems.parentFile, itemsSpec.image).isFile)
+        assertTrue(File(resolvedItems.parentFile, itemsSpec.heldRodImage).isFile)
+        for (key in listOf(
+            "default_swords",
+            "fishing_rod",
+            "fish_minnow",
+            "fish_sardine",
+            "fish_catfish",
+            "fish_carp",
+            "fish_goldfish",
+            "fish_tuna",
+            "fish_shark",
+            "fish_kraken"
+        )) {
+            assertTrue(itemsSpec.icons.containsKey(key), "Ikon '$key' wajib terdaftar di inventory_items.json")
+        }
+    }
 }

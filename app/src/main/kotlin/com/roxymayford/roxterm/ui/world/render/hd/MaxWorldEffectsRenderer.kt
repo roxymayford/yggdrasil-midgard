@@ -46,6 +46,7 @@ class MaxWorldEffectsRenderer {
     private val wetSheenTorchColor = Color(0xFFFFAA4A)
     private val dawnMistColor = Color(0xFFFFC7B0)
     private val hellLightningColor = Color(0xFFFF9A76)
+    private val earthLightningColor = Color(0xFFD6F0FF)
     private val lavaReflectionTint = Color(0xFFFF5A26)
     private val marbleReflectionTint = Color(0xFFE8F4FF)
 
@@ -333,20 +334,26 @@ class MaxWorldEffectsRenderer {
             )
         }
 
-        // 4. Bayangan pemain Devil (memudar halus saat melompat tinggi dari lantai).
+        // 4. Bayangan pemain Devil (memudar halus saat melompat tinggi dari lantai; disembunyikan saat terendam air danau cair).
         val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
-        val clearance = if (playerPose.grounded) 0f else (surfaceY - playerPose.y).coerceIn(0f, 120f)
-        drawSingleDynamicShadow(
-            drawScope = drawScope,
-            ctx = ctx,
-            torches = torches,
-            worldX = playerPose.x,
-            worldY = if (playerPose.grounded) playerPose.y else minOf(playerPose.y + clearance, surfaceY),
-            baseWidthWorld = 26f,
-            baseHeightWorld = 6.5f,
-            heightFactor = 1.15f,
-            groundClearanceWorld = clearance
-        )
+        val submergedInLiquidLake = !ctx.isLakeFrozen &&
+            world.lakeWidthTiles > 0 &&
+            playerPose.x in world.lakeLeftWorldX..world.lakeRightWorldX &&
+            playerPose.y > surfaceY + 2f
+        if (!submergedInLiquidLake) {
+            val clearance = if (playerPose.grounded) 0f else (surfaceY - playerPose.y).coerceIn(0f, 120f)
+            drawSingleDynamicShadow(
+                drawScope = drawScope,
+                ctx = ctx,
+                torches = torches,
+                worldX = playerPose.x,
+                worldY = if (playerPose.grounded) playerPose.y else minOf(playerPose.y + clearance, surfaceY),
+                baseWidthWorld = 26f,
+                baseHeightWorld = 6.5f,
+                heightFactor = 1.15f,
+                groundClearanceWorld = clearance
+            )
+        }
     }
 
     /**
@@ -369,33 +376,40 @@ class MaxWorldEffectsRenderer {
         val groundSurfaceWorldY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
         val groundScreenY = (groundSurfaceWorldY - ctx.cameraOriginY) * scale
 
-        // 1. Kilau tanah basah reflektif di Bumi saat hujan atau embun subuh.
+        // 1. Kilau tanah basah reflektif di Bumi saat hujan atau embun subuh (lewati area danau).
         if (weather.wetness > 0.02f && earthRight > earthLeft + 2f && groundScreenY in -20f..(viewportH + 20f)) {
             val sheenH = (12f * scale).coerceAtLeast(4f)
-            drawScope.clipRect(left = earthLeft, top = groundScreenY, right = earthRight, bottom = (groundScreenY + sheenH).coerceAtMost(viewportH)) {
-                drawScope.drawRect(
-                    color = wetSheenCoolColor,
-                    topLeft = Offset(earthLeft, groundScreenY),
-                    size = Size(earthRight - earthLeft, sheenH * 0.55f),
-                    alpha = (weather.wetness * 0.16f).coerceIn(0f, 0.18f),
-                    blendMode = BlendMode.Plus
-                )
-                val torches = world.torches
-                for (i in torches.indices) {
-                    val t = torches[i]
-                    if (t.zone != WorldZone.EARTH) continue
-                    val tx = (t.x - ctx.cameraOriginX) * scale
-                    val halfW = 36f * scale
-                    if (tx + halfW < earthLeft || tx - halfW > earthRight) continue
-                    drawScope.drawOval(
-                        color = wetSheenTorchColor,
-                        topLeft = Offset(tx - halfW, groundScreenY - 1f),
-                        size = Size(halfW * 2f, sheenH * 0.85f),
-                        alpha = (weather.wetness * 0.24f).coerceIn(0f, 0.26f),
+            val lakeLeft = ((world.lakeLeftWorldX - ctx.cameraOriginX) * scale).coerceIn(earthLeft, earthRight)
+            val lakeRight = ((world.lakeRightWorldX - ctx.cameraOriginX) * scale).coerceIn(lakeLeft, earthRight)
+            fun drawWetSegment(segLeft: Float, segRight: Float) {
+                if (segRight - segLeft <= 1f) return
+                drawScope.clipRect(left = segLeft, top = groundScreenY, right = segRight, bottom = (groundScreenY + sheenH).coerceAtMost(viewportH)) {
+                    drawScope.drawRect(
+                        color = wetSheenCoolColor,
+                        topLeft = Offset(segLeft, groundScreenY),
+                        size = Size(segRight - segLeft, sheenH * 0.55f),
+                        alpha = (weather.wetness * 0.16f).coerceIn(0f, 0.18f),
                         blendMode = BlendMode.Plus
                     )
+                    val torches = world.torches
+                    for (i in torches.indices) {
+                        val t = torches[i]
+                        if (t.zone != WorldZone.EARTH) continue
+                        val tx = (t.x - ctx.cameraOriginX) * scale
+                        val halfW = 36f * scale
+                        if (tx + halfW < segLeft || tx - halfW > segRight) continue
+                        drawScope.drawOval(
+                            color = wetSheenTorchColor,
+                            topLeft = Offset(tx - halfW, groundScreenY - 1f),
+                            size = Size(halfW * 2f, sheenH * 0.85f),
+                            alpha = (weather.wetness * 0.24f).coerceIn(0f, 0.26f),
+                            blendMode = BlendMode.Plus
+                        )
+                    }
                 }
             }
+            drawWetSegment(earthLeft, lakeLeft)
+            drawWetSegment(lakeRight, earthRight)
         }
 
         // 2. Kabut subuh pekat rendah di permukaan Bumi.
@@ -454,18 +468,124 @@ class MaxWorldEffectsRenderer {
             }
         }
 
-        // 4. Petir vulkanik latar di Neraka (hanya bila allowPulsingEffects = true).
-        if (ctx.features.allowPulsingEffects && weather.hellLightningFlash > 0.02f && earthLeft > 4f) {
-            val flash = weather.hellLightningFlash.coerceIn(0f, 1f)
-            drawScope.clipRect(left = 0f, top = 0f, right = earthLeft, bottom = viewportH) {
-                drawScope.drawRect(
-                    color = hellLightningColor,
-                    topLeft = Offset.Zero,
-                    size = Size(earthLeft, viewportH * 0.75f),
-                    alpha = (flash * 0.24f).coerceIn(0f, 0.26f),
+        // 4. Petir global & kilatan cabang prosedural di Neraka serta hujan lebat Bumi (nol bila reduceFlashing aktif).
+        if (ctx.features.allowPulsingEffects) {
+            if (weather.hellLightningFlash > 0.02f && earthLeft > 4f) {
+                val flash = weather.hellLightningFlash.coerceIn(0f, 1f)
+                drawScope.clipRect(left = 0f, top = 0f, right = earthLeft, bottom = viewportH) {
+                    drawScope.drawRect(
+                        color = hellLightningColor,
+                        topLeft = Offset.Zero,
+                        size = Size(earthLeft, viewportH),
+                        alpha = (flash * 0.24f).coerceIn(0f, 0.26f),
+                        blendMode = BlendMode.Plus
+                    )
+                    drawForkedLightningBolt(
+                        drawScope = drawScope,
+                        originX = earthLeft * weather.lightningBoltNormX.coerceIn(0.15f, 0.85f),
+                        topY = 0f,
+                        bottomY = (groundScreenY - 10f).coerceIn(viewportH * 0.35f, viewportH),
+                        seed = weather.lightningBoltSeed,
+                        flashAlpha = flash,
+                        boltColor = hellLightningColor,
+                        worldScale = scale
+                    )
+                }
+            }
+            if (weather.earthLightningFlash > 0.02f && earthRight > earthLeft + 4f) {
+                val flash = weather.earthLightningFlash.coerceIn(0f, 1f)
+                val earthWidth = earthRight - earthLeft
+                drawScope.clipRect(left = earthLeft, top = 0f, right = earthRight, bottom = viewportH) {
+                    drawScope.drawRect(
+                        color = earthLightningColor,
+                        topLeft = Offset(earthLeft, 0f),
+                        size = Size(earthWidth, viewportH),
+                        alpha = (flash * 0.22f).coerceIn(0f, 0.24f),
+                        blendMode = BlendMode.Plus
+                    )
+                    drawForkedLightningBolt(
+                        drawScope = drawScope,
+                        originX = earthLeft + earthWidth * weather.lightningBoltNormX.coerceIn(0.12f, 0.88f),
+                        topY = 0f,
+                        bottomY = (groundScreenY - 12f).coerceIn(viewportH * 0.40f, viewportH),
+                        seed = weather.lightningBoltSeed,
+                        flashAlpha = flash,
+                        boltColor = earthLightningColor,
+                        worldScale = scale
+                    )
+                }
+            }
+        }
+    }
+
+    private fun drawForkedLightningBolt(
+        drawScope: DrawScope,
+        originX: Float,
+        topY: Float,
+        bottomY: Float,
+        seed: Int,
+        flashAlpha: Float,
+        boltColor: Color,
+        worldScale: Float
+    ) {
+        if (flashAlpha <= 0.12f || bottomY <= topY + 20f) return
+        val segments = 7
+        val spanY = bottomY - topY
+        val segH = spanY / segments.toFloat()
+        val strokeCore = maxOf(1.5f, worldScale * 0.85f)
+        val strokeGlow = strokeCore * 3.2f
+        val coreAlpha = (flashAlpha * 0.92f).coerceIn(0f, 0.95f)
+        val glowAlpha = (flashAlpha * 0.36f).coerceIn(0f, 0.40f)
+
+        var prevX = originX
+        var prevY = topY
+        for (i in 1..segments) {
+            val hash = (((seed * 73 + i * 197) xor (i * 31)) and 0xFF) / 255f - 0.5f
+            val nextX = prevX + hash * 26f * worldScale
+            val nextY = topY + i * segH
+            drawScope.drawLine(
+                color = boltColor,
+                start = Offset(prevX, prevY),
+                end = Offset(nextX, nextY),
+                strokeWidth = strokeGlow,
+                alpha = glowAlpha,
+                blendMode = BlendMode.Plus
+            )
+            drawScope.drawLine(
+                color = Color.White,
+                start = Offset(prevX, prevY),
+                end = Offset(nextX, nextY),
+                strokeWidth = strokeCore,
+                alpha = coreAlpha,
+                blendMode = BlendMode.Plus
+            )
+
+            // Cabang petir kecil pada segmen 2 dan 4.
+            if (i == 2 || i == 4) {
+                val branchDir = if ((i + seed) % 2 == 0) 1f else -1f
+                val bx1 = nextX + branchDir * 14f * worldScale
+                val by1 = nextY + segH * 0.75f
+                val bx2 = bx1 + branchDir * 9f * worldScale
+                val by2 = by1 + segH * 0.65f
+                drawScope.drawLine(
+                    color = boltColor,
+                    start = Offset(nextX, nextY),
+                    end = Offset(bx1, by1),
+                    strokeWidth = strokeCore * 1.1f,
+                    alpha = glowAlpha * 1.4f,
+                    blendMode = BlendMode.Plus
+                )
+                drawScope.drawLine(
+                    color = boltColor,
+                    start = Offset(bx1, by1),
+                    end = Offset(bx2, by2),
+                    strokeWidth = strokeCore * 0.7f,
+                    alpha = glowAlpha,
                     blendMode = BlendMode.Plus
                 )
             }
+            prevX = nextX
+            prevY = nextY
         }
     }
 

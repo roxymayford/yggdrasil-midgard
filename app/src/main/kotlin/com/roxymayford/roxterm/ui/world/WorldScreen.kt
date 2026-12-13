@@ -66,6 +66,7 @@ import com.roxymayford.roxterm.domain.model.ButlerMood
 import com.roxymayford.roxterm.domain.model.ButlerSummary
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
+import com.roxymayford.roxterm.domain.model.FishSpecies
 import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyPin
@@ -81,7 +82,9 @@ import com.roxymayford.roxterm.ui.world.hud.CreateAgentSessionDialog
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaBannerStrip
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaCollapsedHeaderBar
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaHeaderPopupMenu
+import com.roxymayford.roxterm.ui.world.hud.GrowtopiaInventoryBar
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaTopHudBar
+import com.roxymayford.roxterm.ui.world.hud.InventoryBarMode
 import com.roxymayford.roxterm.ui.world.hud.PlayerNameDialog
 import com.roxymayford.roxterm.ui.world.hud.QuickReplyOverlayBar
 import com.roxymayford.roxterm.ui.world.hud.RealmZoneTransitionBanner
@@ -99,7 +102,9 @@ import com.roxymayford.roxterm.ui.world.render.ParallaxBackgroundRenderer
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
 import com.roxymayford.roxterm.ui.world.render.TileMapRenderer
 import com.roxymayford.roxterm.ui.world.render.WorldSpriteBundle
+import com.roxymayford.roxterm.ui.world.render.hd.BotStatusFxMath
 import com.roxymayford.roxterm.ui.world.render.hd.HdShaderPipeline
+import com.roxymayford.roxterm.ui.world.render.hd.LakeWaterRenderer
 import com.roxymayford.roxterm.ui.world.render.hd.MaxFpsWatchdog
 import com.roxymayford.roxterm.ui.world.render.hd.WorldSeasonController
 import com.roxymayford.roxterm.ui.world.render.hd.WorldSeasonRenderer
@@ -166,6 +171,8 @@ class WorldSimulationState {
     val fpsWatchdog = MaxFpsWatchdog()
     val animalNpcController = AmbientAnimalNpcController()
     val livingInteraction = LivingWorldInteractionController()
+    val fishingController = FishingController()
+    val diningFeastController = DiningFeastController()
     val inputController = PlatformerInputController()
     val tuning = PlatformerTuning()
     val frameTick = mutableLongStateOf(0L)
@@ -188,10 +195,34 @@ class WorldSimulationState {
     var hearthParticleAccumMs = 0f
     var playerWarmthLevel = 0f
     var isPlayerNearHearthBot = false
+    var lastStepFishingPhase: FishingPhase = FishingPhase.IDLE
+    var lastStepCaughtFish: FishSpecies? = null
+    var lastStepFishingNotice: String? = null
+    var lastStepBiteTriggered: Boolean = false
+    var lastStepDiningFishCount: Int = 0
     var sfxSink: WorldSfxSink = WorldSfxSink.None
+    private val botSpawnElapsedMs = HashMap<String, Long>(16)
+    private var lastLightningBoltSeed: Int = 1
+
+    /** Mengembalikan progres pixel dissolve spawn bot (`0f..1f`); mereset ketika sesi sempat hilang. */
+    fun resolveBotSpawnDissolve(sessionName: String, isSessionMissing: Boolean): Float {
+        if (isSessionMissing) {
+            botSpawnElapsedMs.remove(sessionName)
+            return 1f
+        }
+        val spawnAt = botSpawnElapsedMs[sessionName]
+        if (spawnAt == null) {
+            botSpawnElapsedMs[sessionName] = elapsedMs
+            return 0f
+        }
+        return BotStatusFxMath.computeSpawnDissolveProgress(
+            currentElapsedMs = elapsedMs,
+            spawnElapsedMs = spawnAt
+        )
+    }
 
     /** Memicu animasi aksi singkat, efek squash, dan ledakan partikel saat `ACT` ditekan. */
-    fun triggerActionFeedback(atDoor: Boolean) {
+    fun triggerActionFeedback(atDoor: Boolean, emitSwordBurst: Boolean = true) {
         actionAnimRemainingMs = RealmLayout.INTERACT_DURATION_MS
         playerPose.animName = "action"
         playerPose.animElapsedMs = 0L
@@ -199,7 +230,7 @@ class WorldSimulationState {
         lastUserActivityWallMs = System.currentTimeMillis()
         if (atDoor) {
             particlePool.emitDoorPoof(playerBody.posX, playerBody.posY)
-        } else {
+        } else if (emitSwordBurst) {
             particlePool.emitInteractBurst(playerBody.posX, playerBody.posY)
         }
     }
@@ -216,6 +247,11 @@ class WorldSimulationState {
     fun pauseForRouteExit() {
         inputController.clearAll()
         livingInteraction.clear(animalNpcController.npcs)
+        fishingController.cancel()
+        lastStepFishingPhase = FishingPhase.IDLE
+        lastStepCaughtFish = null
+        lastStepFishingNotice = null
+        lastStepBiteTriggered = false
         isPlayerGrabbedState.value = false
         playerIdleSec = 0f
         actionAnimRemainingMs = 0L
@@ -245,6 +281,11 @@ class WorldSimulationState {
     fun respawnToSpawn(world: RealmWorld) {
         inputController.clearAll()
         livingInteraction.clear(animalNpcController.npcs)
+        fishingController.reset()
+        lastStepFishingPhase = FishingPhase.IDLE
+        lastStepCaughtFish = null
+        lastStepFishingNotice = null
+        lastStepBiteTriggered = false
         isPlayerGrabbedState.value = false
         playerIdleSec = 0f
         actionAnimRemainingMs = RealmLayout.INTERACT_DURATION_MS
@@ -280,11 +321,14 @@ class WorldSimulationState {
         effectiveHdShaderLevel: HdShaderLevel = HdShaderLevel.OFF,
         weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
         reduceFlashing: Boolean = false,
-        activeSeason: WorldSeason = WorldSeason.DEFAULT
+        activeSeason: WorldSeason = WorldSeason.DEFAULT,
+        isHoldingFishingRod: Boolean = false,
+        isHoldingDefaultSwords: Boolean = true
     ) {
         val clampedDtMs = rawDtMs.coerceIn(1f, MAX_FRAME_DT_MS)
         val stepDtMs = clampedDtMs.roundToInt().toLong()
         val dtSec = clampedDtMs / 1_000f
+        val isLakeFrozen = activeSeason == WorldSeason.WINTER
         elapsedMs += stepDtMs
 
         if (actionAnimRemainingMs > 0L) {
@@ -312,11 +356,25 @@ class WorldSimulationState {
                     input = tickInput,
                     tileMap = world.tileMap,
                     tuning = tuning,
-                    dt = PlatformerPhysics.FIXED_DT
+                    dt = PlatformerPhysics.FIXED_DT,
+                    isWaterFrozen = isLakeFrozen
                 )
+                if (playerBody.justEnteredWater) {
+                    fishingController.triggerWaterRipple(playerBody.posX)
+                    particlePool.emitWaterSplash(playerBody.posX, world.lakeSurfaceWorldY + 4f, isBig = true)
+                    sfxSink.onLand(220f)
+                } else if (playerBody.justExitedWater) {
+                    fishingController.triggerWaterRipple(playerBody.posX)
+                    particlePool.emitWaterSplash(playerBody.posX, world.lakeSurfaceWorldY + 4f, isBig = false)
+                }
                 if (playerBody.justJumped) {
                     squashProgressMs = 0f
-                    particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                    if (playerBody.inWater) {
+                        fishingController.triggerWaterRipple(playerBody.posX)
+                        particlePool.emitWaterSplash(playerBody.posX, world.lakeSurfaceWorldY + 4f, isBig = false)
+                    } else {
+                        particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                    }
                     particlePool.emitAngelWingSparkles(
                         originX = playerBody.posX,
                         originY = playerBody.posY,
@@ -353,10 +411,12 @@ class WorldSimulationState {
 
         val hasActiveMove = inputController.hasActiveMovementInput()
         if (playerBody.grounded &&
+            !playerBody.inWater &&
             !hasActiveMove &&
             abs(playerBody.vx) < 4f &&
             actionAnimRemainingMs == 0L &&
-            !livingInteraction.isPlayerGrabbed
+            !livingInteraction.isPlayerGrabbed &&
+            !fishingController.isActive
         ) {
             playerIdleSec += dtSec
         } else {
@@ -364,7 +424,74 @@ class WorldSimulationState {
         }
 
         val isSnowstormNow = seasonController.isSnowstormActive
-        animalNpcController.update(world, dtSec, elapsedMs, daySeconds, isSnowstormActive = isSnowstormNow)
+        animalNpcController.update(
+            world = world,
+            dtSec = dtSec,
+            elapsedMs = elapsedMs,
+            daySeconds = daySeconds,
+            isSnowstormActive = isSnowstormNow,
+            hasPlayerFoodAtDining = diningFeastController.hasFish
+        )
+
+        val diningBite = diningFeastController.step(
+            dtSec = dtSec,
+            settledEaterCount = animalNpcController.countSettledDiningEaters()
+        )
+        if (diningBite != null) {
+            val biteX = world.diningX + diningBite.offsetX
+            val biteY = world.diningY - 18f
+            particlePool.emitDiningFeastCrumbs(biteX, biteY)
+            if (diningBite.finishedFish) {
+                particlePool.emitHeartBurst(world.diningX, world.diningY)
+            }
+            sfxSink.onFootstep()
+        }
+        lastStepDiningFishCount = diningFeastController.fishCount
+
+        val playerMovedOrJumped = hasActiveMove ||
+            jumpPressedInFrame ||
+            abs(playerBody.vx) > 20f ||
+            !playerBody.grounded ||
+            playerBody.inWater
+        val fishingRes = fishingController.step(
+            dtSec = dtSec,
+            playerX = playerBody.posX,
+            playerY = playerBody.posY,
+            playerMovedOrJumped = playerMovedOrJumped,
+            isHoldingRod = isHoldingFishingRod,
+            isLakeFrozen = isLakeFrozen,
+            world = world,
+            elapsedMs = elapsedMs,
+            reduceFlashing = reduceFlashing
+        )
+        if (fishingRes.overrideFacingRight != null) {
+            playerBody.facingRight = fishingRes.overrideFacingRight
+        }
+        if (fishingRes.splashWorldX != null && fishingRes.splashWorldY != null) {
+            particlePool.emitWaterSplash(
+                originX = fishingRes.splashWorldX,
+                originY = fishingRes.splashWorldY,
+                isBig = fishingRes.biteTriggered
+            )
+        }
+        if (fishingRes.cameraTrauma > 0f) {
+            addTrauma(fishingRes.cameraTrauma, reduceCameraShake)
+        }
+        if (fishingRes.biteTriggered) {
+            sfxSink.onJump()
+        }
+        if (fishingRes.caughtFish != null) {
+            particlePool.emitFishCatchBurst(
+                originX = playerBody.posX,
+                originY = playerBody.posY,
+                rarityArgb = fishingRes.caughtFish.rarity.borderColorArgb.toInt()
+            )
+            squashProgressMs = 0f
+        }
+        lastStepFishingPhase = fishingController.phase
+        lastStepCaughtFish = fishingRes.caughtFish
+        lastStepFishingNotice = fishingRes.noticeMessage
+        lastStepBiteTriggered = fishingRes.biteTriggered
 
         val interactionRes = livingInteraction.step(
             dtSec = dtSec,
@@ -381,7 +508,9 @@ class WorldSimulationState {
             playerHasMoveInput = hasActiveMove || actionAnimRemainingMs > 0L,
             schedulePhase = AmbientSchedule.resolvePhase(daySeconds, isSnowstormNow),
             world = world,
-            npcs = animalNpcController.npcs
+            npcs = animalNpcController.npcs,
+            isPlayerFishing = fishingController.isActive,
+            isLakeFrozen = isLakeFrozen
         )
         if (interactionRes.overridePlayerX != null) {
             playerBody.posX = interactionRes.overridePlayerX
@@ -429,7 +558,7 @@ class WorldSimulationState {
             isPlayerGrabbedState.value = grabbedNow
         }
 
-        if (playerBody.grounded && abs(playerBody.vx) > 80f) {
+        if (playerBody.grounded && !playerBody.inWater && abs(playerBody.vx) > 80f) {
             footstepDustAccumMs += clampedDtMs
             if (footstepDustAccumMs >= FOOTSTEP_DUST_INTERVAL_MS) {
                 footstepDustAccumMs = 0f
@@ -441,7 +570,7 @@ class WorldSimulationState {
                     velocityY = -8f,
                     lifetimeMs = 190f,
                     pixelSize = 1f,
-                    argb = 0xFFAAB6C8.toInt()
+                    argb = if (playerBody.onIce) 0xFFC8EEFF.toInt() else 0xFFAAB6C8.toInt()
                 )
                 footstepSfxCounter = (footstepSfxCounter + 1) and 1
                 if (footstepSfxCounter == 1) {
@@ -523,7 +652,8 @@ class WorldSimulationState {
             greedY = 0f,
             hasGreed = false,
             lavaStartTileX = world.lavaStartTileX,
-            lavaWidthTiles = world.lavaWidthTiles
+            lavaWidthTiles = world.lavaWidthTiles,
+            emitSwordSparkles = isHoldingDefaultSwords
         )
 
         val maxHdParticles = when (effectiveHdShaderLevel) {
@@ -595,7 +725,8 @@ class WorldSimulationState {
             hearthParticleAccumMs = 0f
         }
 
-        // Cuaca dinamis (hujan cair, lantai basah, kabut subuh, petir Neraka) aktif di ULTRA, EXTREME & MAX.
+        // Cuaca dinamis (hujan cair, lantai basah, kabut subuh, petir global) aktif di ULTRA, EXTREME & MAX;
+        // di BALANCED angin tetap berembus halus untuk animasi rumput & kain.
         if (isUltraOrHigher) {
             val dawnFactorNow = CelestialOrbitMath.earthDawnFactor(sunAngleNow)
             weatherController.step(
@@ -609,10 +740,26 @@ class WorldSimulationState {
                 visibleWorldW = viewW,
                 visibleWorldH = viewH,
                 groundSurfaceWorldY = groundSurfaceWorldY,
-                activeSeason = activeSeason
+                activeSeason = activeSeason,
+                snowstormIntensity = seasonController.snowstormIntensity
             )
-        } else if (weatherController.rainIntensity > 0f || weatherController.wetness > 0f || weatherController.activeRainCount() > 0) {
-            weatherController.clear()
+            val boltSeedNow = weatherController.lightningBoltSeed
+            if (boltSeedNow != lastLightningBoltSeed) {
+                lastLightningBoltSeed = boltSeedNow
+                if (!reduceFlashing && weatherController.globalLightningFlash > 0.2f) {
+                    addTrauma(0.14f, reduceCameraShake)
+                }
+            }
+        } else {
+            if (weatherController.rainIntensity > 0f || weatherController.wetness > 0f || weatherController.activeRainCount() > 0) {
+                weatherController.clear()
+            }
+            if (effectiveHdShaderLevel != HdShaderLevel.OFF) {
+                weatherController.stepWind(
+                    dtMs = clampedDtMs,
+                    snowstormIntensity = seasonController.snowstormIntensity
+                )
+            }
         }
 
         botParticleAccumMs += clampedDtMs
@@ -723,6 +870,7 @@ fun WorldRoute(
         val sim = viewModel.simulationState
         val deltaX = worldLayout.spawnX - sim.lastSyncedWorldSpawnX
         if (abs(deltaX) > 0.5f) {
+            sim.fishingController.cancel()
             sim.playerBody.posX += deltaX
             sim.playerPose.x = sim.playerBody.posX
             sim.lastReportedPlayerX = sim.playerBody.posX
@@ -899,7 +1047,30 @@ fun WorldRoute(
         outboxHighlightAgents = outboxHighlightAgents,
         outboxReactionPulse = outboxReactionPulse,
         isRatatoskrBubbleHidden = isRatatoskrBubbleHidden,
-        onHideRatatoskrBubble = onHideRatatoskrBubble
+        onHideRatatoskrBubble = onHideRatatoskrBubble,
+        onEquipInventoryItem = viewModel::onEquipInventoryItem,
+        onPlaceFishAtDining = viewModel::onPlaceFishAtDining,
+        onFishCaught = viewModel::onFishCaught,
+        onFishingRuntimeSync = viewModel::onFishingRuntimeSync,
+        onDiningFishCountChanged = viewModel::onDiningFishCountChanged,
+        onFishingRackTapped = {
+            viewModel.onFishingRackTapped(
+                viewModel.simulationState.playerBody.posX,
+                viewModel.simulationState.playerBody.posY
+            )
+        },
+        onDiningTableTapped = {
+            viewModel.onDiningTableTapped(
+                viewModel.simulationState.playerBody.posX,
+                viewModel.simulationState.playerBody.posY
+            )
+        },
+        onLakeTapped = {
+            viewModel.onLakeTapped(
+                viewModel.simulationState.playerBody.posX,
+                viewModel.simulationState.playerBody.posY
+            )
+        }
     )
 }
 
@@ -965,12 +1136,22 @@ fun WorldScreen(
     outboxHighlightAgents: Set<String> = emptySet(),
     outboxReactionPulse: Pair<String, Long>? = null,
     isRatatoskrBubbleHidden: Boolean = false,
-    onHideRatatoskrBubble: () -> Unit = {}
+    onHideRatatoskrBubble: () -> Unit = {},
+    onEquipInventoryItem: (String) -> Unit = {},
+    onPlaceFishAtDining: (FishSpecies) -> Unit = {},
+    onFishCaught: (FishSpecies, String?) -> Unit = { _, _ -> },
+    onFishingRuntimeSync: (FishingPhase, String?, Boolean) -> Unit = { _, _, _ -> },
+    onDiningFishCountChanged: (Int) -> Unit = {},
+    onFishingRackTapped: () -> Unit = {},
+    onDiningTableTapped: () -> Unit = {},
+    onLakeTapped: () -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     var isHeaderHidden by rememberSaveable { mutableStateOf(DEFAULT_WORLD_HEADER_HIDDEN) }
     var isHeaderMenuOpen by rememberSaveable { mutableStateOf(false) }
+    var inventoryModeName by rememberSaveable { mutableStateOf(InventoryBarMode.HOTBAR.name) }
+    val inventoryMode = InventoryBarMode.fromStoredName(inventoryModeName)
     var showPlayerNameDialog by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -1003,6 +1184,10 @@ fun WorldScreen(
                 Lifecycle.Event.ON_STOP -> {
                     isLifecycleStarted = false
                     simulation.inputController.clearAll()
+                    if (simulation.fishingController.isActive) {
+                        simulation.fishingController.cancel()
+                        onFishingRuntimeSync(FishingPhase.IDLE, null, false)
+                    }
                 }
                 else -> Unit
             }
@@ -1010,6 +1195,9 @@ fun WorldScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            if (simulation.fishingController.isActive) {
+                onFishingRuntimeSync(FishingPhase.IDLE, null, false)
+            }
             simulation.pauseForRouteExit()
         }
     }
@@ -1024,6 +1212,12 @@ fun WorldScreen(
     val latestWeatherOverride by rememberUpdatedState(uiState.weatherOverrideMode)
     val latestActiveSeason by rememberUpdatedState(uiState.activeSeason)
     val latestMaxLowFpsWarning by rememberUpdatedState(onMaxLowFpsWarning)
+    val latestInventoryState by rememberUpdatedState(uiState.inventoryState)
+    val latestFishingPhase by rememberUpdatedState(uiState.fishingPhase)
+    val latestDiningFishCount by rememberUpdatedState(uiState.diningFishCount)
+    val latestOnFishCaught by rememberUpdatedState(onFishCaught)
+    val latestOnFishingRuntimeSync by rememberUpdatedState(onFishingRuntimeSync)
+    val latestOnDiningFishCountChanged by rememberUpdatedState(onDiningFishCountChanged)
 
     LaunchedEffect(simulation, uiState.agentNodes) {
         latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
@@ -1073,9 +1267,12 @@ fun WorldScreen(
                 val hasActiveInput = simulation.inputController.hasActiveMovementInput()
                 val shouldThrottle30Fps = allIdle &&
                     simulation.playerBody.grounded &&
+                    !simulation.playerBody.inWater &&
                     !hasActiveInput &&
                     !simulation.livingInteraction.isAnyInteractionActive &&
                     !simulation.seasonController.isSnowstormActive &&
+                    !simulation.fishingController.isActive &&
+                    !simulation.diningFeastController.hasFish &&
                     idleMillis >= IDLE_THROTTLE_AFTER_MS
 
                 if (shouldThrottle30Fps) {
@@ -1085,6 +1282,7 @@ fun WorldScreen(
                     }
                 }
 
+                val invNow = latestInventoryState
                 simulation.stepFrame(
                     rawDtMs = rawDtMs,
                     world = latestWorld,
@@ -1094,8 +1292,26 @@ fun WorldScreen(
                     effectiveHdShaderLevel = latestEffectiveHdShader,
                     weatherOverrideMode = latestWeatherOverride,
                     reduceFlashing = latestReduceFlashing,
-                    activeSeason = latestActiveSeason
+                    activeSeason = latestActiveSeason,
+                    isHoldingFishingRod = invNow.isHoldingFishingRod,
+                    isHoldingDefaultSwords = invNow.isHoldingDefaultSwords
                 )
+                val caughtNow = simulation.lastStepCaughtFish
+                if (caughtNow != null) {
+                    latestOnFishCaught(caughtNow, simulation.lastStepFishingNotice)
+                } else if (simulation.lastStepFishingPhase != latestFishingPhase ||
+                    simulation.lastStepFishingNotice != null ||
+                    simulation.lastStepBiteTriggered
+                ) {
+                    latestOnFishingRuntimeSync(
+                        simulation.lastStepFishingPhase,
+                        simulation.lastStepFishingNotice,
+                        simulation.lastStepBiteTriggered
+                    )
+                }
+                if (simulation.lastStepDiningFishCount != latestDiningFishCount) {
+                    latestOnDiningFishCountChanged(simulation.lastStepDiningFishCount)
+                }
                 val lowFps = simulation.fpsWatchdog.recordFrame(
                     dtMs = rawDtMs,
                     isMaxModeActive = latestEffectiveHdShader == HdShaderLevel.MAX,
@@ -1121,6 +1337,25 @@ fun WorldScreen(
         uiState.agentNodes.firstOrNull { it.sessionName == uiState.activeBotSessionName }
     }
     val characterIcons = spriteBundle?.characterIcons ?: emptyMap()
+    val isLakeFrozenNow = uiState.activeSeason == WorldSeason.WINTER
+    val handleActionPress: () -> Unit = {
+        if (simulation.livingInteraction.isPlayerGrabbed) {
+            simulation.livingInteraction.registerEscapeTap()
+            onControlHaptic()
+        } else {
+            val isFishingOrSanctuaryAction = simulation.fishingController.isActive ||
+                uiState.isNearFishingRack ||
+                (uiState.isNearDining && uiState.inventoryState.heldFishSpecies != null) ||
+                (uiState.isNearLakeShore && uiState.inventoryState.isHoldingFishingRod)
+            if (!isFishingOrSanctuaryAction) {
+                simulation.triggerActionFeedback(
+                    atDoor = uiState.isPlayerAtDoor,
+                    emitSwordBurst = uiState.inventoryState.isHoldingDefaultSwords
+                )
+            }
+            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+        }
+    }
 
     Box(
         modifier = modifier
@@ -1169,15 +1404,7 @@ fun WorldScreen(
                             simulation.triggerActionFeedback(atDoor = true)
                             onOpenTerminalConfirmed(sessionName)
                         },
-                        onHardwareAction = {
-                            if (simulation.livingInteraction.isPlayerGrabbed) {
-                                simulation.livingInteraction.registerEscapeTap()
-                                onControlHaptic()
-                            } else {
-                                simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                                latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
-                            }
-                        },
+                        onHardwareAction = handleActionPress,
                         onWhiteDoorTapped = effectiveRespawnToHome,
                         butlerSummary = butlerSummary,
                         isButlerBubbleHidden = isRatatoskrBubbleHidden,
@@ -1187,6 +1414,9 @@ fun WorldScreen(
                         activeUploadCount = activeUploadCount,
                         onErebusTapped = { onOpenOutbox(null) },
                         outboxHighlightAgents = outboxHighlightAgents,
+                        onFishingRackTapped = onFishingRackTapped,
+                        onDiningTableTapped = onDiningTableTapped,
+                        onLakeTapped = onLakeTapped,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -1211,6 +1441,23 @@ fun WorldScreen(
                                 .padding(top = 6.dp, end = 6.dp)
                         )
                     }
+
+                    GrowtopiaInventoryBar(
+                        inventoryState = uiState.inventoryState,
+                        inventoryItems = spriteBundle?.inventoryItems,
+                        mode = inventoryMode,
+                        isLandscape = false,
+                        isNearDining = uiState.isNearDining,
+                        onModeChanged = { inventoryModeName = it.name },
+                        onSelectItem = onEquipInventoryItem,
+                        onPlaceHeldFishAtDining = onPlaceFishAtDining,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(
+                                horizontal = 8.dp,
+                                vertical = if (inventoryMode == InventoryBarMode.HIDDEN) 0.dp else 4.dp
+                            )
+                    )
                 }
 
                 if (activeBot != null) {
@@ -1235,20 +1482,20 @@ fun WorldScreen(
                     leftHandedDpad = uiState.leftHandedDpad,
                     isLandscape = false,
                     uiAtlas = spriteBundle?.ui,
-                    onActionTriggered = {
-                        if (simulation.livingInteraction.isPlayerGrabbed) {
-                            simulation.livingInteraction.registerEscapeTap()
-                            onControlHaptic()
-                        } else {
-                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
-                        }
-                    },
+                    onActionTriggered = handleActionPress,
                     onHapticTick = onControlHaptic,
                     isNearButler = uiState.isNearButler,
                     isNearYggdrasil = uiState.isNearYggdrasil,
                     isNearErebus = uiState.isNearErebus,
-                    isPlayerGrabbed = simulation.isPlayerGrabbedState.value
+                    isPlayerGrabbed = simulation.isPlayerGrabbedState.value,
+                    fishingPhase = uiState.fishingPhase,
+                    isNearFishingRack = uiState.isNearFishingRack,
+                    hasFishingRod = uiState.inventoryState.hasFishingRod,
+                    isHoldingFishingRod = uiState.inventoryState.isHoldingFishingRod,
+                    heldFishName = uiState.inventoryState.heldFishSpecies?.displayName,
+                    isNearDining = uiState.isNearDining,
+                    isNearLakeShore = uiState.isNearLakeShore,
+                    isLakeFrozen = isLakeFrozenNow
                 )
             }
         } else {
@@ -1266,15 +1513,7 @@ fun WorldScreen(
                         simulation.triggerActionFeedback(atDoor = true)
                         onOpenTerminalConfirmed(sessionName)
                     },
-                    onHardwareAction = {
-                        if (simulation.livingInteraction.isPlayerGrabbed) {
-                            simulation.livingInteraction.registerEscapeTap()
-                            onControlHaptic()
-                        } else {
-                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
-                        }
-                    },
+                    onHardwareAction = handleActionPress,
                     onWhiteDoorTapped = effectiveRespawnToHome,
                     butlerSummary = butlerSummary,
                     isButlerBubbleHidden = isRatatoskrBubbleHidden,
@@ -1284,6 +1523,9 @@ fun WorldScreen(
                     activeUploadCount = activeUploadCount,
                     onErebusTapped = { onOpenOutbox(null) },
                     outboxHighlightAgents = outboxHighlightAgents,
+                    onFishingRackTapped = onFishingRackTapped,
+                    onDiningTableTapped = onDiningTableTapped,
+                    onLakeTapped = onLakeTapped,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -1357,21 +1599,41 @@ fun WorldScreen(
                     leftHandedDpad = uiState.leftHandedDpad,
                     isLandscape = true,
                     uiAtlas = spriteBundle?.ui,
-                    onActionTriggered = {
-                        if (simulation.livingInteraction.isPlayerGrabbed) {
-                            simulation.livingInteraction.registerEscapeTap()
-                            onControlHaptic()
-                        } else {
-                            simulation.triggerActionFeedback(atDoor = uiState.isPlayerAtDoor)
-                            latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
-                        }
-                    },
+                    onActionTriggered = handleActionPress,
                     onHapticTick = onControlHaptic,
                     isNearButler = uiState.isNearButler,
                     isNearYggdrasil = uiState.isNearYggdrasil,
                     isNearErebus = uiState.isNearErebus,
                     isPlayerGrabbed = simulation.isPlayerGrabbedState.value,
+                    fishingPhase = uiState.fishingPhase,
+                    isNearFishingRack = uiState.isNearFishingRack,
+                    hasFishingRod = uiState.inventoryState.hasFishingRod,
+                    isHoldingFishingRod = uiState.inventoryState.isHoldingFishingRod,
+                    heldFishName = uiState.inventoryState.heldFishSpecies?.displayName,
+                    isNearDining = uiState.isNearDining,
+                    isNearLakeShore = uiState.isNearLakeShore,
+                    isLakeFrozen = isLakeFrozenNow,
                     modifier = Modifier.align(Alignment.BottomCenter)
+                )
+
+                GrowtopiaInventoryBar(
+                    inventoryState = uiState.inventoryState,
+                    inventoryItems = spriteBundle?.inventoryItems,
+                    mode = inventoryMode,
+                    isLandscape = true,
+                    isNearDining = uiState.isNearDining,
+                    onModeChanged = { inventoryModeName = it.name },
+                    onSelectItem = onEquipInventoryItem,
+                    onPlaceHeldFishAtDining = onPlaceFishAtDining,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = when {
+                                activeBot != null -> 70.dp
+                                inventoryMode == InventoryBarMode.HIDDEN -> 0.dp
+                                else -> 8.dp
+                            }
+                        )
                 )
             }
         }
@@ -1607,6 +1869,9 @@ private fun WorldPlatformerViewport(
     activeUploadCount: Int = 0,
     onErebusTapped: () -> Unit = {},
     outboxHighlightAgents: Set<String> = emptySet(),
+    onFishingRackTapped: () -> Unit = {},
+    onDiningTableTapped: () -> Unit = {},
+    onLakeTapped: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val latestWorld by rememberUpdatedState(worldLayout)
@@ -1620,8 +1885,12 @@ private fun WorldPlatformerViewport(
     val latestOnButlerTapped by rememberUpdatedState(onButlerTapped)
     val latestOnYggdrasilTapped by rememberUpdatedState(onYggdrasilTapped)
     val latestOnErebusTapped by rememberUpdatedState(onErebusTapped)
+    val latestOnFishingRackTapped by rememberUpdatedState(onFishingRackTapped)
+    val latestOnDiningTableTapped by rememberUpdatedState(onDiningTableTapped)
+    val latestOnLakeTapped by rememberUpdatedState(onLakeTapped)
     val hardwareActionDown = remember { booleanArrayOf(false) }
     val hdShaderPipeline = remember { HdShaderPipeline() }
+    val lakeWaterRenderer = remember { LakeWaterRenderer() }
     val isMaxNormalMapActive = uiState.effectiveHdShaderLevel.isExtremeOrMax &&
         hdShaderPipeline.supportsMaxRenderEffects
     LaunchedEffect(isMaxNormalMapActive, spriteBundle) {
@@ -1668,6 +1937,16 @@ private fun WorldPlatformerViewport(
             maxLines = 1,
             softWrap = false
         )
+    }
+    val fishPopupLayouts = remember(playerNameTextStyle, textMeasurer) {
+        FishSpecies.entries.associateWith { fish ->
+            textMeasurer.measure(
+                text = "+1 ${fish.displayName} (${fish.dropRateLabel})",
+                style = playerNameTextStyle,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 
     Box(
@@ -1812,6 +2091,39 @@ private fun WorldPlatformerViewport(
                         latestOnErebusTapped()
                         return@detectTapGestures
                     }
+
+                    if (simulation.fishingController.isActive &&
+                        worldX in (latestWorld.lakeLeftWorldX - 24f)..(latestWorld.lakeRightWorldX + 24f) &&
+                        worldY in (latestWorld.lakeSurfaceWorldY - 72f)..(latestWorld.lakeBottomWorldY + 16f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnLakeTapped()
+                        return@detectTapGestures
+                    }
+
+                    if (abs(worldX - latestWorld.fishingRackX) <= 28f &&
+                        worldY in (latestWorld.fishingRackY - 64f)..(latestWorld.fishingRackY + 10f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnFishingRackTapped()
+                        return@detectTapGestures
+                    }
+
+                    if (abs(worldX - latestWorld.diningX) <= 78f &&
+                        worldY in (latestWorld.diningY - 58f)..(latestWorld.diningY + 10f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnDiningTableTapped()
+                        return@detectTapGestures
+                    }
+
+                    if (worldX in (latestWorld.lakeLeftWorldX - 12f)..(latestWorld.lakeRightWorldX + 24f) &&
+                        worldY in (latestWorld.lakeSurfaceWorldY - 36f)..(latestWorld.lakeBottomWorldY + 12f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnLakeTapped()
+                        return@detectTapGestures
+                    }
                 }
             }
     ) {
@@ -1850,7 +2162,49 @@ private fun WorldPlatformerViewport(
                     visibleWorldH = visibleWorldH,
                     worldScale = worldScale,
                     elapsedMs = simulation.elapsedMs,
-                    reduceFlashing = uiState.reduceFlashing
+                    reduceFlashing = uiState.reduceFlashing,
+                    windStrength = simulation.weatherController.windStrength,
+                    windPhaseSec = simulation.weatherController.windPhaseSec,
+                    enableWindSway = hdShaderEnabled && hdShaderPipeline.frameContext.features.windSwayFoliage
+                )
+            }
+
+            val isSnowstormActiveNow = simulation.seasonController.isSnowstormActive
+            val isWinterNow = uiState.activeSeason == WorldSeason.WINTER
+            val schedulePhase = AmbientSchedule.resolvePhase(currentDaySeconds, isSnowstormActiveNow)
+
+            // Lapisan belakang Danau Bumi (dasar cekungan + ikan ambien, atau lapisan Es Beku penuh saat musim Salju).
+            lakeWaterRenderer.drawLakeBack(
+                drawScope = this,
+                world = worldLayout,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale,
+                daySeconds = currentDaySeconds,
+                elapsedMs = simulation.elapsedMs,
+                isFrozen = isWinterNow,
+                stormIntensity = simulation.seasonController.snowstormIntensity,
+                reduceFlashing = uiState.reduceFlashing,
+                hdShaderLevel = uiState.effectiveHdShaderLevel
+            )
+
+            // Prop dermaga kayu + lentera di tepi kanan Danau Bumi (sisi kiri Tempat Makan).
+            if (worldLayout.lakeDockX + 64f >= effectiveCamX &&
+                worldLayout.lakeDockX - 64f <= effectiveCamX + visibleWorldW
+            ) {
+                CharacterRenderer.drawSanctuaryProp(
+                    drawScope = this,
+                    loaded = spriteBundle?.lakeDockAtlas,
+                    worldX = worldLayout.lakeDockX,
+                    worldY = worldLayout.lakeDockY,
+                    animName = "idle",
+                    fallbackWidthPx = 64f,
+                    fallbackHeightPx = 48f,
+                    isNestFallback = false,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
                 )
             }
 
@@ -1979,10 +2333,6 @@ private fun WorldPlatformerViewport(
                 }
             }
 
-            val isSnowstormActiveNow = simulation.seasonController.isSnowstormActive
-            val isWinterNow = uiState.activeSeason == WorldSeason.WINTER
-            val schedulePhase = AmbientSchedule.resolvePhase(currentDaySeconds, isSnowstormActiveNow)
-
             // Gambar lapisan belakang gubuk kayu pelindung & Sarang NPC di padang rumput sebelah kiri Yggdrasil.
             if (worldLayout.nestX + 136f >= effectiveCamX &&
                 worldLayout.nestX - 136f <= effectiveCamX + visibleWorldW
@@ -2023,11 +2373,60 @@ private fun WorldPlatformerViewport(
                     worldScale = worldScale,
                     elapsedMs = simulation.elapsedMs
                 )
+                // Rak Pancingan di sisi kiri dalam Sarang NPC (berisi pancingan atau kosong bila sudah diambil).
+                if (uiState.isNearFishingRack) {
+                    CharacterRenderer.drawPropProximityHighlight(
+                        drawScope = this,
+                        worldX = worldLayout.fishingRackX,
+                        worldY = worldLayout.fishingRackY,
+                        widthWorldPx = 42f,
+                        accentColor = androidx.compose.ui.graphics.Color(0xFFFFC82E),
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+                CharacterRenderer.drawSanctuaryProp(
+                    drawScope = this,
+                    loaded = spriteBundle?.fishingRackAtlas,
+                    worldX = worldLayout.fishingRackX,
+                    worldY = worldLayout.fishingRackY,
+                    animName = if (uiState.inventoryState.hasFishingRod) "empty" else "with_rod",
+                    fallbackWidthPx = 48f,
+                    fallbackHeightPx = 64f,
+                    isNestFallback = false,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
+                )
             }
             if (worldLayout.diningX + 96f >= effectiveCamX &&
                 worldLayout.diningX - 96f <= effectiveCamX + visibleWorldW
             ) {
-                val diningAnim = if (schedulePhase == AmbientSchedulePhase.MORNING_MEAL) "meal" else "idle"
+                val diningAnim = if (schedulePhase == AmbientSchedulePhase.MORNING_MEAL ||
+                    simulation.diningFeastController.hasFish
+                ) {
+                    "meal"
+                } else {
+                    "idle"
+                }
+                if (uiState.isNearDining && uiState.inventoryState.heldFishSpecies != null) {
+                    CharacterRenderer.drawPropProximityHighlight(
+                        drawScope = this,
+                        worldX = worldLayout.diningX,
+                        worldY = worldLayout.diningY,
+                        widthWorldPx = 128f,
+                        accentColor = androidx.compose.ui.graphics.Color(0xFF7BF08C),
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
                 CharacterRenderer.drawSanctuaryProp(
                     drawScope = this,
                     loaded = spriteBundle?.npcDiningAtlas,
@@ -2041,6 +2440,16 @@ private fun WorldPlatformerViewport(
                     cameraOriginY = effectiveCamY,
                     worldScale = worldScale,
                     elapsedMs = simulation.elapsedMs
+                )
+                CharacterRenderer.drawPlacedDiningFish(
+                    drawScope = this,
+                    diningFeast = simulation.diningFeastController,
+                    inventoryItems = spriteBundle?.inventoryItems,
+                    diningX = worldLayout.diningX,
+                    diningY = worldLayout.diningY,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale
                 )
             }
 
@@ -2087,24 +2496,18 @@ private fun WorldPlatformerViewport(
                     val charAtlas = spriteBundle.characterForSkin(node.assignedSkin) ?: continue
                     val isHighlighted = node.sessionName == uiState.activeBotSessionName
                     val botAnim = CharacterRenderer.resolveAgentAnimationName(node.status, node.isSessionMissing)
-                    val canUseNormalBot = hdShaderEnabled &&
-                        node.paletteVariant == PaletteVariant.DEFAULT &&
-                        node.status != AgentStatus.ERROR &&
-                        charAtlas.backWearables.isEmpty() &&
-                        charAtlas.frontWearables.isEmpty()
-                    val drewNormalBot = canUseNormalBot && hdShaderPipeline.tryDrawNormalLitSprite(
-                        drawScope = this,
-                        normalCacheKey = charAtlas.atlas.id,
-                        loaded = charAtlas,
-                        worldX = node.pedestalX,
-                        worldY = node.pedestalY,
-                        facingRight = simulation.playerPose.x >= node.pedestalX,
-                        animName = botAnim,
-                        animElapsedMs = simulation.elapsedMs,
-                        torches = worldLayout.torches
+                    val dissolveProgress = simulation.resolveBotSpawnDissolve(
+                        sessionName = node.sessionName,
+                        isSessionMissing = node.isSessionMissing
                     )
-                    if (!drewNormalBot) {
-                        CharacterRenderer.drawCharacter(
+                    val useBotStatusFx = hdShaderEnabled &&
+                        hdShaderPipeline.frameContext.features.botStatusShaders &&
+                        node.paletteVariant == PaletteVariant.DEFAULT &&
+                        charAtlas.backWearables.isEmpty() &&
+                        charAtlas.frontWearables.isEmpty() &&
+                        (node.status == AgentStatus.ERROR || isHighlighted || dissolveProgress < 0.995f)
+                    if (useBotStatusFx) {
+                        hdShaderPipeline.botStatusRenderer.drawBotWithStatusFx(
                             drawScope = this,
                             loaded = charAtlas,
                             worldX = node.pedestalX,
@@ -2117,11 +2520,48 @@ private fun WorldPlatformerViewport(
                             animElapsedMs = simulation.elapsedMs,
                             status = node.status,
                             skin = node.assignedSkin,
-                            paletteVariant = node.paletteVariant,
                             isHighlighted = isHighlighted,
+                            dissolveProgress = dissolveProgress,
                             reduceFlashing = uiState.reduceFlashing,
                             drawShadow = !hdShaderPipeline.frameContext.features.dynamicCastShadows
                         )
+                    } else {
+                        val canUseNormalBot = hdShaderEnabled &&
+                            node.paletteVariant == PaletteVariant.DEFAULT &&
+                            node.status != AgentStatus.ERROR &&
+                            charAtlas.backWearables.isEmpty() &&
+                            charAtlas.frontWearables.isEmpty()
+                        val drewNormalBot = canUseNormalBot && hdShaderPipeline.tryDrawNormalLitSprite(
+                            drawScope = this,
+                            normalCacheKey = charAtlas.atlas.id,
+                            loaded = charAtlas,
+                            worldX = node.pedestalX,
+                            worldY = node.pedestalY,
+                            facingRight = simulation.playerPose.x >= node.pedestalX,
+                            animName = botAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            torches = worldLayout.torches
+                        )
+                        if (!drewNormalBot) {
+                            CharacterRenderer.drawCharacter(
+                                drawScope = this,
+                                loaded = charAtlas,
+                                worldX = node.pedestalX,
+                                worldY = node.pedestalY,
+                                cameraOriginX = effectiveCamX,
+                                cameraOriginY = effectiveCamY,
+                                worldScale = worldScale,
+                                facingRight = simulation.playerPose.x >= node.pedestalX,
+                                animName = botAnim,
+                                animElapsedMs = simulation.elapsedMs,
+                                status = node.status,
+                                skin = node.assignedSkin,
+                                paletteVariant = node.paletteVariant,
+                                isHighlighted = isHighlighted,
+                                reduceFlashing = uiState.reduceFlashing,
+                                drawShadow = !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                            )
+                        }
                     }
                 }
 
@@ -2278,7 +2718,9 @@ private fun WorldPlatformerViewport(
                 }
 
                 // Gambar karakter pemain The 7 Great Sins Devil di lapisan terdepan.
-                val devilAtlas = spriteBundle.characters["devil"]
+                // Otomatis memilih sprite `devil` (Pedang Ganda Default) atau `devil_unarmed` saat memegang Pancingan / Ikan.
+                val devilKey = if (uiState.inventoryState.isHoldingDefaultSwords) "devil" else "devil_unarmed"
+                val devilAtlas = spriteBundle.characters[devilKey] ?: spriteBundle.characters["devil"]
                 if (devilAtlas != null) {
                     val squashX = simulation.computeSquashScaleX()
                     val squashY = simulation.computeSquashScaleY()
@@ -2287,7 +2729,7 @@ private fun WorldPlatformerViewport(
                         devilAtlas.frontWearables.isEmpty() &&
                         hdShaderPipeline.tryDrawNormalLitSprite(
                             drawScope = this,
-                            normalCacheKey = "devil",
+                            normalCacheKey = devilKey,
                             loaded = devilAtlas,
                             worldX = simulation.playerPose.x,
                             worldY = simulation.playerPose.y,
@@ -2317,9 +2759,37 @@ private fun WorldPlatformerViewport(
                             squashScaleX = squashX,
                             squashScaleY = squashY,
                             reduceFlashing = uiState.reduceFlashing,
-                            drawShadow = simulation.playerPose.grounded && !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                            drawShadow = simulation.playerPose.grounded && !simulation.playerBody.inWater && !hdShaderPipeline.frameContext.features.dynamicCastShadows
                         )
                     }
+                    CharacterRenderer.drawHeldItemForDevil(
+                        drawScope = this,
+                        equippedItem = uiState.inventoryState.equippedItem,
+                        inventoryItems = spriteBundle.inventoryItems,
+                        playerX = simulation.playerPose.x,
+                        playerY = simulation.playerPose.y,
+                        facingRight = simulation.playerPose.facingRight,
+                        fishingPhase = simulation.fishingController.phase,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+
+                // Gambar senar pancing, pelampung, tanda `!` sambaran ikan, atau ikan yang melompat ditarik.
+                if (simulation.fishingController.isActive) {
+                    CharacterRenderer.drawFishingLineAndBobber(
+                        drawScope = this,
+                        fishing = simulation.fishingController,
+                        inventoryItems = spriteBundle.inventoryItems,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
                 }
 
                 // Gambar bat_bot di atas mahkota Devil saat sedang bertengger manja.
@@ -2347,6 +2817,42 @@ private fun WorldPlatformerViewport(
                         )
                     }
                 }
+            }
+
+            // Lapisan depan shader air Danau Bumi (translucent di atas kaki pemain yang berenang & pelampung pancing).
+            lakeWaterRenderer.drawLakeWaterFront(
+                drawScope = this,
+                world = worldLayout,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale,
+                daySeconds = currentDaySeconds,
+                elapsedMs = simulation.elapsedMs,
+                isFrozen = isWinterNow,
+                reduceFlashing = uiState.reduceFlashing,
+                rippleWorldX = simulation.fishingController.lastRippleWorldX,
+                rippleAgeSec = simulation.fishingController.lastRippleAgeSec,
+                hdShaderLevel = uiState.effectiveHdShaderLevel,
+                playerWorldX = simulation.playerPose.x,
+                playerWorldY = simulation.playerPose.y,
+                playerInWater = simulation.playerBody.inWater
+            )
+            if (!isWinterNow && uiState.effectiveHdShaderLevel.isUltraOrHigher) {
+                lakeWaterRenderer.drawLakeSurfaceReflections(
+                    drawScope = this,
+                    world = worldLayout,
+                    spriteBundle = spriteBundle,
+                    playerPose = simulation.playerPose,
+                    playerInWater = simulation.playerBody.inWater,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing,
+                    hdShaderLevel = uiState.effectiveHdShaderLevel
+                )
             }
 
             // Gambar lapisan depan atap sirap kayu & tiang dinding samping gubuk Sarang NPC di depan karakter
@@ -2482,6 +2988,25 @@ private fun WorldPlatformerViewport(
                     warmthLevel = simulation.playerWarmthLevel
                 )
             }
+            val caughtPopupFish = simulation.fishingController.catchPopupFish
+            if (caughtPopupFish != null && !simulation.livingInteraction.isPlayerGrabbed) {
+                val popupLayout = fishPopupLayouts[caughtPopupFish]
+                if (popupLayout != null) {
+                    CharacterRenderer.drawFishCatchPopup(
+                        drawScope = this,
+                        fish = caughtPopupFish,
+                        remainingSec = simulation.fishingController.catchPopupRemainingSec,
+                        labelLayout = popupLayout,
+                        inventoryItems = spriteBundle?.inventoryItems,
+                        worldX = simulation.playerPose.x,
+                        worldY = simulation.playerPose.y,
+                        spriteHeadHeightWorldPx = headClearanceWorldPx,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale
+                    )
+                }
+            }
         }
 
         if (useMaxRenderEffectLayers) {
@@ -2540,7 +3065,11 @@ private fun WorldPlatformerViewport(
                     isPlayerAtDoor = uiState.isPlayerAtDoor,
                     cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
                     isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
-                    hearthWarmthLevel = simulation.playerWarmthLevel
+                    hearthWarmthLevel = simulation.playerWarmthLevel,
+                    isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    weatherRainIntensity = simulation.weatherController.rainIntensity,
+                    weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity
                 )
 
                 ParallaxBackgroundRenderer.draw(
@@ -2601,7 +3130,11 @@ private fun WorldPlatformerViewport(
                                 isPlayerAtDoor = uiState.isPlayerAtDoor,
                                 cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
                                 isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
-                                hearthWarmthLevel = simulation.playerWarmthLevel
+                                hearthWarmthLevel = simulation.playerWarmthLevel,
+                                isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
+                                isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                                weatherRainIntensity = simulation.weatherController.rainIntensity,
+                                weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity
                             )
                             renderEffect = hdShaderPipeline.buildWorldChainRenderEffect(
                                 weather = simulation.weatherController,
@@ -2717,7 +3250,11 @@ private fun WorldPlatformerViewport(
                     isPlayerAtDoor = uiState.isPlayerAtDoor,
                     cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
                     isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
-                    hearthWarmthLevel = simulation.playerWarmthLevel
+                    hearthWarmthLevel = simulation.playerWarmthLevel,
+                    isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    weatherRainIntensity = simulation.weatherController.rainIntensity,
+                    weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity
                 )
 
                 ParallaxBackgroundRenderer.draw(

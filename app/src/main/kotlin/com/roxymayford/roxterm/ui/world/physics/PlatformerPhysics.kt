@@ -60,7 +60,11 @@ class PlayerBody(
     var justJumped: Boolean = false,
     var justDoubleJumped: Boolean = false,
     var landedSpeed: Float = 0f,
-    var animName: String = "idle"
+    var animName: String = "idle",
+    var inWater: Boolean = false,
+    var onIce: Boolean = false,
+    var justEnteredWater: Boolean = false,
+    var justExitedWater: Boolean = false
 ) {
     /** Mengatur ulang posisi dan timer tubuh (misalnya saat respawn atau teleport). */
     fun reset(x: Float, y: Float) {
@@ -81,6 +85,10 @@ class PlayerBody(
         justDoubleJumped = false
         landedSpeed = 0f
         animName = "idle"
+        inWater = false
+        onIce = false
+        justEnteredWater = false
+        justExitedWater = false
     }
 
     companion object {
@@ -100,15 +108,28 @@ object PlatformerPhysics {
     private const val ONE_WAY_SNAP_TOLERANCE_PX = 2f
     private const val LAND_ANIM_TICKS = 13
 
+    private const val WATER_RUN_SPEED_MULT = 0.64f
+    private const val WATER_GRAVITY_MULT = 0.16f
+    private const val WATER_MAX_FALL_SPEED = 88f
+    private const val WATER_SWIM_IMPULSE = -255f
+    private const val WATER_HOLD_SWIM_SPEED = -155f
+    private const val WATER_SURFACE_JUMP_MULT = 0.92f
+    private const val ICE_DECEL_MULT = 0.34f
+    private const val ICE_ACCEL_MULT = 0.72f
+
     /**
      * Memajukan simulasi [body] sebanyak satu langkah fisika (`dt` bawaan `1/60 s`).
+     * Saat [isWaterFrozen] bernilai `true` (musim Salju), permukaan danau [TileType.WATER]
+     * membeku menjadi es padat yang licin halus dan aman diinjak; jika pemain sedang berenang
+     * saat transisi beku terjadi, pemain otomatis terangkat aman ke atas permukaan es.
      */
     fun step(
         body: PlayerBody,
         input: InputState,
         tileMap: TileMap,
         tuning: PlatformerTuning = PlatformerTuning(),
-        dt: Float = tuning.fixedDt
+        dt: Float = tuning.fixedDt,
+        isWaterFrozen: Boolean = false
     ) {
         if (dt <= 0f) return
 
@@ -116,7 +137,31 @@ object PlatformerPhysics {
         body.justLanded = false
         body.justJumped = false
         body.justDoubleJumped = false
+        body.justEnteredWater = false
+        body.justExitedWater = false
         body.landedSpeed = 0f
+
+        // Pengaman anti-terjebak: bila danau membeku saat pemain berada di dalam air, angkat langsung ke permukaan es.
+        if (isWaterFrozen && liftOutOfFrozenLakeIfSubmerged(body, tileMap, tuning)) {
+            body.inWater = false
+            body.onIce = true
+            body.grounded = true
+            body.vy = 0f
+            body.lastGroundTick = body.tick
+            body.airJumpsRemaining = tuning.maxAirJumps
+        }
+
+        val wasInWater = body.inWater
+        val nowInWater = !isWaterFrozen && isBodyInLiquid(body, tileMap, tuning)
+        body.inWater = nowInWater
+        body.justEnteredWater = !wasInWater && nowInWater
+        body.justExitedWater = wasInWater && !nowInWater
+        if (nowInWater) {
+            body.airJumpsRemaining = tuning.maxAirJumps
+            body.onIce = false
+        } else {
+            body.onIce = isWaterFrozen && body.grounded && isStandingOnFrozenIce(body, tileMap, tuning)
+        }
 
         if (body.landTimerTicks > 0) {
             body.landTimerTicks -= 1
@@ -139,7 +184,7 @@ object PlatformerPhysics {
 
         // Turun melewati platform satu arah bila menekan `down` di atas one-way (bukan solid).
         var triggeredDropThrough = false
-        if (input.down && body.grounded && isStandingOnlyOnOneWay(body, tileMap, tuning)) {
+        if (input.down && body.grounded && isStandingOnlyOnOneWay(body, tileMap, tuning, isWaterFrozen)) {
             body.dropThroughTicksRemaining = tuning.dropThroughTicks
             body.grounded = false
             body.lastGroundTick = PlayerBody.NEVER_TICK
@@ -152,46 +197,65 @@ object PlatformerPhysics {
             body.lastPressTick = body.tick
         }
 
-        val withinBuffer = (body.tick - body.lastPressTick) <= tuning.jumpBufferTicks
-        val withinCoyote = (body.tick - body.lastGroundTick) <= tuning.coyoteTicks
-        if (!triggeredDropThrough && withinBuffer && withinCoyote) {
-            body.vy = tuning.jumpVelocity
-            body.grounded = false
-            body.lastPressTick = PlayerBody.NEVER_TICK
-            body.lastGroundTick = PlayerBody.NEVER_TICK
-            body.justJumped = true
-            body.landTimerTicks = 0
-            if (!input.jumpHeld) {
-                body.vy *= tuning.jumpCutMultiplier
+        if (nowInWater) {
+            // Fisika renang ringan & lompatan keluar permukaan air ke tepi daratan.
+            val nearSurface = isNearWaterSurface(body, tileMap)
+            if (jumpPressedThisTick) {
+                body.vy = if (nearSurface) {
+                    tuning.jumpVelocity * WATER_SURFACE_JUMP_MULT
+                } else {
+                    WATER_SWIM_IMPULSE
+                }
+                body.grounded = false
+                body.lastPressTick = PlayerBody.NEVER_TICK
+                body.justJumped = true
+                body.landTimerTicks = 0
+            } else if (input.jumpHeld && body.vy > WATER_HOLD_SWIM_SPEED) {
+                body.vy = moveToward(body.vy, WATER_HOLD_SWIM_SPEED, 720f * dt)
             }
-        } else if (
-            !triggeredDropThrough &&
-            jumpPressedThisTick &&
-            !body.grounded &&
-            !withinCoyote &&
-            body.airJumpsRemaining > 0
-        ) {
-            // Double jump di udara melalui kepakan sayap tanpa memengaruhi lompatan coyote pertama.
-            body.airJumpsRemaining -= 1
-            body.vy = tuning.doubleJumpVelocity
-            body.grounded = false
-            body.lastPressTick = PlayerBody.NEVER_TICK
-            body.lastGroundTick = PlayerBody.NEVER_TICK
-            body.justDoubleJumped = true
-            body.landTimerTicks = 0
-            if (!input.jumpHeld) {
+        } else {
+            val withinBuffer = (body.tick - body.lastPressTick) <= tuning.jumpBufferTicks
+            val withinCoyote = (body.tick - body.lastGroundTick) <= tuning.coyoteTicks
+            if (!triggeredDropThrough && withinBuffer && withinCoyote) {
+                body.vy = tuning.jumpVelocity
+                body.grounded = false
+                body.lastPressTick = PlayerBody.NEVER_TICK
+                body.lastGroundTick = PlayerBody.NEVER_TICK
+                body.justJumped = true
+                body.landTimerTicks = 0
+                if (!input.jumpHeld) {
+                    body.vy *= tuning.jumpCutMultiplier
+                }
+            } else if (
+                !triggeredDropThrough &&
+                jumpPressedThisTick &&
+                !body.grounded &&
+                !withinCoyote &&
+                body.airJumpsRemaining > 0
+            ) {
+                // Double jump di udara melalui kepakan sayap tanpa memengaruhi lompatan coyote pertama.
+                body.airJumpsRemaining -= 1
+                body.vy = tuning.doubleJumpVelocity
+                body.grounded = false
+                body.lastPressTick = PlayerBody.NEVER_TICK
+                body.lastGroundTick = PlayerBody.NEVER_TICK
+                body.justDoubleJumped = true
+                body.landTimerTicks = 0
+                if (!input.jumpHeld) {
+                    body.vy *= tuning.jumpCutMultiplier
+                }
+            }
+
+            if (jumpReleasedThisTick && body.vy < 0f) {
                 body.vy *= tuning.jumpCutMultiplier
             }
         }
 
-        if (jumpReleasedThisTick && body.vy < 0f) {
-            body.vy *= tuning.jumpCutMultiplier
-        }
-
-        // Akselerasi horizontal (kontrol udara 0.65x akselerasi tanah).
+        // Akselerasi horizontal (kontrol udara 0.65x akselerasi tanah, air 0.64x kecepatan, es meluncur halus).
+        val effectiveRunSpeed = if (nowInWater) tuning.runSpeed * WATER_RUN_SPEED_MULT else tuning.runSpeed
         val targetVx = when {
-            input.left && !input.right -> -tuning.runSpeed
-            input.right && !input.left -> tuning.runSpeed
+            input.left && !input.right -> -effectiveRunSpeed
+            input.right && !input.left -> effectiveRunSpeed
             else -> 0f
         }
         if (targetVx > 0f) {
@@ -200,32 +264,56 @@ object PlatformerPhysics {
             body.facingRight = false
         }
         val accel = if (targetVx != 0f) {
-            if (body.grounded) tuning.groundAccel else tuning.airAccel
+            when {
+                nowInWater -> tuning.airAccel * 0.85f
+                body.onIce -> tuning.groundAccel * ICE_ACCEL_MULT
+                body.grounded -> tuning.groundAccel
+                else -> tuning.airAccel
+            }
         } else {
-            if (body.grounded) tuning.groundDecel else tuning.airDecel
+            when {
+                nowInWater -> tuning.airDecel * 0.75f
+                body.onIce -> tuning.groundDecel * ICE_DECEL_MULT
+                body.grounded -> tuning.groundDecel
+                else -> tuning.airDecel
+            }
         }
         body.vx = moveToward(body.vx, targetVx, accel * dt)
 
-        // Gravitasi asimetris + apex hang saat mendekati puncak lompatan.
-        var gravity = if (body.vy > 0f) tuning.fallGravity else tuning.riseGravity
-        if (!body.grounded && input.jumpHeld && abs(body.vy) < tuning.apexThreshold) {
+        // Gravitasi asimetris + apex hang saat mendekati puncak lompatan (atau daya apung di dalam air).
+        val effectiveMaxFall = if (nowInWater) WATER_MAX_FALL_SPEED else tuning.maxFallSpeed
+        var gravity = if (nowInWater) {
+            tuning.fallGravity * WATER_GRAVITY_MULT
+        } else if (body.vy > 0f) {
+            tuning.fallGravity
+        } else {
+            tuning.riseGravity
+        }
+        if (!nowInWater && !body.grounded && input.jumpHeld && abs(body.vy) < tuning.apexThreshold) {
             gravity *= tuning.apexHangGravityMult
         }
 
         // Integrator half-step (paruh pertama sebelum perpindahan posisi).
-        body.vy = minOf(body.vy + 0.5f * gravity * dt, tuning.maxFallSpeed)
+        body.vy = minOf(body.vy + 0.5f * gravity * dt, effectiveMaxFall)
 
         // Resolusi tumbukan terpisah: sumbu X dahulu, kemudian sumbu Y.
-        moveHorizontalAndResolve(body, tileMap, dt, tuning)
-        val stoppedVertically = moveVerticalAndResolve(body, tileMap, dt, tuning)
+        moveHorizontalAndResolve(body, tileMap, dt, tuning, isWaterFrozen)
+        val stoppedVertically = moveVerticalAndResolve(body, tileMap, dt, tuning, isWaterFrozen)
 
         // Paruh kedua gravitasi hanya jika tidak terhenti oleh lantai atau langit-langit.
         if (!stoppedVertically) {
-            body.vy = minOf(body.vy + 0.5f * gravity * dt, tuning.maxFallSpeed)
+            body.vy = minOf(body.vy + 0.5f * gravity * dt, effectiveMaxFall)
         }
 
+        // Perbarui status es sesudah posisi selesai terselesaikan.
+        body.onIce = isWaterFrozen && body.grounded && isStandingOnFrozenIce(body, tileMap, tuning)
+
         // Konsumsi jump buffer tepat pada tick pendaratan agar lompatan instan tanpa jeda 1 frame.
-        if (body.justLanded && !triggeredDropThrough && (body.tick - body.lastPressTick) <= tuning.jumpBufferTicks) {
+        if (!nowInWater &&
+            body.justLanded &&
+            !triggeredDropThrough &&
+            (body.tick - body.lastPressTick) <= tuning.jumpBufferTicks
+        ) {
             body.vy = tuning.jumpVelocity
             body.grounded = false
             body.lastPressTick = PlayerBody.NEVER_TICK
@@ -251,7 +339,8 @@ object PlatformerPhysics {
         body: PlayerBody,
         tileMap: TileMap,
         dt: Float,
-        tuning: PlatformerTuning
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean
     ) {
         val totalDx = body.vx * dt
         if (abs(totalDx) <= EPS) return
@@ -282,14 +371,14 @@ object PlatformerPhysics {
 
             if (stepDx > 0f) {
                 val col = floor((candidateX + halfW - EPS) / tileSize).toInt()
-                if (hasSolidVerticalSpan(tileMap, col, rowStart, rowEnd)) {
+                if (hasSolidVerticalSpan(tileMap, col, rowStart, rowEnd, isWaterFrozen)) {
                     body.posX = col * tileSize - halfW
                     body.vx = 0f
                     return
                 }
             } else {
                 val col = floor((candidateX - halfW + EPS) / tileSize).toInt()
-                if (hasSolidVerticalSpan(tileMap, col, rowStart, rowEnd)) {
+                if (hasSolidVerticalSpan(tileMap, col, rowStart, rowEnd, isWaterFrozen)) {
                     body.posX = (col + 1) * tileSize + halfW
                     body.vx = 0f
                     return
@@ -303,7 +392,8 @@ object PlatformerPhysics {
         body: PlayerBody,
         tileMap: TileMap,
         dt: Float,
-        tuning: PlatformerTuning
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean
     ): Boolean {
         val totalDy = body.vy * dt
         val tileSize = tileMap.tileSize.toFloat()
@@ -337,7 +427,7 @@ object PlatformerPhysics {
                 val startRow = floor(prevBottom / tileSize).toInt()
                 val endRow = floor((nextBottom - EPS) / tileSize).toInt()
                 for (row in startRow..endRow) {
-                    if (hasSolidHorizontalSpan(tileMap, colStart, colEnd, row)) {
+                    if (hasSolidHorizontalSpan(tileMap, colStart, colEnd, row, isWaterFrozen)) {
                         val tileTop = row * tileSize
                         val impact = body.vy
                         body.posY = tileTop
@@ -394,13 +484,14 @@ object PlatformerPhysics {
                 val colEnd = floor((body.posX + halfW - EPS) / tileSize).toInt()
                 val topRow = floor((nextTop + EPS) / tileSize).toInt()
 
-                if (hasSolidHorizontalSpan(tileMap, colStart, colEnd, topRow)) {
+                if (hasSolidHorizontalSpan(tileMap, colStart, colEnd, topRow, isWaterFrozen)) {
                     val nudged = tryCeilingCornerCorrection(
                         body = body,
                         tileMap = tileMap,
                         nextTop = nextTop,
                         topRow = topRow,
-                        tuning = tuning
+                        tuning = tuning,
+                        isWaterFrozen = isWaterFrozen
                     )
                     if (nudged) {
                         body.posY = nextTop + tuning.bodyHeight
@@ -422,7 +513,8 @@ object PlatformerPhysics {
         tileMap: TileMap,
         nextTop: Float,
         topRow: Int,
-        tuning: PlatformerTuning
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean
     ): Boolean {
         val maxOffset = tuning.cornerCorrectionPx.toInt()
         if (maxOffset <= 0) return false
@@ -438,8 +530,8 @@ object PlatformerPhysics {
                 val candX = (body.posX + side * offset).coerceIn(minX, maxX)
                 val colStart = floor((candX - halfW + EPS) / tileSize).toInt()
                 val colEnd = floor((candX + halfW - EPS) / tileSize).toInt()
-                if (!hasSolidHorizontalSpan(tileMap, colStart, colEnd, topRow) &&
-                    !overlapsAnySolidBox(tileMap, candX, nextBottom, tuning)
+                if (!hasSolidHorizontalSpan(tileMap, colStart, colEnd, topRow, isWaterFrozen) &&
+                    !overlapsAnySolidBox(tileMap, candX, nextBottom, tuning, isWaterFrozen)
                 ) {
                     body.posX = candX
                     return true
@@ -453,7 +545,8 @@ object PlatformerPhysics {
         tileMap: TileMap,
         centerX: Float,
         bottomY: Float,
-        tuning: PlatformerTuning
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean
     ): Boolean {
         val tileSize = tileMap.tileSize.toFloat()
         val halfW = tuning.bodyWidth * 0.5f
@@ -462,7 +555,7 @@ object PlatformerPhysics {
         val rowStart = floor((bottomY - tuning.bodyHeight + EPS) / tileSize).toInt()
         val rowEnd = floor((bottomY - EPS) / tileSize).toInt()
         for (row in rowStart..rowEnd) {
-            if (hasSolidHorizontalSpan(tileMap, colStart, colEnd, row)) {
+            if (hasSolidHorizontalSpan(tileMap, colStart, colEnd, row, isWaterFrozen)) {
                 return true
             }
         }
@@ -472,7 +565,8 @@ object PlatformerPhysics {
     private fun isStandingOnlyOnOneWay(
         body: PlayerBody,
         tileMap: TileMap,
-        tuning: PlatformerTuning
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean
     ): Boolean {
         val tileSize = tileMap.tileSize.toFloat()
         val halfW = tuning.bodyWidth * 0.5f
@@ -481,22 +575,114 @@ object PlatformerPhysics {
         val rowBelow = floor((body.posY + 1f) / tileSize).toInt()
         var foundOneWay = false
         for (col in colStart..colEnd) {
-            if (tileMap.isSolid(col, rowBelow)) return false
+            if (tileMap.isSolid(col, rowBelow, isWaterFrozen)) return false
             if (tileMap.isOneWay(col, rowBelow)) foundOneWay = true
         }
         return foundOneWay
     }
 
-    private fun hasSolidVerticalSpan(tileMap: TileMap, col: Int, rowStart: Int, rowEnd: Int): Boolean {
-        for (row in rowStart..rowEnd) {
-            if (tileMap.isSolid(col, row)) return true
+    private fun isBodyInLiquid(
+        body: PlayerBody,
+        tileMap: TileMap,
+        tuning: PlatformerTuning
+    ): Boolean {
+        val tileSize = tileMap.tileSize.toFloat()
+        val sampleCol = floor(body.posX / tileSize).toInt()
+        val footRow = floor((body.posY - 4f) / tileSize).toInt()
+        val midRow = floor((body.posY - tuning.bodyHeight * 0.45f) / tileSize).toInt()
+        return tileMap.isLiquid(sampleCol, footRow) || tileMap.isLiquid(sampleCol, midRow)
+    }
+
+    private fun isNearWaterSurface(body: PlayerBody, tileMap: TileMap): Boolean {
+        val tileSize = tileMap.tileSize.toFloat()
+        val sampleCol = floor(body.posX / tileSize).toInt()
+        val headRow = floor((body.posY - 26f) / tileSize).toInt()
+        val chestRow = floor((body.posY - 18f) / tileSize).toInt()
+        return !tileMap.isLiquid(sampleCol, headRow) || !tileMap.isLiquid(sampleCol, chestRow)
+    }
+
+    private fun isStandingOnFrozenIce(
+        body: PlayerBody,
+        tileMap: TileMap,
+        tuning: PlatformerTuning
+    ): Boolean {
+        val tileSize = tileMap.tileSize.toFloat()
+        val halfW = tuning.bodyWidth * 0.5f
+        val colStart = floor((body.posX - halfW + EPS) / tileSize).toInt()
+        val colEnd = floor((body.posX + halfW - EPS) / tileSize).toInt()
+        val rowBelow = floor((body.posY + 1f) / tileSize).toInt()
+        for (col in colStart..colEnd) {
+            if (tileMap.isFrozenWaterSurface(col, rowBelow, isWaterFrozen = true)) {
+                return true
+            }
         }
         return false
     }
 
-    private fun hasSolidHorizontalSpan(tileMap: TileMap, colStart: Int, colEnd: Int, row: Int): Boolean {
+    private fun liftOutOfFrozenLakeIfSubmerged(
+        body: PlayerBody,
+        tileMap: TileMap,
+        tuning: PlatformerTuning
+    ): Boolean {
+        val tileSize = tileMap.tileSize.toFloat()
+        val halfW = tuning.bodyWidth * 0.5f
+        val colStart = floor((body.posX - halfW + EPS) / tileSize).toInt()
+        val colEnd = floor((body.posX + halfW - EPS) / tileSize).toInt()
+        val rowStart = floor((body.posY - tuning.bodyHeight + EPS) / tileSize).toInt()
+        val rowEnd = floor((body.posY - EPS) / tileSize).toInt()
+        var foundLiquid = false
+        for (row in rowStart..rowEnd) {
+            for (col in colStart..colEnd) {
+                if (tileMap.isLiquid(col, row)) {
+                    foundLiquid = true
+                    break
+                }
+            }
+            if (foundLiquid) break
+        }
+        if (!foundLiquid) return false
+
+        // Cari baris permukaan air tertinggi pada rentang kolom pemain agar tubuh terangkat rapi ke atas es.
+        var surfaceRow = tileMap.height
         for (col in colStart..colEnd) {
-            if (tileMap.isSolid(col, row)) return true
+            for (r in 0 until tileMap.height) {
+                if (tileMap.isLiquid(col, r)) {
+                    if (r < surfaceRow) {
+                        surfaceRow = r
+                    }
+                    break
+                }
+            }
+        }
+        if (surfaceRow >= tileMap.height) {
+            surfaceRow = RealmLayout.GROUND_SURFACE_ROW
+        }
+        body.posY = surfaceRow * tileSize
+        return true
+    }
+
+    private fun hasSolidVerticalSpan(
+        tileMap: TileMap,
+        col: Int,
+        rowStart: Int,
+        rowEnd: Int,
+        isWaterFrozen: Boolean
+    ): Boolean {
+        for (row in rowStart..rowEnd) {
+            if (tileMap.isSolid(col, row, isWaterFrozen)) return true
+        }
+        return false
+    }
+
+    private fun hasSolidHorizontalSpan(
+        tileMap: TileMap,
+        colStart: Int,
+        colEnd: Int,
+        row: Int,
+        isWaterFrozen: Boolean
+    ): Boolean {
+        for (col in colStart..colEnd) {
+            if (tileMap.isSolid(col, row, isWaterFrozen)) return true
         }
         return false
     }

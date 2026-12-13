@@ -69,12 +69,15 @@ class CanvasFallbackBackend {
 
     private val vignetteBitmap: ImageBitmap = buildVignetteBitmap()
     private val godRayFanBitmap: ImageBitmap = buildGodRayFanBitmap()
-    private val hellHazeBitmap: ImageBitmap = buildHorizontalHazeBitmap(rgb = 0xFF5428)
-    private val earthWarmHazeBitmap: ImageBitmap = buildHorizontalHazeBitmap(rgb = 0xFFB068)
-    private val earthCoolHazeBitmap: ImageBitmap = buildHorizontalHazeBitmap(rgb = 0x4B6CC4)
-    private val heavenHazeBitmap: ImageBitmap = buildHorizontalHazeBitmap(rgb = 0xFFF1C6)
+    private val hellHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x521721, seed = 11)
+    private val hellEmberHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFF6622, seed = 23)
+    private val earthWarmHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFFB068, seed = 37)
+    private val earthCoolHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x4B6CC4, seed = 53)
+    private val heavenHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFFF1C6, seed = 71)
+    private val lensDropDayColor = Color(0xFFD2F0FF)
+    private val lensDropNightColor = Color(0xFF94C2FA)
 
-    /** Menggambar kabut jarak jauh parallax (*atmospheric depth haze*) di antara langit dan tile depan. */
+    /** Menggambar kabut volumetrik berlapis parallax (*volumetric parallax fog*) untuk API 29–32 & fallback. */
     fun drawAtmosphericHaze(drawScope: DrawScope, ctx: HdFrameContext) {
         val viewportW = ctx.viewportW
         val viewportH = ctx.viewportH
@@ -82,44 +85,191 @@ class CanvasFallbackBackend {
 
         val hellEnd = ctx.hellSeamScreenX.coerceIn(0f, viewportW)
         val earthEnd = ctx.heavenSeamScreenX.coerceIn(hellEnd, viewportW)
-        val pulse = 0.92f + 0.08f * ctx.pulseWave(periodMs = 6_400f)
+        val isExtremeOrMax = ctx.features.effectiveLevel.isExtremeOrMax
+        val layerCount = ctx.features.volumetricFogLayers.coerceIn(1, 3)
 
         if (hellEnd > 1f) {
-            drawHazeSpan(
+            val hellDensity = VolumetricFogMath.computeHellFogDensity(isExtremeOrMax)
+            drawParallaxFogZoneLayers(
                 drawScope = drawScope,
+                ctx = ctx,
                 bitmap = hellHazeBitmap,
                 leftPx = 0f,
                 rightPx = hellEnd,
-                viewportH = viewportH,
-                alpha = (0.24f * pulse).coerceIn(0f, 0.30f)
+                baseAlpha = hellDensity,
+                layerCount = layerCount,
+                blendMode = BlendMode.SrcOver
+            )
+            // Lapisan underglow bara hangat di Neraka bagian bawah.
+            drawParallaxFogZoneLayers(
+                drawScope = drawScope,
+                ctx = ctx,
+                bitmap = hellEmberHazeBitmap,
+                leftPx = 0f,
+                rightPx = hellEnd,
+                baseAlpha = (hellDensity * 0.48f).coerceIn(0f, 0.16f),
+                layerCount = 1,
+                blendMode = BlendMode.Plus
             )
         }
         if (earthEnd > hellEnd + 1f) {
             val useWarm = ctx.sunsetFactor >= 0.15f || ctx.dawnFactor >= 0.15f
             val earthBitmap = if (useWarm) earthWarmHazeBitmap else earthCoolHazeBitmap
-            val baseAlpha = when {
-                ctx.sunsetFactor > 0.1f -> 0.14f + ctx.sunsetFactor * 0.12f
-                ctx.dawnFactor > 0.1f -> 0.13f + ctx.dawnFactor * 0.11f
-                ctx.nightFactor > 0.2f -> 0.12f + ctx.nightFactor * 0.08f
-                else -> 0.08f
-            }
-            drawHazeSpan(
+            val earthDensity = VolumetricFogMath.computeEarthFogDensity(
+                dawnFactor = ctx.dawnFactor,
+                sunsetFactor = ctx.sunsetFactor,
+                nightFactor = ctx.nightFactor,
+                rainIntensity = ctx.weatherRainIntensity,
+                dawnFogIntensity = ctx.weatherDawnFogIntensity,
+                isExtremeOrMax = isExtremeOrMax
+            )
+            drawParallaxFogZoneLayers(
                 drawScope = drawScope,
+                ctx = ctx,
                 bitmap = earthBitmap,
                 leftPx = hellEnd,
                 rightPx = earthEnd,
-                viewportH = viewportH,
-                alpha = (baseAlpha * pulse).coerceIn(0f, 0.28f)
+                baseAlpha = earthDensity,
+                layerCount = layerCount,
+                blendMode = BlendMode.SrcOver
             )
         }
         if (viewportW > earthEnd + 1f) {
-            drawHazeSpan(
+            val heavenDensity = VolumetricFogMath.computeHeavenFogDensity(isExtremeOrMax)
+            drawParallaxFogZoneLayers(
                 drawScope = drawScope,
+                ctx = ctx,
                 bitmap = heavenHazeBitmap,
                 leftPx = earthEnd,
                 rightPx = viewportW,
-                viewportH = viewportH,
-                alpha = (0.22f * pulse).coerceIn(0f, 0.28f)
+                baseAlpha = heavenDensity,
+                layerCount = layerCount,
+                blendMode = BlendMode.SrcOver
+            )
+        }
+    }
+
+    /** Menggambar kabut lantai rendah foreground (1.12x parallax) untuk API 29–32 & fallback. */
+    fun drawForegroundVolumetricMist(drawScope: DrawScope, ctx: HdFrameContext) {
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return
+
+        val hellEnd = ctx.hellSeamScreenX.coerceIn(0f, viewportW)
+        val earthEnd = ctx.heavenSeamScreenX.coerceIn(hellEnd, viewportW)
+        val topPx = (ctx.groundSurfaceScreenY - 78f * ctx.worldScale).coerceIn(0f, viewportH)
+        val bottomPx = (ctx.groundSurfaceScreenY + 26f * ctx.worldScale).coerceIn(topPx, viewportH)
+        val heightPx = (bottomPx - topPx).roundToInt()
+        if (heightPx <= 2) return
+
+        if (hellEnd > 1f) {
+            val hellMistAlpha = VolumetricFogMath.computeForegroundMistDensity(
+                zone = WorldZone.HELL,
+                dawnFactor = ctx.dawnFactor,
+                nightFactor = ctx.nightFactor,
+                rainIntensity = ctx.weatherRainIntensity,
+                dawnFogIntensity = ctx.weatherDawnFogIntensity
+            )
+            drawTiledFogSpan(
+                drawScope = drawScope,
+                ctx = ctx,
+                bitmap = hellEmberHazeBitmap,
+                leftPx = 0f,
+                rightPx = hellEnd,
+                topPx = topPx.roundToInt(),
+                heightPx = heightPx,
+                parallaxFactor = VolumetricFogMath.PARALLAX_FOREGROUND,
+                driftSpeedWorldPerSec = 13.5f,
+                alpha = hellMistAlpha * 0.85f,
+                blendMode = BlendMode.Plus
+            )
+        }
+        if (earthEnd > hellEnd + 1f) {
+            val useWarm = ctx.sunsetFactor >= 0.15f || ctx.dawnFactor >= 0.15f
+            val earthBitmap = if (useWarm) earthWarmHazeBitmap else earthCoolHazeBitmap
+            val earthMistAlpha = VolumetricFogMath.computeForegroundMistDensity(
+                zone = WorldZone.EARTH,
+                dawnFactor = ctx.dawnFactor,
+                nightFactor = ctx.nightFactor,
+                rainIntensity = ctx.weatherRainIntensity,
+                dawnFogIntensity = ctx.weatherDawnFogIntensity
+            )
+            drawTiledFogSpan(
+                drawScope = drawScope,
+                ctx = ctx,
+                bitmap = earthBitmap,
+                leftPx = hellEnd,
+                rightPx = earthEnd,
+                topPx = topPx.roundToInt(),
+                heightPx = heightPx,
+                parallaxFactor = VolumetricFogMath.PARALLAX_FOREGROUND,
+                driftSpeedWorldPerSec = 13.5f,
+                alpha = earthMistAlpha,
+                blendMode = BlendMode.SrcOver
+            )
+        }
+        if (viewportW > earthEnd + 1f) {
+            val heavenMistAlpha = VolumetricFogMath.computeForegroundMistDensity(
+                zone = WorldZone.HEAVEN,
+                dawnFactor = ctx.dawnFactor,
+                nightFactor = ctx.nightFactor,
+                rainIntensity = ctx.weatherRainIntensity,
+                dawnFogIntensity = ctx.weatherDawnFogIntensity
+            )
+            drawTiledFogSpan(
+                drawScope = drawScope,
+                ctx = ctx,
+                bitmap = heavenHazeBitmap,
+                leftPx = earthEnd,
+                rightPx = viewportW,
+                topPx = topPx.roundToInt(),
+                heightPx = heightPx,
+                parallaxFactor = VolumetricFogMath.PARALLAX_FOREGROUND,
+                driftSpeedWorldPerSec = 11.5f,
+                alpha = heavenMistAlpha,
+                blendMode = BlendMode.SrcOver
+            )
+        }
+    }
+
+    /** Fallback API 29–32: menggambar 12 tetesan hujan pada bingkai tepi lensa kamera (0 alokasi). */
+    fun drawLensRaindrops(drawScope: DrawScope, ctx: HdFrameContext) {
+        val rain = ctx.weatherRainIntensity
+        if (rain <= 0.08f) return
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return
+
+        val timeSec = if (ctx.features.allowPulsingEffects) (ctx.elapsedMs % 600_000L) / 1000f else 0f
+        val dropCol = if (ctx.nightFactor > 0.45f) lensDropNightColor else lensDropDayColor
+        val baseAlpha = (rain * 0.28f).coerceIn(0f, 0.30f)
+
+        for (i in 0 until 12) {
+            val isLeft = (i and 1) == 0
+            val bandX = if (isLeft) {
+                0.03f + ((i * 37) % 13) * 0.011f
+            } else {
+                0.83f + ((i * 29) % 13) * 0.011f
+            }
+            val speed = 0.06f + (i % 4) * 0.025f
+            val fracY = ((i * 0.19f + timeSec * speed) % 0.88f) + 0.05f
+            val cx = viewportW * bandX
+            val cy = viewportH * fracY
+            val radX = 3.2f + (i % 3) * 1.4f
+            val radY = radX * 1.45f
+
+            drawScope.drawOval(
+                color = dropCol,
+                topLeft = Offset(cx - radX, cy - radY),
+                size = Size(radX * 2f, radY * 2f),
+                alpha = baseAlpha
+            )
+            drawScope.drawRect(
+                color = Color.White,
+                topLeft = Offset(cx - radX * 0.45f, cy - radY * 0.52f),
+                size = Size(radX * 0.55f, radX * 0.55f),
+                alpha = (baseAlpha * 1.25f).coerceIn(0f, 0.36f),
+                blendMode = BlendMode.Plus
             )
         }
     }
@@ -225,28 +375,98 @@ class CanvasFallbackBackend {
         }
     }
 
-    private fun drawHazeSpan(
+    private fun drawParallaxFogZoneLayers(
         drawScope: DrawScope,
+        ctx: HdFrameContext,
         bitmap: ImageBitmap,
         leftPx: Float,
         rightPx: Float,
-        viewportH: Float,
-        alpha: Float
+        baseAlpha: Float,
+        layerCount: Int,
+        blendMode: BlendMode
     ) {
-        if (rightPx <= leftPx + 1f || alpha <= 0.01f) return
-        val topPx = (viewportH * 0.22f).roundToInt()
-        val heightPx = (viewportH * 0.62f).roundToInt().coerceAtLeast(1)
-        val leftInt = leftPx.roundToInt()
-        val widthInt = (rightPx - leftPx).roundToInt().coerceAtLeast(1)
-        drawScope.clipRect(left = leftPx, top = 0f, right = rightPx, bottom = viewportH) {
-            drawScope.drawImage(
-                image = bitmap,
-                dstOffset = IntOffset(leftInt, topPx),
-                dstSize = IntSize(widthInt, heightPx),
-                alpha = alpha,
-                filterQuality = FilterQuality.Low,
-                blendMode = BlendMode.SrcOver
+        if (rightPx <= leftPx + 1f || baseAlpha <= 0.01f) return
+        val viewportH = ctx.viewportH
+        for (layer in 0 until layerCount) {
+            val parallax = VolumetricFogMath.layerParallaxFactor(layer)
+            val topFrac = when (layer) {
+                0 -> 0.16f
+                1 -> 0.28f
+                else -> 0.44f
+            }
+            val heightFrac = when (layer) {
+                0 -> 0.56f
+                1 -> 0.50f
+                else -> 0.44f
+            }
+            val layerWeight = when (layer) {
+                0 -> 0.46f
+                1 -> 0.52f
+                else -> 0.44f
+            }
+            val driftSpeed = when (layer) {
+                0 -> 3.8f
+                1 -> -6.4f
+                else -> 10.2f
+            }
+            drawTiledFogSpan(
+                drawScope = drawScope,
+                ctx = ctx,
+                bitmap = bitmap,
+                leftPx = leftPx,
+                rightPx = rightPx,
+                topPx = (viewportH * topFrac).roundToInt(),
+                heightPx = (viewportH * heightFrac).roundToInt().coerceAtLeast(1),
+                parallaxFactor = parallax,
+                driftSpeedWorldPerSec = driftSpeed,
+                alpha = (baseAlpha * layerWeight).coerceIn(0f, 0.24f),
+                blendMode = blendMode
             )
+        }
+    }
+
+    private fun drawTiledFogSpan(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        bitmap: ImageBitmap,
+        leftPx: Float,
+        rightPx: Float,
+        topPx: Int,
+        heightPx: Int,
+        parallaxFactor: Float,
+        driftSpeedWorldPerSec: Float,
+        alpha: Float,
+        blendMode: BlendMode
+    ) {
+        if (rightPx <= leftPx + 1f || alpha <= 0.01f || heightPx <= 1) return
+        val scale = ctx.worldScale.coerceAtLeast(1f)
+        val tileWorldW = FOG_TILE_WORLD_W
+        val tileScreenW = (tileWorldW * scale).roundToInt().coerceAtLeast(32)
+        val timeSec = (ctx.elapsedMs % 600_000L) / 1000f
+        val offsetWorld = VolumetricFogMath.computeParallaxOffsetWorld(
+            cameraOriginX = ctx.cameraOriginX,
+            parallaxFactor = parallaxFactor,
+            timeSec = timeSec,
+            driftSpeedWorldPerSec = driftSpeedWorldPerSec,
+            allowPulsing = ctx.features.allowPulsingEffects,
+            tileWidthWorld = tileWorldW
+        )
+        val offsetPx = (offsetWorld * scale).roundToInt()
+
+        drawScope.clipRect(left = leftPx, top = 0f, right = rightPx, bottom = ctx.viewportH) {
+            var drawX = leftPx.roundToInt() - offsetPx
+            val endX = rightPx.roundToInt()
+            while (drawX < endX) {
+                drawScope.drawImage(
+                    image = bitmap,
+                    dstOffset = IntOffset(drawX, topPx),
+                    dstSize = IntSize(tileScreenW, heightPx),
+                    alpha = alpha,
+                    filterQuality = FilterQuality.Low,
+                    blendMode = blendMode
+                )
+                drawX += tileScreenW
+            }
         }
     }
 
@@ -374,21 +594,25 @@ class CanvasFallbackBackend {
         return bmp.asImageBitmap()
     }
 
-    private fun buildHorizontalHazeBitmap(rgb: Int): ImageBitmap {
-        val w = 8
-        val h = 64
+    private fun buildParallaxFogWispBitmap(rgb: Int, seed: Int): ImageBitmap {
+        val w = FOG_BITMAP_W
+        val h = FOG_BITMAP_H
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val pixels = IntArray(w * h)
         val invH = 1f / (h - 1).toFloat()
+        val seedPhase = seed * 0.73
         for (y in 0 until h) {
-            val t = y * invH
-            // Bentuk lonceng halus (0 di atas, puncak di tengah-bawah, 0 di bawah).
-            val bell = sin((t * PI)).toFloat().toDouble().pow(1.4).toFloat()
-            val alpha = (bell * 255f).roundToInt().coerceIn(0, 255)
-            val argb = (alpha shl 24) or (rgb and 0xFFFFFF)
+            val tY = y * invH
+            val bell = sin(tY * PI).toFloat().toDouble().pow(1.45).toFloat()
             val rowOffset = y * w
             for (x in 0 until w) {
-                pixels[rowOffset + x] = argb
+                val ax = (2.0 * PI * x) / w.toDouble()
+                val w1 = sin(ax + seedPhase + tY * 2.2) * 0.5 + 0.5
+                val w2 = cos(ax * 2.0 - tY * 3.6 + seedPhase * 1.6) * 0.5 + 0.5
+                val w3 = sin(ax * 3.0 + tY * 5.0 - seedPhase * 0.8) * 0.5 + 0.5
+                val wisp = (w1 * 0.50 + w2 * 0.34 + w3 * 0.16).toFloat()
+                val alpha = (bell * (0.42f + 0.58f * wisp) * 255f).roundToInt().coerceIn(0, 255)
+                pixels[rowOffset + x] = (alpha shl 24) or (rgb and 0xFFFFFF)
             }
         }
         bmp.setPixels(pixels, 0, w, 0, 0, w, h)
@@ -404,5 +628,8 @@ class CanvasFallbackBackend {
         private const val BLOOM_BITMAP_SIZE = 96
         private const val VIGNETTE_BITMAP_SIZE = 96
         private const val GOD_RAY_BITMAP_SIZE = 128
+        private const val FOG_BITMAP_W = 128
+        private const val FOG_BITMAP_H = 64
+        private const val FOG_TILE_WORLD_W = 240f
     }
 }

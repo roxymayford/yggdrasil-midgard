@@ -253,6 +253,21 @@ data class FxAtlasSpec(
 )
 
 /**
+ * Kontrak atlas ikon kotak Inventory bergaya Growtopia dan sprite joran pancing (`assets/items/inventory_items.json`).
+ */
+@Serializable
+@Immutable
+data class InventoryItemsAtlasSpec(
+    val schemaVersion: Int = 1,
+    val id: String = "inventory_items",
+    val image: String = "items_sheet.png",
+    val heldRodImage: String = "held_fishing_rod.png",
+    val iconSize: Int = 32,
+    val columns: Int = 4,
+    val icons: Map<String, Int> = emptyMap()
+)
+
+/**
  * Parser dan validator JSON murni Kotlin (zero Android dependencies) untuk seluruh atlas runtime
  * `characters/<id>/<id>.json`, `tiles/tiles.json`, `ui/ui.json`, dan `fx/fx.json`.
  */
@@ -440,6 +455,33 @@ object SpriteAtlasParser {
         }
         for ((animName, anim) in parsed.animations) {
             validateAnimation("fx.$animName", anim)
+        }
+        return parsed
+    }
+
+    /**
+     * Mem-parse dan memvalidasi JSON atlas ikon item Inventory & pancing (`assets/items/inventory_items.json`).
+     */
+    fun parseInventoryItemsAtlas(rawJson: String): InventoryItemsAtlasSpec {
+        val parsed = try {
+            DefaultJson.decodeFromString(InventoryItemsAtlasSpec.serializer(), rawJson)
+        } catch (ex: SerializationException) {
+            throw IllegalArgumentException("Format JSON inventory items atlas tidak valid", ex)
+        }
+
+        require(parsed.id.isNotBlank() && VALID_ID_REGEX.matches(parsed.id)) {
+            "ID inventory items atlas tidak valid: '${parsed.id}'"
+        }
+        requireSafeRelativeFile(parsed.image, "items.image")
+        requireSafeRelativeFile(parsed.heldRodImage, "items.heldRodImage")
+        require(parsed.iconSize > 0) { "iconSize harus > 0, diterima ${parsed.iconSize}" }
+        require(parsed.columns > 0) { "columns inventory items harus > 0, diterima ${parsed.columns}" }
+        require(parsed.icons.isNotEmpty()) { "Daftar ikon inventory items tidak boleh kosong" }
+        for ((itemId, idx) in parsed.icons) {
+            require(itemId.isNotBlank() && VALID_ID_REGEX.matches(itemId)) {
+                "ID ikon item tidak valid: '$itemId'"
+            }
+            require(idx >= 0) { "Indeks ikon '$itemId' tidak boleh negatif: $idx" }
         }
         return parsed
     }

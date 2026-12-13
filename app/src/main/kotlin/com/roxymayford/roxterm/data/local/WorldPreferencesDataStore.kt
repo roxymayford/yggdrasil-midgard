@@ -17,6 +17,8 @@ import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import com.roxymayford.roxterm.domain.model.WorldInventoryCodec
+import com.roxymayford.roxterm.domain.model.WorldInventoryState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -39,7 +41,8 @@ data class WorldPreferencesSnapshot(
     val cinematicPostFxEnabled: Boolean = true,
     val weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
     val seasonOverrideMode: SeasonOverrideMode = SeasonOverrideMode.DEFAULT,
-    val seasonAnchorEpochMs: Long = 0L
+    val seasonAnchorEpochMs: Long = 0L,
+    val inventoryState: WorldInventoryState = WorldInventoryState()
 )
 
 /**
@@ -83,6 +86,13 @@ class WorldPreferencesDataStore private constructor(
             }
         }
         .map { prefs ->
+            val hasRod = prefs[KEY_HAS_FISHING_ROD] ?: false
+            val fishCounts = WorldInventoryCodec.decodeFishCounts(prefs[KEY_FISH_INVENTORY])
+            val equippedId = WorldInventoryCodec.sanitizeEquippedId(
+                rawId = prefs[KEY_EQUIPPED_ITEM_ID],
+                hasFishingRod = hasRod,
+                fishCounts = fishCounts
+            )
             WorldPreferencesSnapshot(
                 hdShaderLevel = HdShaderLevel.fromStorageValue(prefs[KEY_HD_SHADER_LEVEL]),
                 reduceFlashing = prefs[KEY_REDUCE_FLASHING] ?: false,
@@ -91,7 +101,12 @@ class WorldPreferencesDataStore private constructor(
                 cinematicPostFxEnabled = prefs[KEY_CINEMATIC_POST_FX] ?: true,
                 weatherOverrideMode = WeatherOverrideMode.fromStorageValue(prefs[KEY_WEATHER_OVERRIDE_MODE]),
                 seasonOverrideMode = SeasonOverrideMode.fromStorageValue(prefs[KEY_SEASON_OVERRIDE_MODE]),
-                seasonAnchorEpochMs = prefs[KEY_SEASON_ANCHOR_EPOCH_MS] ?: 0L
+                seasonAnchorEpochMs = prefs[KEY_SEASON_ANCHOR_EPOCH_MS] ?: 0L,
+                inventoryState = WorldInventoryState(
+                    hasFishingRod = hasRod,
+                    equippedItemId = equippedId,
+                    fishCounts = fishCounts
+                )
             )
         }
 
@@ -162,6 +177,15 @@ class WorldPreferencesDataStore private constructor(
         return resolved
     }
 
+    /** Menyimpan seluruh status kotak Inventory (pancingan, item terpegang, & stok ikan) secara atomik. */
+    suspend fun setInventoryState(inventory: WorldInventoryState) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HAS_FISHING_ROD] = inventory.hasFishingRod
+            prefs[KEY_EQUIPPED_ITEM_ID] = inventory.equippedItem.itemId
+            prefs[KEY_FISH_INVENTORY] = WorldInventoryCodec.encodeFishCounts(inventory.fishCounts)
+        }
+    }
+
     override fun close() {
         ownedScope?.cancel()
     }
@@ -177,6 +201,9 @@ class WorldPreferencesDataStore private constructor(
         private val KEY_WEATHER_OVERRIDE_MODE = stringPreferencesKey("weather_override_mode")
         private val KEY_SEASON_OVERRIDE_MODE = stringPreferencesKey("season_override_mode")
         private val KEY_SEASON_ANCHOR_EPOCH_MS = longPreferencesKey("season_anchor_epoch_ms")
+        private val KEY_HAS_FISHING_ROD = booleanPreferencesKey("world_has_fishing_rod")
+        private val KEY_EQUIPPED_ITEM_ID = stringPreferencesKey("world_equipped_item_id")
+        private val KEY_FISH_INVENTORY = stringPreferencesKey("world_fish_inventory")
 
         private fun createDataStore(
             produceFile: () -> File,

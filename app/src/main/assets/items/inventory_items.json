@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "inventory_items",
+  "image": "items_sheet.png",
+  "heldRodImage": "held_fishing_rod.png",
+  "iconSize": 32,
+  "columns": 4,
+  "icons": {
+    "default_swords": 0,
+    "fishing_rod": 1,
+    "fish_minnow": 2,
+    "fish_sardine": 3,
+    "fish_catfish": 4,
+    "fish_carp": 5,
+    "fish_goldfish": 6,
+    "fish_tuna": 7,
+    "fish_shark": 8,
+    "fish_kraken": 9
+  }
+}

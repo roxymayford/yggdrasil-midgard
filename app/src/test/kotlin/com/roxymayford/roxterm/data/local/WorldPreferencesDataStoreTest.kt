@@ -1,9 +1,13 @@
 package com.roxymayford.roxterm.data.local
 
 import com.roxymayford.roxterm.core.common.AppDispatchers
+import com.roxymayford.roxterm.domain.model.FishSpecies
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import com.roxymayford.roxterm.domain.model.WorldEquippedItem
+import com.roxymayford.roxterm.domain.model.WorldInventoryCodec
+import com.roxymayford.roxterm.domain.model.WorldInventoryState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -81,5 +85,30 @@ class WorldPreferencesDataStoreTest {
         val afterReset = store.preferencesFlow.first()
         assertEquals(HdShaderLevel.OFF, afterReset.hdShaderLevel)
         assertEquals(WeatherOverrideMode.CLEAR, afterReset.weatherOverrideMode)
+
+        // Persistensi kotak Inventory Growtopia (pancingan, item terpegang, & stok ikan).
+        assertFalse(afterReset.inventoryState.hasFishingRod)
+        assertEquals(WorldEquippedItem.DefaultSwords, afterReset.inventoryState.equippedItem)
+        val populatedInventory = WorldInventoryState()
+            .pickupFishingRod()
+            .addFish(FishSpecies.GOLDFISH, 3)
+            .addFish(FishSpecies.SHARK, 1)
+            .addFish(FishSpecies.KRAKEN, 1)
+            .equipItem(FishSpecies.GOLDFISH.itemId)
+        store.setInventoryState(populatedInventory)
+
+        val restoredInv = store.preferencesFlow.first().inventoryState
+        assertTrue(restoredInv.hasFishingRod)
+        assertEquals(WorldEquippedItem.HeldFish(FishSpecies.GOLDFISH), restoredInv.equippedItem)
+        assertEquals(3, restoredInv.fishCounts[FishSpecies.GOLDFISH])
+        assertEquals(1, restoredInv.fishCounts[FishSpecies.SHARK])
+        assertEquals(1, restoredInv.fishCounts[FishSpecies.KRAKEN])
+
+        // Kembalikan pancingan ke rak & pegang pedang default -> tersimpan persisten.
+        val stowed = restoredInv.stowFishingRod().equipItem(WorldInventoryCodec.ITEM_DEFAULT_SWORDS)
+        store.setInventoryState(stowed)
+        val afterStow = store.preferencesFlow.first().inventoryState
+        assertFalse(afterStow.hasFishingRod)
+        assertEquals(WorldEquippedItem.DefaultSwords, afterStow.equippedItem)
     }
 }

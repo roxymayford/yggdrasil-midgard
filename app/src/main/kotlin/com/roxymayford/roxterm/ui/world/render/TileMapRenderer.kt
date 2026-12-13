@@ -1,10 +1,16 @@
 package com.roxymayford.roxterm.ui.world.render
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.Rect
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -13,16 +19,22 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.roxymayford.roxterm.core.common.SafeLogger
+import com.roxymayford.roxterm.ui.world.render.hd.HdShaderSources
 import com.roxymayford.roxterm.ui.world.tile.AutotileGroup
 import com.roxymayford.roxterm.ui.world.tile.TileMap
 import com.roxymayford.roxterm.ui.world.tile.TileType
 import com.roxymayford.roxterm.ui.world.tile.TorchAnchor
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import java.util.IdentityHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Satu chunk statis berukuran hingga `16 × 16` ubin (`512 × 512 px`) yang sudah dipanggang
@@ -50,17 +62,138 @@ class BakedTileMap(
     val chunks: Array<BakedTileChunk>,
     val lavaTileXs: IntArray,
     val lavaTileYs: IntArray,
-    val tileset: LoadedTilesetAtlas?
+    val tileset: LoadedTilesetAtlas?,
+    val swayTileXs: IntArray = IntArray(0),
+    val swayTileYs: IntArray = IntArray(0),
+    val swayTileKinds: IntArray = IntArray(0),
+    val grassTopTileXs: IntArray = IntArray(0),
+    val grassTopTileYs: IntArray = IntArray(0)
 )
+
+private interface WindSwayBridge {
+    val isAvailable: Boolean
+
+    fun drawWindSwayTile(
+        drawScope: DrawScope,
+        tilesSheet: Bitmap,
+        srcLeft: Int,
+        srcTop: Int,
+        tileSize: Int,
+        dstLeft: Float,
+        dstTop: Float,
+        dstW: Float,
+        dstH: Float,
+        windPhaseSec: Float,
+        windStrength: Float,
+        anchorTop: Float,
+        seed: Float,
+        pixelSize: Float,
+        padX: Float
+    ): Boolean
+}
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class AgslWindSwayBackend : WindSwayBridge {
+    private val shader: RuntimeShader? = try {
+        RuntimeShader(HdShaderSources.WIND_SWAY_AGSL)
+    } catch (error: RuntimeException) {
+        SafeLogger.w(TAG, "Gagal kompilasi AGSL shader wind sway, pakai fallback Canvas", error)
+        null
+    }
+    private val paint = Paint().apply {
+        isAntiAlias = false
+        isFilterBitmap = false
+    }
+    private val matrix = Matrix()
+    private val sheetCache = IdentityHashMap<Bitmap, BitmapShader>()
+
+    override val isAvailable: Boolean = shader != null
+
+    override fun drawWindSwayTile(
+        drawScope: DrawScope,
+        tilesSheet: Bitmap,
+        srcLeft: Int,
+        srcTop: Int,
+        tileSize: Int,
+        dstLeft: Float,
+        dstTop: Float,
+        dstW: Float,
+        dstH: Float,
+        windPhaseSec: Float,
+        windStrength: Float,
+        anchorTop: Float,
+        seed: Float,
+        pixelSize: Float,
+        padX: Float
+    ): Boolean {
+        val runtimeShader = shader ?: return false
+        if (tilesSheet.isRecycled || tileSize <= 0 || dstW <= 0.5f || dstH <= 0.5f) return false
+
+        val tileShader = obtainNearestShader(tilesSheet)
+        matrix.reset()
+        matrix.postTranslate(-srcLeft.toFloat(), -srcTop.toFloat())
+        matrix.postScale(dstW / tileSize.toFloat(), dstH / tileSize.toFloat())
+        matrix.postTranslate(dstLeft, dstTop)
+        tileShader.setLocalMatrix(matrix)
+
+        runtimeShader.setInputShader("iTiles", tileShader)
+        runtimeShader.setFloatUniform("iDstRect", dstLeft, dstTop, dstLeft + dstW, dstTop + dstH)
+        runtimeShader.setFloatUniform("iTime", windPhaseSec)
+        runtimeShader.setFloatUniform("iWindStrength", windStrength)
+        runtimeShader.setFloatUniform("iAnchorTop", anchorTop)
+        runtimeShader.setFloatUniform("iSeed", seed)
+        runtimeShader.setFloatUniform("iPixelSize", pixelSize)
+
+        paint.shader = runtimeShader
+        drawScope.drawContext.canvas.nativeCanvas.drawRect(
+            dstLeft - padX,
+            dstTop,
+            dstLeft + dstW + padX,
+            dstTop + dstH,
+            paint
+        )
+        return true
+    }
+
+    private fun obtainNearestShader(bitmap: Bitmap): BitmapShader {
+        val existing = sheetCache[bitmap]
+        if (existing != null) return existing
+        if (sheetCache.size >= 8) {
+            sheetCache.clear()
+        }
+        val created = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            filterMode = BitmapShader.FILTER_MODE_NEAREST
+        }
+        sheetCache[bitmap] = created
+        return created
+    }
+
+    companion object {
+        private const val TAG = "AgslWindSway"
+    }
+}
 
 /**
  * Perender tilemap berbasis chunk `16 × 16` dengan `FilterQuality.None` (*Nearest-Neighbor*),
  * autotiling 4-bit cardinal multi-material (Obsidian, Bumi, Awan), serta overlay lava,
- * obor Neraka, dan lentera suci Surga bebas alokasi di `onDraw`.
+ * obor Neraka, lentera suci Surga, serta vegetasi/kain bergoyang ditiup angin bebas alokasi di `onDraw`.
  */
 object TileMapRenderer {
 
     const val CHUNK_TILES = 16
+    const val SWAY_KIND_BUSH = 0
+    const val SWAY_KIND_FLOWER = 1
+    const val SWAY_KIND_BOOTH_TRIM = 2
+    const val SWAY_KIND_BOOTH_TRIM_HEAVEN = 3
+
+    private val windSwayBridge: WindSwayBridge? by lazy {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val candidate = AgslWindSwayBackend()
+            if (candidate.isAvailable) candidate else null
+        } else {
+            null
+        }
+    }
 
     private val lavaColorDeep = Color(0xFF9E1638)
     private val lavaColorGlow = Color(0xFFFF6A1A)
@@ -74,6 +207,27 @@ object TileMapRenderer {
     private val lanternGoldColor = Color(0xFFFFC82E)
     private val lanternCoreColor = Color(0xFFFFF2CE)
     private val lanternGlowColor = Color(0xFFF7F8FC)
+    private val grassBladeBright = Color(0xFF7BF08C)
+    private val grassBladeMid = Color(0xFF319C59)
+    private val bushOutlineColor = Color(0xFF120D18)
+    private val flowerCenterGold = Color(0xFFFFC82E)
+    private val clothPurpleColor = Color(0xFF5E3696)
+    private val clothWhiteColor = Color(0xFFF7F8FC)
+
+    /** Menghitung simpangan goyang horizontal piksel berbasis angin yang deterministik untuk ubin [tileX]. */
+    fun computeWindSwayPx(
+        tileX: Int,
+        windPhaseSec: Float,
+        windStrength: Float,
+        worldScale: Float,
+        allowMotion: Boolean
+    ): Float {
+        if (!allowMotion || windStrength <= 0.01f) return 0f
+        val seed = tileX * 1.37f
+        val wave = sin((windPhaseSec * 2.8f + seed * 1.7f).toDouble()).toFloat() +
+            0.35f * sin((windPhaseSec * 5.2f + seed * 3.1f).toDouble()).toFloat()
+        return wave * windStrength * maxOf(1f, worldScale) * 1.15f
+    }
 
     /**
      * Memanggang seluruh ubin statis (background & foreground non-animasi) dari [tileMap]
@@ -90,11 +244,43 @@ object TileMapRenderer {
 
         val lavaXsList = ArrayList<Int>(8)
         val lavaYsList = ArrayList<Int>(8)
+        val swayXsList = ArrayList<Int>(32)
+        val swayYsList = ArrayList<Int>(32)
+        val swayKindsList = ArrayList<Int>(32)
+        val grassXsList = ArrayList<Int>(48)
+        val grassYsList = ArrayList<Int>(48)
         for (ty in 0 until tileMap.height) {
             for (tx in 0 until tileMap.width) {
-                if (tileMap.tileAt(tx, ty) == TileType.LAVA) {
-                    lavaXsList.add(tx)
-                    lavaYsList.add(ty)
+                when (tileMap.tileAt(tx, ty)) {
+                    TileType.LAVA -> {
+                        lavaXsList.add(tx)
+                        lavaYsList.add(ty)
+                    }
+                    TileType.BUSH -> {
+                        swayXsList.add(tx)
+                        swayYsList.add(ty)
+                        swayKindsList.add(SWAY_KIND_BUSH)
+                    }
+                    TileType.FLOWER -> {
+                        swayXsList.add(tx)
+                        swayYsList.add(ty)
+                        swayKindsList.add(SWAY_KIND_FLOWER)
+                    }
+                    TileType.BOOTH_TRIM -> {
+                        swayXsList.add(tx)
+                        swayYsList.add(ty)
+                        swayKindsList.add(SWAY_KIND_BOOTH_TRIM)
+                    }
+                    TileType.BOOTH_TRIM_HEAVEN -> {
+                        swayXsList.add(tx)
+                        swayYsList.add(ty)
+                        swayKindsList.add(SWAY_KIND_BOOTH_TRIM_HEAVEN)
+                    }
+                    TileType.GRASS_TOP -> {
+                        grassXsList.add(tx)
+                        grassYsList.add(ty)
+                    }
+                    else -> Unit
                 }
             }
         }
@@ -151,9 +337,17 @@ object TileMapRenderer {
                         )
                     }
 
-                    // 2. Lapisan foreground statis (kecuali `LAVA` yang digambar animasi per frame).
+                    // 2. Lapisan foreground statis (kecuali `LAVA`, `WATER`/`WATER_DEEP`, dan vegetasi/kain berayun angin).
                     val fgType = tileMap.tileAt(tx, ty)
-                    if (fgType != TileType.AIR && fgType != TileType.LAVA) {
+                    if (fgType != TileType.AIR &&
+                        fgType != TileType.LAVA &&
+                        fgType != TileType.WATER &&
+                        fgType != TileType.WATER_DEEP &&
+                        fgType != TileType.BUSH &&
+                        fgType != TileType.FLOWER &&
+                        fgType != TileType.BOOTH_TRIM &&
+                        fgType != TileType.BOOTH_TRIM_HEAVEN
+                    ) {
                         val mask = if (fgType.autotileGroup != AutotileGroup.NONE) {
                             tileMap.cardinalMask(tx, ty)
                         } else {
@@ -199,13 +393,18 @@ object TileMapRenderer {
             chunks = chunks,
             lavaTileXs = lavaXsList.toIntArray(),
             lavaTileYs = lavaYsList.toIntArray(),
-            tileset = tileset
+            tileset = tileset,
+            swayTileXs = swayXsList.toIntArray(),
+            swayTileYs = swayYsList.toIntArray(),
+            swayTileKinds = swayKindsList.toIntArray(),
+            grassTopTileXs = grassXsList.toIntArray(),
+            grassTopTileYs = grassYsList.toIntArray()
         )
     }
 
     /**
-     * Menggambar hanya chunk tilemap yang terlihat di viewport beserta overlay lava dan obor beranimasi
-     * dengan pembulatan koordinat piksel dan nol alokasi objek heap.
+     * Menggambar hanya chunk tilemap yang terlihat di viewport beserta overlay lava, obor beranimasi,
+     * serta vegetasi & kain bilik bergoyang ditiup angin dengan pembulatan piksel dan nol alokasi heap.
      */
     fun drawVisibleWorld(
         drawScope: DrawScope,
@@ -217,7 +416,10 @@ object TileMapRenderer {
         visibleWorldH: Float,
         worldScale: Float,
         elapsedMs: Long,
-        reduceFlashing: Boolean
+        reduceFlashing: Boolean,
+        windStrength: Float = 0f,
+        windPhaseSec: Float = 0f,
+        enableWindSway: Boolean = false
     ) {
         val cSize = baked.chunkSizePx.toFloat()
         val startCx = floor(cameraOriginX / cSize).toInt().coerceIn(0, baked.chunksX - 1)
@@ -268,6 +470,285 @@ object TileMapRenderer {
             elapsedMs = elapsedMs,
             reduceFlashing = reduceFlashing
         )
+
+        drawWindSwayFoliageAndCloth(
+            drawScope = drawScope,
+            baked = baked,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            visibleWorldW = visibleWorldW,
+            visibleWorldH = visibleWorldH,
+            worldScale = worldScale,
+            windStrength = windStrength,
+            windPhaseSec = windPhaseSec,
+            enableWindSway = enableWindSway && !reduceFlashing
+        )
+
+        if (enableWindSway && !reduceFlashing && windStrength > 0.01f) {
+            drawWindSwayGrassBlades(
+                drawScope = drawScope,
+                baked = baked,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                visibleWorldW = visibleWorldW,
+                visibleWorldH = visibleWorldH,
+                worldScale = worldScale,
+                windStrength = windStrength,
+                windPhaseSec = windPhaseSec
+            )
+        }
+    }
+
+    private fun drawWindSwayFoliageAndCloth(
+        drawScope: DrawScope,
+        baked: BakedTileMap,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        visibleWorldW: Float,
+        visibleWorldH: Float,
+        worldScale: Float,
+        windStrength: Float,
+        windPhaseSec: Float,
+        enableWindSway: Boolean
+    ) {
+        val xs = baked.swayTileXs
+        val ys = baked.swayTileYs
+        val kinds = baked.swayTileKinds
+        if (xs.isEmpty()) return
+
+        val tileSize = baked.tileMap.tileSize.toFloat()
+        val tileset = baked.tileset
+        val sheetBitmap = tileset?.tilesSheet?.asAndroidBitmap()
+        val sheetCols = tileset?.spec?.columns ?: 8
+        val sheetTileSize = tileset?.spec?.tileSize ?: baked.tileMap.tileSize
+        val px = maxOf(1f, worldScale.roundToInt().toFloat())
+        val effectiveWind = if (enableWindSway) windStrength.coerceIn(0f, 1.25f) else 0f
+        val padX = if (effectiveWind > 0.01f) ceil((4f * worldScale).toDouble()).toFloat() else 0f
+        val bridge = if (effectiveWind > 0.01f) windSwayBridge else null
+
+        for (i in xs.indices) {
+            val tx = xs[i]
+            val ty = ys[i]
+            val wx = tx * tileSize
+            val wy = ty * tileSize
+            if (wx + tileSize < cameraOriginX || wx > cameraOriginX + visibleWorldW ||
+                wy + tileSize < cameraOriginY || wy > cameraOriginY + visibleWorldH
+            ) {
+                continue
+            }
+
+            val dstLeft = ((wx - cameraOriginX) * worldScale).roundToInt().toFloat()
+            val dstTop = ((wy - cameraOriginY) * worldScale).roundToInt().toFloat()
+            val dstRight = ((wx + tileSize - cameraOriginX) * worldScale).roundToInt().toFloat()
+            val dstBottom = ((wy + tileSize - cameraOriginY) * worldScale).roundToInt().toFloat()
+            val dstW = (dstRight - dstLeft).coerceAtLeast(1f)
+            val dstH = (dstBottom - dstTop).coerceAtLeast(1f)
+
+            val kind = kinds[i]
+            val tileKey = when (kind) {
+                SWAY_KIND_BUSH -> "earth_bush"
+                SWAY_KIND_FLOWER -> "earth_flower"
+                SWAY_KIND_BOOTH_TRIM_HEAVEN -> "booth_trim_heaven"
+                else -> "booth_trim"
+            }
+            val frameIdx = tileset?.spec?.tiles?.get(tileKey)?.firstFrameIndex()
+            val swayPx = computeWindSwayPx(
+                tileX = tx,
+                windPhaseSec = windPhaseSec,
+                windStrength = effectiveWind,
+                worldScale = worldScale,
+                allowMotion = enableWindSway
+            )
+
+            if (tileset != null && frameIdx != null && sheetBitmap != null) {
+                val col = frameIdx % sheetCols
+                val row = frameIdx / sheetCols
+                val srcLeft = col * sheetTileSize
+                val srcTop = row * sheetTileSize
+                if (srcLeft + sheetTileSize <= sheetBitmap.width &&
+                    srcTop + sheetTileSize <= sheetBitmap.height
+                ) {
+                    val handledAgsl = bridge?.drawWindSwayTile(
+                        drawScope = drawScope,
+                        tilesSheet = sheetBitmap,
+                        srcLeft = srcLeft,
+                        srcTop = srcTop,
+                        tileSize = sheetTileSize,
+                        dstLeft = dstLeft,
+                        dstTop = dstTop,
+                        dstW = dstW,
+                        dstH = dstH,
+                        windPhaseSec = windPhaseSec,
+                        windStrength = effectiveWind,
+                        anchorTop = 0f,
+                        seed = tx * 1.37f,
+                        pixelSize = px,
+                        padX = padX
+                    ) == true
+
+                    if (!handledAgsl) {
+                        val dstIntSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1))
+                        val srcOffset = IntOffset(srcLeft, srcTop)
+                        val srcSize = IntSize(sheetTileSize, sheetTileSize)
+                        if (effectiveWind <= 0.01f) {
+                            drawScope.drawImage(
+                                image = tileset.tilesSheet,
+                                srcOffset = srcOffset,
+                                srcSize = srcSize,
+                                dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
+                                dstSize = dstIntSize,
+                                filterQuality = FilterQuality.None
+                            )
+                        } else {
+                            // Fallback Canvas 3-strip horizontal shear (puncak bergoyang, akar tetap menempel).
+                            val stripH = dstH / 3f
+                            for (s in 0 until 3) {
+                                val weight = when (s) {
+                                    0 -> 1.0f
+                                    1 -> 0.45f
+                                    else -> 0f
+                                }
+                                val shift = (swayPx * weight).roundToInt()
+                                val sTop = dstTop + s * stripH
+                                val sBottom = sTop + stripH + 0.5f
+                                drawScope.clipRect(
+                                    left = dstLeft - padX,
+                                    top = sTop,
+                                    right = dstLeft + dstW + padX,
+                                    bottom = sBottom
+                                ) {
+                                    drawScope.drawImage(
+                                        image = tileset.tilesSheet,
+                                        srcOffset = srcOffset,
+                                        srcSize = srcSize,
+                                        dstOffset = IntOffset(dstLeft.roundToInt() + shift, dstTop.roundToInt()),
+                                        dstSize = dstIntSize,
+                                        filterQuality = FilterQuality.None
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+            }
+
+            // Fallback prosedural jika tileset belum termuat.
+            val u = dstW / 32f
+            val v = dstH / 32f
+            val tipShift = swayPx
+            val midShift = swayPx * 0.45f
+            when (kind) {
+                SWAY_KIND_BUSH -> {
+                    drawScope.drawRect(
+                        color = bushOutlineColor,
+                        topLeft = Offset(dstLeft + 4f * u + midShift, dstTop + 16f * v),
+                        size = Size(24f * u, 16f * v)
+                    )
+                    drawScope.drawRect(
+                        color = grassBladeMid,
+                        topLeft = Offset(dstLeft + 5f * u + midShift, dstTop + 17f * v),
+                        size = Size(22f * u, 15f * v)
+                    )
+                    drawScope.drawRect(
+                        color = grassBladeBright,
+                        topLeft = Offset(dstLeft + 7f * u + tipShift, dstTop + 18f * v),
+                        size = Size(17f * u, 6f * v)
+                    )
+                }
+                SWAY_KIND_FLOWER -> {
+                    drawScope.drawRect(
+                        color = grassBladeMid,
+                        topLeft = Offset(dstLeft + 15f * u + midShift * 0.5f, dstTop + 22f * v),
+                        size = Size(2f * u, 10f * v)
+                    )
+                    drawScope.drawRect(
+                        color = bushOutlineColor,
+                        topLeft = Offset(dstLeft + 12f * u + tipShift, dstTop + 16f * v),
+                        size = Size(8f * u, 7f * v)
+                    )
+                    drawScope.drawRect(
+                        color = flowerCenterGold,
+                        topLeft = Offset(dstLeft + 13f * u + tipShift, dstTop + 17f * v),
+                        size = Size(6f * u, 5f * v)
+                    )
+                }
+                else -> {
+                    val isHeaven = kind == SWAY_KIND_BOOTH_TRIM_HEAVEN
+                    drawScope.drawRect(
+                        color = bushOutlineColor,
+                        topLeft = Offset(dstLeft + 13f * u + midShift, dstTop + 8f * v),
+                        size = Size(6f * u, 24f * v)
+                    )
+                    drawScope.drawRect(
+                        color = if (isHeaven) clothWhiteColor else clothPurpleColor,
+                        topLeft = Offset(dstLeft + 14f * u + midShift, dstTop + 10f * v),
+                        size = Size(4f * u, 22f * v)
+                    )
+                    drawScope.drawRect(
+                        color = flowerCenterGold,
+                        topLeft = Offset(dstLeft + 12f * u + tipShift, dstTop + 6f * v),
+                        size = Size(8f * u, 4f * v)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun drawWindSwayGrassBlades(
+        drawScope: DrawScope,
+        baked: BakedTileMap,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        visibleWorldW: Float,
+        visibleWorldH: Float,
+        worldScale: Float,
+        windStrength: Float,
+        windPhaseSec: Float
+    ) {
+        val xs = baked.grassTopTileXs
+        val ys = baked.grassTopTileYs
+        if (xs.isEmpty()) return
+
+        val tileSize = baked.tileMap.tileSize.toFloat()
+        val px = maxOf(1f, worldScale.roundToInt().toFloat())
+        val bladeW = maxOf(1f, px)
+        val bladeH = maxOf(2f, 3f * worldScale)
+
+        for (i in xs.indices) {
+            val tx = xs[i]
+            val ty = ys[i]
+            val wx = tx * tileSize
+            val wy = ty * tileSize
+            if (wx + tileSize < cameraOriginX || wx > cameraOriginX + visibleWorldW ||
+                wy + tileSize < cameraOriginY || wy > cameraOriginY + visibleWorldH
+            ) {
+                continue
+            }
+
+            val baseLeft = (wx - cameraOriginX) * worldScale
+            val baseTop = (wy - cameraOriginY) * worldScale
+            val sway = computeWindSwayPx(
+                tileX = tx,
+                windPhaseSec = windPhaseSec,
+                windStrength = windStrength,
+                worldScale = worldScale,
+                allowMotion = true
+            )
+
+            // 3 helai rumput halus per ubin rumput permukaan yang pucuknya melambai.
+            for (b in 0 until 3) {
+                val fracX = (0.18f + b * 0.30f + ((tx + b) and 1) * 0.04f)
+                val bx = baseLeft + fracX * tileSize * worldScale
+                val tipShift = sway * (0.75f + b * 0.15f)
+                val col = if ((b + tx) % 2 == 0) grassBladeBright else grassBladeMid
+                drawScope.drawRect(
+                    color = col,
+                    topLeft = Offset(bx + tipShift, baseTop - bladeH),
+                    size = Size(bladeW, bladeH)
+                )
+            }
+        }
     }
 
     private fun drawAnimatedLavaTiles(

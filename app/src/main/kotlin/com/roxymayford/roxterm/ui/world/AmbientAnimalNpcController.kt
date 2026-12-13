@@ -34,7 +34,8 @@ enum class AmbientSchedulePhase {
     FREE_ROAM,
     NEST_SLEEP,
     MORNING_MEAL,
-    STORM_SHELTER
+    STORM_SHELTER,
+    PLAYER_FEAST
 }
 
 /**
@@ -99,6 +100,9 @@ class AmbientAnimalNpc(
     val diningFacingRight: Boolean,
     val lavaLeftX: Float,
     val lavaRightX: Float,
+    val lakeLeftX: Float = 0f,
+    val lakeRightX: Float = 0f,
+    val isEarthResident: Boolean = false,
     var animElapsedMs: Long = 0L,
     private var routineStep: Int = 0,
     private var routineCycle: Int = 0,
@@ -184,7 +188,8 @@ class AmbientAnimalNpc(
                     eatBob = false
                 )
             }
-            AmbientSchedulePhase.MORNING_MEAL -> {
+            AmbientSchedulePhase.MORNING_MEAL,
+            AmbientSchedulePhase.PLAYER_FEAST -> {
                 stepCommuteOrSettle(
                     dtSec = dtSec,
                     elapsedSec = elapsedSec,
@@ -302,38 +307,39 @@ class AmbientAnimalNpc(
     ) {
         val dx = targetX - x
         val distX = abs(dx)
-        val nearOrCrossingLava = crossesLavaRange(x, targetX)
-        val awaitingLavaAscent = !isFlying && canSoar &&
-            nearOrCrossingLava &&
-            isCloseToLava(x) &&
+        val nearOrCrossingHazard = crossesLavaRange(x, targetX) || crossesLakeRange(x, targetX)
+        val closeToHazard = isCloseToLava(x) || isCloseToLake(x)
+        val awaitingHazardAscent = !isFlying && canSoar &&
+            nearOrCrossingHazard &&
+            closeToHazard &&
             y > baseY - LAVA_CLEARANCE_ALTITUDE_PX
 
         when {
             isFlying -> {
                 switchClipIfNeeded(AmbientAnimalState.FLY)
                 val speed = maxOf(moveSpeedPxPerSec * BAT_COMMUTE_MULT, MIN_BAT_COMMUTE_SPEED)
-                if (!awaitingLavaAscent) {
+                if (!awaitingHazardAscent) {
                     x = stepScalar(x, targetX, speed * dtSec)
                 }
                 val desiredY = if (distX > 120f) baseY else targetY
                 y = stepScalar(y, desiredY, VERTICAL_SETTLE_SPEED * dtSec)
             }
             canSoar -> {
-                val mustStayAirborne = nearOrCrossingLava && isCloseToLava(x)
+                val mustStayAirborne = nearOrCrossingHazard && closeToHazard
                 val shouldFly = mustStayAirborne ||
-                    ((distX > DRAGON_COMMUTE_FLY_DIST_PX || nearOrCrossingLava) && distX > 72f) ||
+                    ((distX > DRAGON_COMMUTE_FLY_DIST_PX || nearOrCrossingHazard) && distX > 72f) ||
                     (y < baseY - 10f && distX > 72f)
                 if (shouldFly) {
                     switchClipIfNeeded(AmbientAnimalState.FLY)
                     val speed = maxOf(moveSpeedPxPerSec * DRAGON_COMMUTE_MULT, MIN_DRAGON_COMMUTE_SPEED)
-                    if (!awaitingLavaAscent) {
+                    if (!awaitingHazardAscent) {
                         x = stepScalar(x, targetX, speed * dtSec)
                     }
                     y = stepScalar(y, baseY - DRAGON_COMMUTE_ALTITUDE_PX, DRAGON_CLIMB_SPEED * dtSec)
                 } else {
                     switchClipIfNeeded(AmbientAnimalState.WALK)
                     val speed = maxOf(moveSpeedPxPerSec * DRAGON_WALK_COMMUTE_MULT, MIN_DRAGON_WALK_SPEED)
-                    if (!awaitingLavaAscent) {
+                    if (!awaitingHazardAscent) {
                         x = stepScalar(x, targetX, speed * dtSec)
                     }
                     y = stepScalar(y, targetY, DRAGON_CLIMB_SPEED * dtSec)
@@ -377,6 +383,18 @@ class AmbientAnimalNpc(
     private fun isCloseToLava(posX: Float): Boolean {
         if (lavaRightX <= lavaLeftX) return false
         return posX in (lavaLeftX - LAVA_ASCENT_GUARD_PX)..(lavaRightX + LAVA_ASCENT_GUARD_PX)
+    }
+
+    private fun crossesLakeRange(fromX: Float, toX: Float): Boolean {
+        if (lakeRightX <= lakeLeftX) return false
+        val low = minOf(fromX, toX)
+        val high = maxOf(fromX, toX)
+        return high >= lakeLeftX - LAVA_APPROACH_MARGIN_PX && low <= lakeRightX + LAVA_APPROACH_MARGIN_PX
+    }
+
+    private fun isCloseToLake(posX: Float): Boolean {
+        if (lakeRightX <= lakeLeftX) return false
+        return posX in (lakeLeftX - LAVA_ASCENT_GUARD_PX)..(lakeRightX + LAVA_ASCENT_GUARD_PX)
     }
 
     private fun computeEatBobY(targetY: Float, elapsedSec: Float): Float {
@@ -566,7 +584,7 @@ class AmbientAnimalNpc(
                 val probeTx = currentTileX + dirInt * ahead
                 if (probeTx !in 0 until tileMap.width) continue
                 val probeWorldX = probeTx * tileSize + tileSize * 0.5f
-                if (probeWorldX !in minX..maxX || isCloseToLava(probeWorldX)) continue
+                if (probeWorldX !in minX..maxX || isCloseToLava(probeWorldX) || isCloseToLake(probeWorldX)) continue
                 for (rowOffset in 2..3) {
                     val targetRow = surfaceRow - rowOffset
                     if (targetRow >= 1 && tileMap.isOneWay(probeTx, targetRow)) {
@@ -827,22 +845,48 @@ class AmbientAnimalNpcController {
 
     /**
      * Memastikan roster NPC sinkron dengan dimensi [world], lalu memajukan simulasi satu frame
-     * sesuai waktu lokal [daySeconds] serta status badai salju [isSnowstormActive].
+     * sesuai waktu lokal [daySeconds], status badai salju [isSnowstormActive], serta kehadiran
+     * ikan hasil pancingan yang ditaruh pemain di Tempat Makan ([hasPlayerFoodAtDining]).
      */
     fun update(
         world: RealmWorld,
         dtSec: Float,
         elapsedMs: Long,
         daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS,
-        isSnowstormActive: Boolean = false
+        isSnowstormActive: Boolean = false,
+        hasPlayerFoodAtDining: Boolean = false
     ) {
         ensureSynced(world, daySeconds, isSnowstormActive)
         val clampedDt = dtSec.coerceIn(0f, MAX_STEP_DT_SEC)
         val elapsedSec = elapsedMs / 1_000f
-        val phase = AmbientSchedule.resolvePhase(daySeconds, isSnowstormActive)
+        val basePhase = AmbientSchedule.resolvePhase(daySeconds, isSnowstormActive)
         for (i in mutableNpcs.indices) {
-            mutableNpcs[i].step(clampedDt, elapsedSec, phase, world.tileMap)
+            val npc = mutableNpcs[i]
+            val effectivePhase = if (basePhase == AmbientSchedulePhase.FREE_ROAM &&
+                hasPlayerFoodAtDining &&
+                npc.isEarthResident
+            ) {
+                AmbientSchedulePhase.PLAYER_FEAST
+            } else {
+                basePhase
+            }
+            npc.step(clampedDt, elapsedSec, effectivePhase, world.tileMap)
         }
+    }
+
+    /** Menghitung jumlah hewan NPC yang sudah tiba dan aktif menyantap makanan di Tempat Makan. */
+    fun countSettledDiningEaters(): Int {
+        var count = 0
+        for (i in mutableNpcs.indices) {
+            val npc = mutableNpcs[i]
+            if (npc.settledInScheduleSpot &&
+                (npc.activeSchedulePhase == AmbientSchedulePhase.PLAYER_FEAST ||
+                    npc.activeSchedulePhase == AmbientSchedulePhase.MORNING_MEAL)
+            ) {
+                count++
+            }
+        }
+        return count
     }
 
     /**
@@ -914,7 +958,8 @@ class AmbientAnimalNpcController {
             homeDurationSec: Float,
             animElapsedMs: Long,
             routineStep: Int,
-            slotSeed: Int
+            slotSeed: Int,
+            isEarthResident: Boolean = false
         ): AmbientAnimalNpc {
             val spot = SPOT_SPECS[slotIndex]
             val nestX = world.nestX + spot.nestDx
@@ -923,6 +968,8 @@ class AmbientAnimalNpcController {
             val diningY = world.diningY + spot.diningDy
             val lavaLeftX = world.lavaStartTileX * RealmLayout.TILE_SIZE.toFloat()
             val lavaRightX = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat()
+            val lakeLeftX = world.lakeLeftWorldX
+            val lakeRightX = world.lakeRightWorldX
 
             val startX: Float
             val startY: Float
@@ -944,7 +991,8 @@ class AmbientAnimalNpcController {
                     startBehavior = AmbientAnimalState.IDLE
                     settled = true
                 }
-                AmbientSchedulePhase.MORNING_MEAL -> {
+                AmbientSchedulePhase.MORNING_MEAL,
+                AmbientSchedulePhase.PLAYER_FEAST -> {
                     startX = diningX
                     startY = diningY
                     startFacing = spot.diningFacingRight
@@ -985,6 +1033,9 @@ class AmbientAnimalNpcController {
                 diningFacingRight = spot.diningFacingRight,
                 lavaLeftX = lavaLeftX,
                 lavaRightX = lavaRightX,
+                lakeLeftX = lakeLeftX,
+                lakeRightX = lakeRightX,
+                isEarthResident = isEarthResident,
                 animElapsedMs = animElapsedMs,
                 routineStep = routineStep,
                 slotSeed = slotSeed,
@@ -1000,7 +1051,8 @@ class AmbientAnimalNpcController {
         ) {
             val bounds = world.zoneBounds
             val center = bounds.centerTileX
-            val earthStart = center - RealmLayout.EARTH_RADIUS_TILES
+            // Batas aman sebelah kanan Danau Bumi agar hewan darat Bumi tidak pernah tercebur saat patroli.
+            val earthGroundSafeMinTile = world.lakeStartTileX + world.lakeWidthTiles + 2
             val earthEnd = center + RealmLayout.EARTH_RADIUS_TILES
             val groundY = world.spawnY
 
@@ -1015,7 +1067,7 @@ class AmbientAnimalNpcController {
                     canSoar = false,
                     homeX = tileCenterX(center - 6),
                     baseY = groundY,
-                    minX = tileCenterX(earthStart + 5),
+                    minX = tileCenterX(earthGroundSafeMinTile + 2),
                     maxX = tileCenterX(center + 14),
                     moveSpeedPxPerSec = 26f,
                     bobAmplitudePx = 0f,
@@ -1026,7 +1078,8 @@ class AmbientAnimalNpcController {
                     homeDurationSec = 240f,
                     animElapsedMs = 0L,
                     routineStep = 0,
-                    slotSeed = 1
+                    slotSeed = 1,
+                    isEarthResident = true
                 )
             )
 
@@ -1052,11 +1105,12 @@ class AmbientAnimalNpcController {
                     homeDurationSec = 65f,
                     animElapsedMs = 320L,
                     routineStep = 1,
-                    slotSeed = 2
+                    slotSeed = 2,
+                    isEarthResident = true
                 )
             )
 
-            // 3. Cyber-Bat terbang tenang di udara zona Bumi
+            // 3. Cyber-Bat terbang tenang di udara zona Bumi (boleh melintas di atas Danau)
             val earthBatBaseY = groundY - 94f
             out.add(
                 createNpc(
@@ -1068,7 +1122,7 @@ class AmbientAnimalNpcController {
                     canSoar = false,
                     homeX = tileCenterX(center - 2),
                     baseY = earthBatBaseY,
-                    minX = tileCenterX(earthStart + 3),
+                    minX = tileCenterX(world.lakeStartTileX),
                     maxX = tileCenterX(center + 11),
                     moveSpeedPxPerSec = 40f,
                     bobAmplitudePx = 14f,
@@ -1079,7 +1133,8 @@ class AmbientAnimalNpcController {
                     homeDurationSec = 210f,
                     animElapsedMs = 150L,
                     routineStep = 0,
-                    slotSeed = 3
+                    slotSeed = 3,
+                    isEarthResident = true
                 )
             )
 
@@ -1105,7 +1160,8 @@ class AmbientAnimalNpcController {
                     homeDurationSec = 300f,
                     animElapsedMs = 480L,
                     routineStep = 0,
-                    slotSeed = 4
+                    slotSeed = 4,
+                    isEarthResident = true
                 )
             )
 
@@ -1205,7 +1261,7 @@ class AmbientAnimalNpcController {
                     canSoar = true,
                     homeX = tileCenterX(center - 10),
                     baseY = groundY,
-                    minX = tileCenterX(earthStart + 3),
+                    minX = tileCenterX(earthGroundSafeMinTile),
                     maxX = tileCenterX(center + 10),
                     moveSpeedPxPerSec = 34f,
                     bobAmplitudePx = 0f,
@@ -1216,7 +1272,8 @@ class AmbientAnimalNpcController {
                     homeDurationSec = 85f,
                     animElapsedMs = 120L,
                     routineStep = 2,
-                    slotSeed = 8
+                    slotSeed = 8,
+                    isEarthResident = true
                 )
             )
 

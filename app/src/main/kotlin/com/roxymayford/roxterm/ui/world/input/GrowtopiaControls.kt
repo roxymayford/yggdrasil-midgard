@@ -45,6 +45,7 @@ import com.roxymayford.roxterm.ui.theme.RoxStatusError
 import com.roxymayford.roxterm.ui.theme.RoxStatusWorking
 import com.roxymayford.roxterm.ui.theme.RoxSurface
 import com.roxymayford.roxterm.ui.theme.RoxTextPrimary
+import com.roxymayford.roxterm.ui.world.FishingPhase
 import com.roxymayford.roxterm.ui.world.WorldAgentNode
 import com.roxymayford.roxterm.ui.world.render.AtlasRect
 import com.roxymayford.roxterm.ui.world.render.LoadedUiAtlas
@@ -84,7 +85,15 @@ fun GrowtopiaControlsOverlay(
     isNearButler: Boolean = false,
     isNearYggdrasil: Boolean = false,
     isNearErebus: Boolean = false,
-    isPlayerGrabbed: Boolean = false
+    isPlayerGrabbed: Boolean = false,
+    fishingPhase: FishingPhase = FishingPhase.IDLE,
+    isNearFishingRack: Boolean = false,
+    hasFishingRod: Boolean = false,
+    isHoldingFishingRod: Boolean = false,
+    heldFishName: String? = null,
+    isNearDining: Boolean = false,
+    isNearLakeShore: Boolean = false,
+    isLakeFrozen: Boolean = false
 ) {
     val actVisual = remember(
         nearbyBot,
@@ -94,7 +103,15 @@ fun GrowtopiaControlsOverlay(
         isNearButler,
         isNearYggdrasil,
         isNearErebus,
-        isPlayerGrabbed
+        isPlayerGrabbed,
+        fishingPhase,
+        isNearFishingRack,
+        hasFishingRod,
+        isHoldingFishingRod,
+        heldFishName,
+        isNearDining,
+        isNearLakeShore,
+        isLakeFrozen
     ) {
         resolveActTargetVisual(
             nearbyBot = nearbyBot,
@@ -104,7 +121,15 @@ fun GrowtopiaControlsOverlay(
             isNearButler = isNearButler,
             isNearYggdrasil = isNearYggdrasil,
             isNearErebus = isNearErebus,
-            isPlayerGrabbed = isPlayerGrabbed
+            isPlayerGrabbed = isPlayerGrabbed,
+            fishingPhase = fishingPhase,
+            isNearFishingRack = isNearFishingRack,
+            hasFishingRod = hasFishingRod,
+            isHoldingFishingRod = isHoldingFishingRod,
+            heldFishName = heldFishName,
+            isNearDining = isNearDining,
+            isNearLakeShore = isNearLakeShore,
+            isLakeFrozen = isLakeFrozen
         )
     }
 
@@ -473,7 +498,15 @@ private fun resolveActTargetVisual(
     isNearButler: Boolean = false,
     isNearYggdrasil: Boolean = false,
     isNearErebus: Boolean = false,
-    isPlayerGrabbed: Boolean = false
+    isPlayerGrabbed: Boolean = false,
+    fishingPhase: FishingPhase = FishingPhase.IDLE,
+    isNearFishingRack: Boolean = false,
+    hasFishingRod: Boolean = false,
+    isHoldingFishingRod: Boolean = false,
+    heldFishName: String? = null,
+    isNearDining: Boolean = false,
+    isNearLakeShore: Boolean = false,
+    isLakeFrozen: Boolean = false
 ): ActTargetVisual {
     if (isPlayerGrabbed) {
         return ActTargetVisual(
@@ -482,6 +515,24 @@ private fun resolveActTargetVisual(
             highlighted = true,
             borderColor = RoxStatusError,
             containerColor = Color(0xFF6B1424)
+        )
+    }
+    if (fishingPhase == FishingPhase.BITE) {
+        return ActTargetVisual(
+            label = "TARIK!",
+            subtitle = "Ikan Menyambar!",
+            highlighted = true,
+            borderColor = Color(0xFFFFC82E),
+            containerColor = Color(0xFF8C1D2C)
+        )
+    }
+    if (fishingPhase == FishingPhase.CASTING || fishingPhase == FishingPhase.WAITING) {
+        return ActTargetVisual(
+            label = "BATAL",
+            subtitle = "Menunggu Ikan...",
+            highlighted = true,
+            borderColor = Color(0xFF54A8FF),
+            containerColor = Color(0xFF173654)
         )
     }
     if (isPlayerAtDoor && activeDoorSessionName != null) {
@@ -544,6 +595,43 @@ private fun resolveActTargetVisual(
             borderColor = Color(0xFF8F5CE6),
             containerColor = Color(0xFF2B1D42)
         )
+    }
+    if (isNearFishingRack && (!hasFishingRod || isHoldingFishingRod)) {
+        return ActTargetVisual(
+            label = if (!hasFishingRod) "AMBIL" else "TARUH",
+            subtitle = "Rak Pancingan",
+            highlighted = true,
+            borderColor = Color(0xFFFFC82E),
+            containerColor = Color(0xFF3E2916)
+        )
+    }
+    if (isNearDining && heldFishName != null) {
+        return ActTargetVisual(
+            label = "BERI",
+            subtitle = "Taruh $heldFishName",
+            highlighted = true,
+            borderColor = Color(0xFF7BF08C),
+            containerColor = Color(0xFF173B28)
+        )
+    }
+    if (isNearLakeShore && isHoldingFishingRod) {
+        return if (isLakeFrozen) {
+            ActTargetVisual(
+                label = "BEKU",
+                subtitle = "Danau Beku",
+                highlighted = true,
+                borderColor = Color(0xFFA8E2FF),
+                containerColor = Color(0xFF1A344D)
+            )
+        } else {
+            ActTargetVisual(
+                label = "MANCING",
+                subtitle = "Lempar Kail",
+                highlighted = true,
+                borderColor = Color(0xFF54A8FF),
+                containerColor = Color(0xFF15365C)
+            )
+        }
     }
     return ActTargetVisual(
         label = "ACT",

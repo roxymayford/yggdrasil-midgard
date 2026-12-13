@@ -93,8 +93,30 @@ data class RealmWorld(
     val diningY: Float = spawnY,
     val hearthBotX: Float = nestX + 86f,
     val hearthBotY: Float = nestY,
-    val nestShelter: NestShelterBounds = NestShelterBounds(centerX = nestX, floorY = nestY)
-)
+    val nestShelter: NestShelterBounds = NestShelterBounds(centerX = nestX, floorY = nestY),
+    val lakeStartTileX: Int = (spawnX / RealmLayout.TILE_SIZE).toInt() - RealmLayout.LAKE_OFFSET_FROM_CENTER_TILES,
+    val lakeWidthTiles: Int = RealmLayout.LAKE_WIDTH_TILES,
+    val lakeDockX: Float = (lakeStartTileX + lakeWidthTiles) * RealmLayout.TILE_SIZE.toFloat() + 12f,
+    val lakeDockY: Float = spawnY,
+    val fishingRackX: Float = nestX - 88f,
+    val fishingRackY: Float = nestY
+) {
+    /** Koordinat X dunia tepi kiri cekungan danau Bumi. */
+    val lakeLeftWorldX: Float
+        get() = lakeStartTileX * RealmLayout.TILE_SIZE.toFloat()
+
+    /** Koordinat X dunia tepi kanan cekungan danau Bumi (berbatasan dengan dermaga & tempat makan). */
+    val lakeRightWorldX: Float
+        get() = (lakeStartTileX + lakeWidthTiles) * RealmLayout.TILE_SIZE.toFloat()
+
+    /** Koordinat Y dunia permukaan air danau (sejajar permukaan rumput Bumi). */
+    val lakeSurfaceWorldY: Float
+        get() = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+
+    /** Koordinat Y dunia dasar bedrock cekungan danau. */
+    val lakeBottomWorldY: Float
+        get() = RealmLayout.BEDROCK_START_ROW * RealmLayout.TILE_SIZE.toFloat()
+}
 
 /**
  * Generator tata letak dunia platformer terbuka 3-zona *Seven Sins Realm* bergaya *Growtopia*:
@@ -115,7 +137,11 @@ object RealmLayout {
 
     const val TILE_SIZE = 32
     const val EARTH_RADIUS_TILES = 23
-    const val EARTH_WIDTH_TILES = EARTH_RADIUS_TILES * 2 + 1
+    const val EARTH_LEFT_EXTENSION_TILES = 14
+    const val EARTH_LEFT_RADIUS_TILES = EARTH_RADIUS_TILES + EARTH_LEFT_EXTENSION_TILES
+    const val EARTH_WIDTH_TILES = EARTH_LEFT_RADIUS_TILES + 1 + EARTH_RADIUS_TILES
+    const val LAKE_WIDTH_TILES = 9
+    const val LAKE_OFFSET_FROM_CENTER_TILES = 32
     const val EARTH_BASE_BOOTH_COUNT = 2
     const val BASE_HEIGHT_TILES = 24
     const val BASE_BOOTH_CAPACITY = 12
@@ -133,7 +159,7 @@ object RealmLayout {
 
     private const val BASE_SIDE_BOOTHS = 5
     private const val BASE_CENTER_TILE_X =
-        SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES + EARTH_RADIUS_TILES
+        SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES + EARTH_LEFT_RADIUS_TILES
 
     /** Koordinat X spawn bawaan (pusat White Door di peta 14-bilik seimbang). */
     const val DEFAULT_SPAWN_X = BASE_CENTER_TILE_X * TILE_SIZE + 16f
@@ -161,8 +187,8 @@ object RealmLayout {
         val widthTiles = sideWidth * 2 + EARTH_WIDTH_TILES
         val heightTiles = BASE_HEIGHT_TILES
 
-        val centerTileX = sideWidth + EARTH_RADIUS_TILES
-        val hellEndTileX = centerTileX - EARTH_RADIUS_TILES - 1
+        val centerTileX = sideWidth + EARTH_LEFT_RADIUS_TILES
+        val hellEndTileX = centerTileX - EARTH_LEFT_RADIUS_TILES - 1
         val heavenStartTileX = centerTileX + EARTH_RADIUS_TILES + 1
         val zoneBounds = ZoneBounds(
             hellEndTileX = hellEndTileX,
@@ -192,8 +218,8 @@ object RealmLayout {
             TileType.LAVA
         )
 
-        // 2. ZONA BUMI (tengah, luas radius ±23 tile): grass-top + dirt + bedrock tengah + solid Dirt Lock di atas White Door.
-        val earthStartX = centerTileX - EARTH_RADIUS_TILES
+        // 2. ZONA BUMI (tengah, perluasan kiri 37 tile utk Danau + kanan 23 tile = 61 tile total).
+        val earthStartX = centerTileX - EARTH_LEFT_RADIUS_TILES
         val earthEndX = centerTileX + EARTH_RADIUS_TILES
         builder.fillRect(earthStartX, GROUND_SURFACE_ROW, earthEndX, GROUND_SURFACE_ROW, TileType.GRASS_TOP)
         builder.fillRect(earthStartX, SUBSURFACE_ROW, earthEndX, SUBSURFACE_ROW, TileType.DIRT)
@@ -201,7 +227,13 @@ object RealmLayout {
         // Blok Dirt Lock solid tepat di atas White Door (row 18 = 64 px / 2.0 ubin dari lantai, aman dilompati).
         builder.setTile(centerTileX, GROUND_SURFACE_ROW - 2, TileType.WORLD_LOCK)
 
-        // Dekorasi alam Bumi di kedua tepi zona Bumi (jauh dari area spawn & bilik bot).
+        // Cekungan Danau Bumi 9 tile tepat di sebelah kiri Tempat Makan (`center - 32 .. center - 24`).
+        val lakeStartTileX = centerTileX - LAKE_OFFSET_FROM_CENTER_TILES
+        val lakeEndTileX = lakeStartTileX + LAKE_WIDTH_TILES - 1
+        builder.fillRect(lakeStartTileX, GROUND_SURFACE_ROW, lakeEndTileX, GROUND_SURFACE_ROW, TileType.WATER)
+        builder.fillRect(lakeStartTileX, SUBSURFACE_ROW, lakeEndTileX, SUBSURFACE_ROW, TileType.WATER_DEEP)
+
+        // Dekorasi alam Bumi di kedua tepi zona Bumi (jauh dari danau, area spawn, & bilik bot).
         builder.setTile(earthStartX, GROUND_SURFACE_ROW - 1, TileType.BUSH)
         builder.setTile(earthStartX + 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
         builder.setTile(earthEndX - 1, GROUND_SURFACE_ROW - 1, TileType.FLOWER)
@@ -229,8 +261,23 @@ object RealmLayout {
                 zone = WorldZone.HEAVEN
             )
         )
-        // Sepasang obor hangat di pusat Bumi agar Yggdrasil, Butler, dan Erebus terang saat malam,
-        // ditambah dua obor di padang sanctuary kiri Yggdrasil untuk Nest & Tempat Makan.
+        // Sepasang obor hangat di tepi kiri danau, tepi kanan dermaga, padang sanctuary, & pusat Bumi.
+        torches.add(
+            TorchAnchor(
+                x = (lakeStartTileX - 2) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = false,
+                zone = WorldZone.EARTH
+            )
+        )
+        torches.add(
+            TorchAnchor(
+                x = (lakeEndTileX + 2) * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = false,
+                zone = WorldZone.EARTH
+            )
+        )
         torches.add(
             TorchAnchor(
                 x = (centerTileX - 15) * TILE_SIZE + 16f,
@@ -362,6 +409,9 @@ object RealmLayout {
         val butlerX = spawnX - 48f
         val erebusX = (centerTileX + 2) * TILE_SIZE + 16f
 
+        val lakeDockX = (lakeStartTileX + LAKE_WIDTH_TILES) * TILE_SIZE.toFloat() + 12f
+        val fishingRackX = nestX - 88f
+
         return RealmWorld(
             tileMap = builder.build(),
             zoneBounds = zoneBounds,
@@ -385,7 +435,13 @@ object RealmLayout {
             diningY = spawnY,
             hearthBotX = nestX + 86f,
             hearthBotY = spawnY,
-            nestShelter = NestShelterBounds(centerX = nestX, floorY = spawnY)
+            nestShelter = NestShelterBounds(centerX = nestX, floorY = spawnY),
+            lakeStartTileX = lakeStartTileX,
+            lakeWidthTiles = LAKE_WIDTH_TILES,
+            lakeDockX = lakeDockX,
+            lakeDockY = spawnY,
+            fishingRackX = fishingRackX,
+            fishingRackY = spawnY
         )
     }
 

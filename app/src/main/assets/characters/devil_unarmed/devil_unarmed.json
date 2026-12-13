@@ -1,0 +1,197 @@
+{
+  "schemaVersion": 1,
+  "id": "devil_unarmed",
+  "image": "body_sheet.png",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "columns": 8,
+  "anchor": {
+    "x": 64,
+    "y": 118
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        165,
+        170,
+        160,
+        150,
+        170,
+        155
+      ],
+      "fps": 6.19,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "durationsMs": [
+        85,
+        85,
+        85,
+        85,
+        85,
+        85,
+        85,
+        85
+      ],
+      "fps": 11.76,
+      "loop": true
+    },
+    "jump_up": {
+      "frames": [
+        14,
+        15,
+        16,
+        17
+      ],
+      "durationsMs": [
+        60,
+        80,
+        80,
+        85
+      ],
+      "fps": 13.11,
+      "loop": false
+    },
+    "fall": {
+      "frames": [
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "durationsMs": [
+        75,
+        75,
+        95,
+        90,
+        80,
+        80
+      ],
+      "fps": 12.12,
+      "loop": true
+    },
+    "land": {
+      "frames": [
+        24,
+        25,
+        26
+      ],
+      "durationsMs": [
+        60,
+        70,
+        80
+      ],
+      "fps": 14.29,
+      "loop": false
+    },
+    "action": {
+      "frames": [
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34
+      ],
+      "durationsMs": [
+        65,
+        60,
+        50,
+        55,
+        65,
+        65,
+        65,
+        75
+      ],
+      "fps": 16.0,
+      "loop": false
+    },
+    "shocked": {
+      "frames": [
+        35,
+        36,
+        37,
+        38
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.52,
+      "loop": true
+    },
+    "angry": {
+      "frames": [
+        39,
+        40,
+        41,
+        42
+      ],
+      "durationsMs": [
+        115,
+        115,
+        115,
+        115
+      ],
+      "fps": 8.7,
+      "loop": true
+    },
+    "grossed": {
+      "frames": [
+        43,
+        44,
+        45,
+        46
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    },
+    "happy": {
+      "frames": [
+        47,
+        48,
+        49,
+        50
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140
+      ],
+      "fps": 7.14,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

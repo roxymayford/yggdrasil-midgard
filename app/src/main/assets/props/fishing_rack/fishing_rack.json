@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "id": "fishing_rack",
+  "image": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 64,
+  "columns": 3,
+  "anchor": {
+    "x": 24,
+    "y": 60
+  },
+  "animations": {
+    "with_rod": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        280,
+        280,
+        280,
+        280
+      ],
+      "fps": 3.6,
+      "loop": true
+    },
+    "empty": {
+      "frames": [
+        4,
+        5
+      ],
+      "durationsMs": [
+        450,
+        450
+      ],
+      "fps": 2.2,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

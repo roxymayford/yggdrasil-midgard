@@ -26,6 +26,8 @@ import com.roxymayford.roxterm.domain.model.BotAppearanceRandomizer
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.CreatedHomeDirectory
+import com.roxymayford.roxterm.domain.model.FishRarity
+import com.roxymayford.roxterm.domain.model.FishSpecies
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
 import com.roxymayford.roxterm.domain.model.HostKeyPin
@@ -35,15 +37,18 @@ import com.roxymayford.roxterm.domain.model.ProjectDirectory
 import com.roxymayford.roxterm.domain.model.ProjectDirectoryResolver
 import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import com.roxymayford.roxterm.domain.model.WorldInventoryState
 import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.domain.model.WorldSeasonCalendar
 import com.roxymayford.roxterm.domain.repository.TmuxRepository
 import com.roxymayford.roxterm.domain.repository.VaultRepository
 import com.roxymayford.roxterm.ui.world.input.InputState
+import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
 import com.roxymayford.roxterm.ui.world.tile.BoothSlot
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -177,7 +182,13 @@ data class WorldUiState(
     val currentZone: WorldZone = WorldZone.EARTH,
     val isNearButler: Boolean = false,
     val isNearYggdrasil: Boolean = false,
-    val isNearErebus: Boolean = false
+    val isNearErebus: Boolean = false,
+    val inventoryState: WorldInventoryState = WorldInventoryState(),
+    val isNearFishingRack: Boolean = false,
+    val isNearDining: Boolean = false,
+    val isNearLakeShore: Boolean = false,
+    val fishingPhase: FishingPhase = FishingPhase.IDLE,
+    val diningFishCount: Int = 0
 )
 
 /**
@@ -434,6 +445,43 @@ object WorldMovementMath {
     }
 
     /**
+     * Memeriksa apakah posisi pemain berada di dekat Rak Pancingan di sisi kiri dalam Sarang NPC.
+     */
+    fun isWithinFishingRackRange(
+        playerX: Float,
+        playerY: Float,
+        world: RealmWorld,
+        radiusX: Float = 38f,
+        toleranceY: Float = 44f
+    ): Boolean {
+        return abs(playerX - world.fishingRackX) <= radiusX &&
+            abs(playerY - world.fishingRackY) <= toleranceY
+    }
+
+    /**
+     * Memeriksa apakah posisi pemain berada di dekat meja Tempat Makan NPC (`npc_dining`).
+     */
+    fun isWithinDiningRange(
+        playerX: Float,
+        playerY: Float,
+        world: RealmWorld,
+        radiusX: Float = 68f,
+        toleranceY: Float = 44f
+    ): Boolean {
+        return abs(playerX - world.diningX) <= radiusX &&
+            abs(playerY - world.diningY) <= toleranceY
+    }
+
+    /**
+     * Memeriksa apakah posisi pemain berada di tepi Danau Bumi dan siap melempar kail pancing.
+     */
+    fun isWithinLakeShoreRange(
+        playerX: Float,
+        playerY: Float,
+        world: RealmWorld
+    ): Boolean = FishingController.isWithinShore(playerX, playerY, world)
+
+    /**
      * Memvalidasi path direktori kerja agar aman terhadap path traversal dan karakter kontrol.
      * String kosong dianggap valid karena akan jatuh kembali ke direktori `~`.
      */
@@ -574,6 +622,8 @@ class WorldViewModel(
     private val pollMutex = Mutex()
     private val projectDirectoryMutex = Mutex()
     private val autoConnectMutex = Mutex()
+    private val inventoryPersistMutex = Mutex()
+    private val pendingInventoryWrites = AtomicInteger(0)
     @Volatile
     private var hasLoadedProjectDirectories = false
     @Volatile
@@ -643,7 +693,12 @@ class WorldViewModel(
                         weatherOverrideMode = snapshot.weatherOverrideMode,
                         seasonOverrideMode = snapshot.seasonOverrideMode,
                         activeSeason = seasonStatus.activeSeason,
-                        seasonRemainingDays = seasonStatus.remainingDays
+                        seasonRemainingDays = seasonStatus.remainingDays,
+                        inventoryState = if (pendingInventoryWrites.get() == 0) {
+                            snapshot.inventoryState
+                        } else {
+                            state.inventoryState
+                        }
                     )
                 }
             }
@@ -1009,6 +1064,21 @@ class WorldViewModel(
                 radiusX = EREBUS_INTERACT_RADIUS_PX,
                 toleranceY = EREBUS_VERTICAL_TOLERANCE_PX
             )
+        val noCoreTarget = doorNode == null &&
+            nearestBot == null &&
+            emptyBooth == null &&
+            !nearButler &&
+            !nearYggdrasil &&
+            !nearErebus
+        val nearFishingRack = noCoreTarget &&
+            WorldMovementMath.isWithinFishingRackRange(x, y, currentWorld)
+        val nearDining = noCoreTarget &&
+            !nearFishingRack &&
+            WorldMovementMath.isWithinDiningRange(x, y, currentWorld)
+        val nearLakeShore = noCoreTarget &&
+            !nearFishingRack &&
+            !nearDining &&
+            WorldMovementMath.isWithinLakeShoreRange(x, y, currentWorld)
 
         val newBotSession = nearestBot?.sessionName
         val newDoorSession = doorNode?.sessionName
@@ -1023,7 +1093,10 @@ class WorldViewModel(
             state.activeDoorSessionName != newDoorSession ||
             state.isNearButler != nearButler ||
             state.isNearYggdrasil != nearYggdrasil ||
-            state.isNearErebus != nearErebus
+            state.isNearErebus != nearErebus ||
+            state.isNearFishingRack != nearFishingRack ||
+            state.isNearDining != nearDining ||
+            state.isNearLakeShore != nearLakeShore
         ) {
             _uiState.update { current ->
                 current.copy(
@@ -1034,7 +1107,10 @@ class WorldViewModel(
                     activeDoorSessionName = newDoorSession,
                     isNearButler = nearButler,
                     isNearYggdrasil = nearYggdrasil,
-                    isNearErebus = nearErebus
+                    isNearErebus = nearErebus,
+                    isNearFishingRack = nearFishingRack,
+                    isNearDining = nearDining,
+                    isNearLakeShore = nearLakeShore
                 )
             }
             val cue = WorldFeedbackPolicy.detectProximityEnterCue(prevTarget, newTarget)
@@ -1043,7 +1119,9 @@ class WorldViewModel(
             } else if (
                 (!state.isNearButler && nearButler) ||
                 (!state.isNearYggdrasil && nearYggdrasil) ||
-                (!state.isNearErebus && nearErebus)
+                (!state.isNearErebus && nearErebus) ||
+                (!state.isNearFishingRack && nearFishingRack) ||
+                (!state.isNearDining && nearDining && state.inventoryState.heldFishSpecies != null)
             ) {
                 _feedbackCues.tryEmit(WorldFeedbackCue.PROXIMITY_ENTER)
             }
@@ -1065,7 +1143,11 @@ class WorldViewModel(
                 currentZone = WorldZone.EARTH,
                 isNearButler = false,
                 isNearYggdrasil = false,
-                isNearErebus = false
+                isNearErebus = false,
+                isNearFishingRack = false,
+                isNearDining = false,
+                isNearLakeShore = false,
+                fishingPhase = FishingPhase.IDLE
             )
         }
     }
@@ -1078,6 +1160,11 @@ class WorldViewModel(
      */
     fun onActionPressed(playerX: Float, playerY: Float) {
         val state = _uiState.value
+
+        if (simulationState.fishingController.isActive) {
+            handleActiveFishingAction()
+            return
+        }
 
         val doorNode = WorldMovementMath.findDoorAtPlayer(playerX, playerY, state.agentNodes)
         if (doorNode != null) {
@@ -1162,7 +1249,310 @@ class WorldViewModel(
             return
         }
 
+        if (WorldMovementMath.isWithinFishingRackRange(playerX, playerY, currentWorld)) {
+            onInteractFishingRack()
+            return
+        }
+
+        val heldFish = state.inventoryState.heldFishSpecies
+        if (heldFish != null && WorldMovementMath.isWithinDiningRange(playerX, playerY, currentWorld)) {
+            onPlaceFishAtDining(heldFish)
+            return
+        }
+
+        if (state.inventoryState.isHoldingFishingRod &&
+            WorldMovementMath.isWithinLakeShoreRange(playerX, playerY, currentWorld)
+        ) {
+            startFishingCast(playerX, playerY)
+            return
+        }
+
         _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+    }
+
+    /** Memilih item di kotak Inventory bergaya Growtopia (Pedang Ganda Default, Pancingan, atau Ikan). */
+    fun onEquipInventoryItem(itemId: String) {
+        val current = _uiState.value.inventoryState
+        val next = current.equipItem(itemId)
+        if (next == current) return
+        if (!next.isHoldingFishingRod && simulationState.fishingController.isActive) {
+            simulationState.fishingController.cancel()
+        }
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = next,
+                fishingPhase = simulationState.fishingController.phase
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        persistInventoryState()
+    }
+
+    /** Menangani interaksi ambil atau taruh Pancingan pada Rak Pancingan di dalam Sarang NPC. */
+    fun onInteractFishingRack() {
+        val current = _uiState.value.inventoryState
+        when {
+            !current.hasFishingRod -> {
+                val next = current.pickupFishingRod()
+                _uiState.update { state ->
+                    state.copy(
+                        inventoryState = next,
+                        bannerMessage = "Pancingan diambil dari rak Sarang! Bawa ke tepi Danau untuk memancing.",
+                        isBannerError = false
+                    )
+                }
+                simulationState.particlePool.emitInteractBurst(currentWorld.fishingRackX, currentWorld.fishingRackY - 10f)
+                _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+                persistInventoryState()
+            }
+            current.isHoldingFishingRod -> {
+                if (simulationState.fishingController.isActive) {
+                    simulationState.fishingController.cancel()
+                }
+                val next = current.stowFishingRod()
+                _uiState.update { state ->
+                    state.copy(
+                        inventoryState = next,
+                        fishingPhase = simulationState.fishingController.phase,
+                        bannerMessage = "Pancingan ditaruh kembali di rak Sarang.",
+                        isBannerError = false
+                    )
+                }
+                _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+                persistInventoryState()
+            }
+            else -> {
+                _uiState.update { state ->
+                    state.copy(
+                        bannerMessage = "Pancingan sudah ada di tas. Pegang Pancingan dulu untuk menaruhnya di rak.",
+                        isBannerError = false
+                    )
+                }
+                _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            }
+        }
+    }
+
+    /** Menangani ketukan langsung pada Rak Pancingan di Canvas (ambil/taruh bila dekat, beri petunjuk bila jauh). */
+    fun onFishingRackTapped(playerX: Float, playerY: Float) {
+        if (WorldMovementMath.isWithinFishingRackRange(playerX, playerY, currentWorld)) {
+            onInteractFishingRack()
+        } else {
+            _uiState.update { state ->
+                state.copy(
+                    bannerMessage = "Dekati Rak Pancingan di dalam Sarang untuk mengambil atau menaruh pancingan.",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        }
+    }
+
+    /** Menangani ketukan langsung pada meja Tempat Makan NPC di Canvas. */
+    fun onDiningTableTapped(playerX: Float, playerY: Float) {
+        val heldFish = _uiState.value.inventoryState.heldFishSpecies
+        if (heldFish == null) {
+            val count = simulationState.diningFeastController.fishCount
+            val msg = if (count > 0) {
+                "Ada $count ikan di Tempat Makan! Hewan roaming sedang menyantapnya."
+            } else {
+                "Pegang ikan dari tas lalu ketuk Tempat Makan untuk memberi makan hewan roaming."
+            }
+            _uiState.update { it.copy(bannerMessage = msg, isBannerError = false) }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        if (WorldMovementMath.isWithinDiningRange(playerX, playerY, currentWorld)) {
+            onPlaceFishAtDining(heldFish)
+        } else {
+            _uiState.update {
+                it.copy(
+                    bannerMessage = "Dekati Tempat Makan untuk menaruh ${heldFish.displayName} bagi hewan roaming.",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        }
+    }
+
+    /** Menangani ketukan langsung pada area Danau Bumi di Canvas untuk melempar atau menarik kail pancing. */
+    fun onLakeTapped(playerX: Float, playerY: Float) {
+        if (simulationState.fishingController.isActive) {
+            handleActiveFishingAction()
+            return
+        }
+        val state = _uiState.value
+        if (!state.inventoryState.isHoldingFishingRod) {
+            val msg = if (state.activeSeason == WorldSeason.WINTER) {
+                "Danau Bumi membeku di musim salju — bisa diinjak dan diseberangi!"
+            } else if (!state.inventoryState.hasFishingRod) {
+                "Ambil Pancingan dulu di Rak dalam Sarang NPC untuk memancing di danau."
+            } else {
+                "Pilih Pancingan dari kotak Inventory untuk memancing di danau."
+            }
+            _uiState.update { it.copy(bannerMessage = msg, isBannerError = false) }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        startFishingCast(playerX, playerY)
+    }
+
+    /** Meletakkan 1 ekor ikan [species] dari Inventory ke meja Tempat Makan NPC (`npc_dining`). */
+    fun onPlaceFishAtDining(species: FishSpecies) {
+        val current = _uiState.value.inventoryState
+        val consumed = current.consumeFish(species) ?: return
+        val placed = simulationState.diningFeastController.placeFish(species)
+        if (!placed) {
+            _uiState.update { state ->
+                state.copy(
+                    bannerMessage = "Meja Tempat Makan penuh (maksimal ${DiningFeastController.MAX_PLACED_FISH} ikan). Tunggu pet menghabiskannya!",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        val isStormNow = simulationState.seasonController.isSnowstormActive
+        val phaseNow = AmbientSchedule.resolvePhase(
+            CelestialOrbitMath.currentLocalSecondsOfDay(),
+            isStormNow
+        )
+        val banner = when (phaseNow) {
+            AmbientSchedulePhase.STORM_SHELTER ->
+                "${species.displayName} ditaruh di Tempat Makan! Hewan sedang berteduh dari badai salju."
+            AmbientSchedulePhase.NEST_SLEEP ->
+                "${species.displayName} ditaruh di Tempat Makan! Hewan akan memakannya saat bangun pagi."
+            else ->
+                "${species.displayName} ditaruh di Tempat Makan! Hewan roaming segera datang makan."
+        }
+        val diningCount = simulationState.diningFeastController.fishCount
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = consumed,
+                diningFishCount = diningCount,
+                bannerMessage = banner,
+                isBannerError = false
+            )
+        }
+        simulationState.particlePool.emitDiningFeastCrumbs(currentWorld.diningX, currentWorld.diningY - 22f)
+        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+        persistInventoryState()
+    }
+
+    /** Dipanggil dari loop simulasi saat ikan berhasil dipancing hingga masuk ke tangan Devil. */
+    fun onFishCaught(species: FishSpecies, noticeMessage: String?) {
+        val next = _uiState.value.inventoryState.addFish(species)
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = next,
+                fishingPhase = simulationState.fishingController.phase,
+                bannerMessage = noticeMessage ?: "Dapat ${species.displayName} (${species.dropRateLabel})!",
+                isBannerError = false
+            )
+        }
+        val cue = when (species.rarity) {
+            FishRarity.MYTHIC,
+            FishRarity.EPIC -> WorldFeedbackCue.AGENT_TASK_DONE
+            else -> WorldFeedbackCue.QUICK_REPLY_SENT
+        }
+        _feedbackCues.tryEmit(cue)
+        persistInventoryState()
+    }
+
+    /** Menyinkronkan perubahan fase memancing & pesan notifikasi non-60Hz ke [WorldUiState]. */
+    fun onFishingRuntimeSync(
+        phase: FishingPhase,
+        noticeMessage: String?,
+        biteTriggered: Boolean
+    ) {
+        val current = _uiState.value
+        if (current.fishingPhase != phase || noticeMessage != null) {
+            _uiState.update { state ->
+                state.copy(
+                    fishingPhase = phase,
+                    bannerMessage = noticeMessage ?: state.bannerMessage,
+                    isBannerError = if (noticeMessage != null) false else state.isBannerError
+                )
+            }
+        }
+        if (biteTriggered) {
+            _feedbackCues.tryEmit(WorldFeedbackCue.AGENT_ATTENTION_ALERT)
+        }
+    }
+
+    /** Menyinkronkan jumlah ikan tersisa di meja Tempat Makan saat hewan roaming menghabiskan ikan. */
+    fun onDiningFishCountChanged(newCount: Int) {
+        if (_uiState.value.diningFishCount != newCount) {
+            _uiState.update { it.copy(diningFishCount = newCount) }
+        }
+    }
+
+    private fun startFishingCast(playerX: Float, playerY: Float) {
+        val isFrozen = _uiState.value.activeSeason == WorldSeason.WINTER
+        when (simulationState.fishingController.startCast(playerX, playerY, currentWorld, isLakeFrozen = isFrozen)) {
+            FishingCastOutcome.STARTED -> {
+                simulationState.playerBody.facingRight = simulationState.fishingController.castFacingRight
+                simulationState.playerPose.facingRight = simulationState.fishingController.castFacingRight
+                simulationState.lastUserActivityWallMs = System.currentTimeMillis()
+                _uiState.update { it.copy(fishingPhase = simulationState.fishingController.phase) }
+                _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            }
+            FishingCastOutcome.LAKE_FROZEN -> {
+                _uiState.update {
+                    it.copy(
+                        bannerMessage = "Danau membeku di musim salju — tidak bisa memancing saat beku!",
+                        isBannerError = false
+                    )
+                }
+                _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            }
+            FishingCastOutcome.NOT_AT_SHORE -> {
+                _uiState.update {
+                    it.copy(
+                        bannerMessage = "Berdiri di dermaga atau tepi Danau untuk melempar kail pancing.",
+                        isBannerError = false
+                    )
+                }
+                _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            }
+        }
+    }
+
+    private fun handleActiveFishingAction() {
+        val result = simulationState.fishingController.onActionPressed()
+        if (result.splashWorldX != null && result.splashWorldY != null) {
+            simulationState.particlePool.emitWaterSplash(result.splashWorldX, result.splashWorldY, isBig = true)
+        }
+        if (result.cameraTrauma > 0f) {
+            simulationState.addTrauma(result.cameraTrauma, _uiState.value.reduceCameraShake)
+        }
+        if (result.overrideFacingRight != null) {
+            simulationState.playerBody.facingRight = result.overrideFacingRight
+            simulationState.playerPose.facingRight = result.overrideFacingRight
+        }
+        simulationState.lastUserActivityWallMs = System.currentTimeMillis()
+        _uiState.update { state ->
+            state.copy(
+                fishingPhase = simulationState.fishingController.phase,
+                bannerMessage = result.noticeMessage ?: state.bannerMessage,
+                isBannerError = if (result.noticeMessage != null) false else state.isBannerError
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+    }
+
+    private fun persistInventoryState() {
+        val prefsStore = worldPreferencesDataStore ?: return
+        pendingInventoryWrites.incrementAndGet()
+        viewModelScope.launch(dispatchers.io) {
+            try {
+                inventoryPersistMutex.withLock {
+                    prefsStore.setInventoryState(_uiState.value.inventoryState)
+                }
+            } finally {
+                pendingInventoryWrites.decrementAndGet()
+            }
+        }
     }
 
     /**

@@ -14,7 +14,10 @@ enum class TileCollision {
     NONE,
 
     /** Ubin bahaya visual (lava animasi) tanpa kolisi padat; dasar bedrock di bawahnya menahan pemain. */
-    HAZARD_VISUAL
+    HAZARD_VISUAL,
+
+    /** Ubin cairan danau (berenang saat cair, membeku menjadi es padat di musim Salju). */
+    LIQUID
 }
 
 /**
@@ -54,7 +57,9 @@ enum class TileType(
     BUSH(id = 16, collision = TileCollision.NONE),
     FLOWER(id = 17, collision = TileCollision.NONE),
     SIGN_HEAVEN(id = 18, collision = TileCollision.NONE),
-    BOOTH_TRIM_HEAVEN(id = 19, collision = TileCollision.NONE);
+    BOOTH_TRIM_HEAVEN(id = 19, collision = TileCollision.NONE),
+    WATER(id = 20, collision = TileCollision.LIQUID),
+    WATER_DEEP(id = 21, collision = TileCollision.LIQUID);
 
     companion object {
         private val byId = entries.toTypedArray()

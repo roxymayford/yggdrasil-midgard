@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "lake_dock",
+  "image": "sheet.png",
+  "frameWidth": 64,
+  "frameHeight": 48,
+  "columns": 4,
+  "anchor": {
+    "x": 48,
+    "y": 34
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        320,
+        320,
+        320,
+        320
+      ],
+      "fps": 3.1,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

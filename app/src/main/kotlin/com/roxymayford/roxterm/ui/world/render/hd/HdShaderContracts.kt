@@ -43,6 +43,15 @@ class HdFrameContext {
     var lavaRightScreenX: Float = 0f
     var lavaTopScreenY: Float = 0f
 
+    var lakeLeftScreenX: Float = 0f
+    var lakeRightScreenX: Float = 0f
+    var lakeTopScreenY: Float = 0f
+    var lakeBottomScreenY: Float = 0f
+    var isLakeFrozen: Boolean = false
+    var groundSurfaceScreenY: Float = 0f
+    var weatherRainIntensity: Float = 0f
+    var weatherDawnFogIntensity: Float = 0f
+
     var sunScreenX: Float = 0f
     var sunScreenY: Float = 0f
     var moonScreenX: Float = 0f
@@ -106,6 +115,14 @@ class HdFrameContext {
         lavaLeftScreenX: Float,
         lavaRightScreenX: Float,
         lavaTopScreenY: Float,
+        lakeLeftScreenX: Float = 0f,
+        lakeRightScreenX: Float = 0f,
+        lakeTopScreenY: Float = 0f,
+        lakeBottomScreenY: Float = 0f,
+        isLakeFrozen: Boolean = false,
+        groundSurfaceScreenY: Float = 0f,
+        weatherRainIntensity: Float = 0f,
+        weatherDawnFogIntensity: Float = 0f,
         sunScreenX: Float,
         sunScreenY: Float,
         moonScreenX: Float,
@@ -132,6 +149,14 @@ class HdFrameContext {
         this.lavaLeftScreenX = lavaLeftScreenX
         this.lavaRightScreenX = lavaRightScreenX
         this.lavaTopScreenY = lavaTopScreenY
+        this.lakeLeftScreenX = lakeLeftScreenX
+        this.lakeRightScreenX = lakeRightScreenX
+        this.lakeTopScreenY = lakeTopScreenY
+        this.lakeBottomScreenY = lakeBottomScreenY
+        this.isLakeFrozen = isLakeFrozen
+        this.groundSurfaceScreenY = groundSurfaceScreenY
+        this.weatherRainIntensity = weatherRainIntensity.coerceIn(0f, 1f)
+        this.weatherDawnFogIntensity = weatherDawnFogIntensity.coerceIn(0f, 1f)
         this.sunScreenX = sunScreenX
         this.sunScreenY = sunScreenY
         this.moonScreenX = moonScreenX

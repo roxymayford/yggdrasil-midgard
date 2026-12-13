@@ -246,4 +246,53 @@ class WorldWeatherControllerTest {
         }
         assertTrue(sawAutoStorm, "Siklus otomatis musim Salju harus memicu fase Badai Salju")
     }
+
+    @Test
+    fun `heavy earth rain triggers global lightning bolts and boosts wind strength while respecting reduceFlashing`() {
+        val calmWind = WorldWeatherController()
+        calmWind.stepWind(dtMs = 500f, snowstormIntensity = 0f)
+        val baseWind = calmWind.windStrength
+
+        val weatherStorm = WorldWeatherController()
+        var sawEarthLightning = false
+        repeat(600) {
+            weatherStorm.step(
+                dtMs = 60f,
+                currentZone = WorldZone.EARTH,
+                dawnFactor = 0f,
+                overrideMode = WeatherOverrideMode.RAIN,
+                reduceFlashing = false,
+                cameraOriginX = 400f,
+                cameraOriginY = 0f,
+                visibleWorldW = 360f,
+                visibleWorldH = 200f,
+                groundSurfaceWorldY = 160f,
+                snowstormIntensity = 0f
+            )
+            if (weatherStorm.earthLightningFlash > 0.2f) {
+                sawEarthLightning = true
+            }
+        }
+        assertTrue(sawEarthLightning, "Hujan lebat di Bumi harus memicu petir global")
+        assertTrue(weatherStorm.windStrength > baseWind + 0.35f)
+        assertTrue(weatherStorm.lightningBoltSeed > 1)
+
+        val weatherNoFlash = WorldWeatherController()
+        repeat(600) {
+            weatherNoFlash.step(
+                dtMs = 60f,
+                currentZone = WorldZone.EARTH,
+                dawnFactor = 0f,
+                overrideMode = WeatherOverrideMode.RAIN,
+                reduceFlashing = true,
+                cameraOriginX = 400f,
+                cameraOriginY = 0f,
+                visibleWorldW = 360f,
+                visibleWorldH = 200f,
+                groundSurfaceWorldY = 160f
+            )
+            assertEquals(0f, weatherNoFlash.earthLightningFlash)
+            assertEquals(0f, weatherNoFlash.globalLightningFlash)
+        }
+    }
 }

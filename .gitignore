@@ -20,11 +20,15 @@ id_ed25519*
 .env
 .env.*
 
+# Art tooling & scratch previews (installed via scripts/setup_art_tools.sh)
+tools/pixelbolt/
+art/tmp/
+
 # Python bytecode caches
 __pycache__/
 *.pyc
 
 # Rust desktop build artifacts
 /desktop/target/
-*.exe
-*.pdb
+
+

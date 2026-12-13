@@ -247,7 +247,15 @@ data class HdShaderFeatureFlags(
     val depthOfFieldBlur: Boolean,
     val cinematicChromaticAndGrain: Boolean,
     val allowPulsingEffects: Boolean,
-    val requiresAndroid13Note: Boolean
+    val requiresAndroid13Note: Boolean,
+    val volumetricFogLayers: Int,
+    val foregroundVolumetricMist: Boolean,
+    val lakeSurfaceReflections: Boolean,
+    val lakeFloorCaustics: Boolean,
+    val botStatusShaders: Boolean,
+    val windSwayFoliage: Boolean,
+    val lensRaindrops: Boolean,
+    val globalLightningBolts: Boolean
 ) {
     val isAnyHdEffectEnabled: Boolean
         get() = effectiveLevel != HdShaderLevel.OFF
@@ -314,7 +322,21 @@ object HdShaderFeatureResolver {
             depthOfFieldBlur = extremeOrMax && supportsAgsl,
             cinematicChromaticAndGrain = extremeOrMax && supportsAgsl && cinematicPostFxEnabled && !reduceFlashing,
             allowPulsingEffects = !reduceFlashing,
-            requiresAndroid13Note = requestedLevel.isUltraOrHigher && !supportsAgsl
+            requiresAndroid13Note = requestedLevel.isUltraOrHigher && !supportsAgsl,
+            volumetricFogLayers = when (effectiveLevel) {
+                HdShaderLevel.OFF,
+                HdShaderLevel.BALANCED -> 0
+                HdShaderLevel.ULTRA -> 2
+                HdShaderLevel.EXTREME,
+                HdShaderLevel.MAX -> 3
+            },
+            foregroundVolumetricMist = extremeOrMax,
+            lakeSurfaceReflections = ultraOrHigher,
+            lakeFloorCaustics = balancedOrHigher,
+            botStatusShaders = balancedOrHigher,
+            windSwayFoliage = balancedOrHigher,
+            lensRaindrops = ultraOrHigher,
+            globalLightningBolts = ultraOrHigher && !reduceFlashing
         )
     }
 }

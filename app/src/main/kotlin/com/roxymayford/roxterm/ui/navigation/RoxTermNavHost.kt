@@ -1,6 +1,7 @@
 package com.roxymayford.roxterm.ui.navigation
 
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -8,6 +9,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +37,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -113,6 +116,8 @@ import com.roxymayford.roxterm.ui.world.WorldFeedbackCue
 import com.roxymayford.roxterm.ui.world.WorldRoute
 import com.roxymayford.roxterm.ui.world.WorldSfxSink
 import com.roxymayford.roxterm.ui.world.WorldViewModel
+import com.roxymayford.roxterm.ui.world.render.hd.ScreenTransitionEffectController
+import com.roxymayford.roxterm.ui.world.render.hd.ScreenTransitionMath
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaFramePanel
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaOutlinedPixelText
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaWoodButton
@@ -432,16 +437,60 @@ fun RoxTermNavHost(
         { sfxId -> deps.soundController.play(sfxId) }
     }
 
+    val transitionController = remember { ScreenTransitionEffectController() }
+    val transitionProgress = remember { Animatable(0f) }
+    var previousRoute by remember { mutableStateOf<String?>(null) }
+    var transitionDirection by remember { mutableStateOf(1f) }
+    var isWorldTerminalTransitionActive by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentRoute, reducedMotion) {
+        val prev = previousRoute
+        if (ScreenTransitionMath.isWorldTerminalTransition(prev, currentRoute) &&
+            !ScreenTransitionMath.shouldSkipTransition(reducedMotion)
+        ) {
+            transitionDirection = ScreenTransitionMath.transitionDirection(prev, currentRoute)
+            isWorldTerminalTransitionActive = true
+            try {
+                transitionProgress.snapTo(0f)
+                transitionProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = ScreenTransitionMath.TRANSITION_DURATION_MS,
+                        easing = FastOutSlowInEasing
+                    )
+                )
+            } finally {
+                isWorldTerminalTransitionActive = false
+                transitionProgress.snapTo(0f)
+            }
+        }
+        previousRoute = currentRoute
+    }
+
     CompositionLocalProvider(
         LocalRoxSfx provides playSfx
     ) {
-        NavHost(
-            navController = navController,
-            startDestination = startDestination,
-            modifier = modifier
-                .fillMaxSize()
-                .background(RoxBgVoid),
-            enterTransition = {
+        Box(modifier = modifier.fillMaxSize()) {
+            NavHost(
+                navController = navController,
+                startDestination = startDestination,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(RoxBgVoid)
+                    .graphicsLayer {
+                        if (isWorldTerminalTransitionActive && transitionController.supportsGpuPixelate) {
+                            clip = true
+                            renderEffect = transitionController.buildRenderEffect(
+                                width = size.width,
+                                height = size.height,
+                                progress = transitionProgress.value,
+                                direction = transitionDirection
+                            )
+                        } else {
+                            renderEffect = null
+                        }
+                    },
+                enterTransition = {
                 if (targetState.destination.route == RoxRoutes.TERMINAL_PATTERN) {
                     scaleIn(
                         initialScale = 0.92f,
@@ -873,6 +922,17 @@ fun RoxTermNavHost(
                     dispatchers = deps.dispatchers,
                     onBack = { navController.popBackStack() }
                 )
+            }
+        }
+
+            if (isWorldTerminalTransitionActive && !transitionController.supportsGpuPixelate) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    transitionController.drawFallbackPixelDissolveOverlay(
+                        drawScope = this,
+                        progress = transitionProgress.value,
+                        direction = transitionDirection
+                    )
+                }
             }
         }
 

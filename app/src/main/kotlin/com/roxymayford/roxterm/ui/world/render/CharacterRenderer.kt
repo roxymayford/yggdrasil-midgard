@@ -14,8 +14,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import com.roxymayford.roxterm.domain.model.AgentStatus
 import com.roxymayford.roxterm.domain.model.CharacterSkin
+import com.roxymayford.roxterm.domain.model.FishSpecies
 import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.domain.model.WorldEquippedItem
 import com.roxymayford.roxterm.ui.navigation.RoxPaletteVariants
+import com.roxymayford.roxterm.ui.world.DiningFeastController
+import com.roxymayford.roxterm.ui.world.FishingController
+import com.roxymayford.roxterm.ui.world.FishingPhase
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -1063,6 +1068,345 @@ object CharacterRenderer {
         drawScope.drawText(
             textLayoutResult = textLayout,
             color = Color(0xFFFFF394).copy(alpha = alpha),
+            topLeft = Offset(textX, textY)
+        )
+    }
+
+    /**
+     * Menggambar sorotan alas piksel di bawah prop interaktif (mis. Rak Pancingan atau Tempat Makan)
+     * saat pemain berdiri dalam jarak interaksi tanpa alokasi memori.
+     */
+    fun drawPropProximityHighlight(
+        drawScope: DrawScope,
+        worldX: Float,
+        worldY: Float,
+        widthWorldPx: Float,
+        accentColor: Color,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        val anchorX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+        val ringW = (widthWorldPx * worldScale).roundToInt().toFloat()
+        val ringH = (9f * worldScale).roundToInt().toFloat()
+        val borderPx = maxOf(2f, worldScale.roundToInt().toFloat())
+        val alpha = if (reduceFlashing) {
+            0.72f
+        } else {
+            0.46f + 0.36f * (0.5f + 0.5f * sin(elapsedMs * 0.007).toFloat())
+        }
+        val left = anchorX - ringW * 0.5f
+        val top = anchorY - ringH * 0.5f
+        drawScope.drawRect(accentColor, Offset(left, top), Size(ringW, borderPx), alpha = alpha)
+        drawScope.drawRect(accentColor, Offset(left, top + ringH), Size(ringW, borderPx), alpha = alpha)
+        drawScope.drawRect(accentColor, Offset(left, top), Size(borderPx, ringH + borderPx), alpha = alpha)
+        drawScope.drawRect(accentColor, Offset(left + ringW - borderPx, top), Size(borderPx, ringH + borderPx), alpha = alpha)
+    }
+
+    /**
+     * Menggambar item yang sedang dipegang di tangan depan Devil (Joran Pancingan atau Ikan hasil tangkapan)
+     * saat pemain memilih item non-Pedang Default di kotak Inventory bergaya Growtopia.
+     */
+    fun drawHeldItemForDevil(
+        drawScope: DrawScope,
+        equippedItem: WorldEquippedItem,
+        inventoryItems: LoadedInventoryItemsAtlas?,
+        playerX: Float,
+        playerY: Float,
+        facingRight: Boolean,
+        fishingPhase: FishingPhase,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        if (equippedItem is WorldEquippedItem.DefaultSwords || inventoryItems == null) return
+        val dir = if (facingRight) 1f else -1f
+        val walkBob = if (fishingPhase == FishingPhase.IDLE && !reduceFlashing) {
+            sin(elapsedMs * 0.006).toFloat() * 1.1f
+        } else {
+            0f
+        }
+        when (equippedItem) {
+            is WorldEquippedItem.FishingRod -> {
+                val rodBmp = inventoryItems.heldRodBitmap ?: return
+                val biteShake = if (fishingPhase == FishingPhase.BITE && !reduceFlashing) {
+                    sin(elapsedMs * 0.045).toFloat() * 1.5f
+                } else {
+                    0f
+                }
+                // Handle joran di PNG 48×48 berada pada piksel (8, 38), ujung joran di (44, 6).
+                val handWorldX = playerX + dir * 2f
+                val handWorldY = playerY - 18f + walkBob + biteShake
+                val handScreenX = ((handWorldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+                val handScreenY = ((handWorldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+                val spriteW = (48f * worldScale).roundToInt().coerceAtLeast(1)
+                val spriteH = (48f * worldScale).roundToInt().coerceAtLeast(1)
+                val handleLocalX = 8f * worldScale
+                val handleLocalY = 38f * worldScale
+                val tiltDeg = when (fishingPhase) {
+                    FishingPhase.CASTING -> -12f
+                    FishingPhase.BITE -> 8f + biteShake * 2f
+                    FishingPhase.REELING -> -16f
+                    else -> 0f
+                }
+                drawScope.withTransform({
+                    scale(
+                        scaleX = dir,
+                        scaleY = 1f,
+                        pivot = Offset(handScreenX, handScreenY)
+                    )
+                    if (tiltDeg != 0f) {
+                        rotate(degrees = tiltDeg, pivot = Offset(handScreenX, handScreenY))
+                    }
+                }) {
+                    drawImage(
+                        image = rodBmp,
+                        dstOffset = IntOffset(
+                            (handScreenX - handleLocalX).roundToInt(),
+                            (handScreenY - handleLocalY).roundToInt()
+                        ),
+                        dstSize = IntSize(spriteW, spriteH),
+                        filterQuality = FilterQuality.None
+                    )
+                }
+            }
+            is WorldEquippedItem.HeldFish -> {
+                val srcOffset = inventoryItems.iconSrcOffset(equippedItem.itemId) ?: return
+                val srcSize = inventoryItems.iconSrcSize()
+                val fishWorldX = playerX + dir * 18f
+                val fishWorldY = playerY - 22f + walkBob
+                val screenX = ((fishWorldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+                val screenY = ((fishWorldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+                val dstSide = (22f * worldScale).roundToInt().coerceAtLeast(1)
+                drawScope.withTransform({
+                    scale(
+                        scaleX = dir,
+                        scaleY = 1f,
+                        pivot = Offset(screenX, screenY)
+                    )
+                }) {
+                    drawImage(
+                        image = inventoryItems.itemsSheet,
+                        srcOffset = srcOffset,
+                        srcSize = srcSize,
+                        dstOffset = IntOffset(
+                            (screenX - dstSide * 0.5f).roundToInt(),
+                            (screenY - dstSide * 0.5f).roundToInt()
+                        ),
+                        dstSize = IntSize(dstSide, dstSide),
+                        filterQuality = FilterQuality.None
+                    )
+                }
+            }
+            WorldEquippedItem.DefaultSwords -> Unit
+        }
+    }
+
+    /**
+     * Menggambar senar pancing melengkung, pelampung merah-putih di air danau, tanda `!` saat ikan
+     * menyambar (`FishingPhase.BITE`), serta ikan melompat ke tangan pemain saat `FishingPhase.REELING`.
+     */
+    fun drawFishingLineAndBobber(
+        drawScope: DrawScope,
+        fishing: FishingController,
+        inventoryItems: LoadedInventoryItemsAtlas?,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        if (!fishing.isActive) return
+        val tipX = (fishing.rodTipX - cameraOriginX) * worldScale
+        val tipY = (fishing.rodTipY - cameraOriginY) * worldScale
+        val bobX = (fishing.bobberX - cameraOriginX) * worldScale
+        val bobY = (fishing.bobberY - cameraOriginY) * worldScale
+        val px = maxOf(1f, worldScale.roundToInt().toFloat())
+
+        // Senar pancing 8 segmen sedikit kendur saat menunggu, menegang lurus saat ikan menyambar/ditarik.
+        val sag = when (fishing.phase) {
+            FishingPhase.WAITING -> 10f * worldScale
+            FishingPhase.CASTING -> 4f * worldScale
+            FishingPhase.BITE,
+            FishingPhase.REELING -> 1.5f * worldScale
+            FishingPhase.IDLE -> 0f
+        }
+        val lineColor = if (fishing.phase == FishingPhase.BITE) Color(0xFFFFF394) else Color(0xFFD9F0FF)
+        val segments = 8
+        var prevX = tipX
+        var prevY = tipY
+        for (s in 1..segments) {
+            val t = s.toFloat() / segments
+            val nx = tipX + (bobX - tipX) * t
+            val ny = tipY + (bobY - tipY) * t + sin(t * kotlin.math.PI).toFloat() * sag
+            drawScope.drawLine(
+                color = lineColor,
+                start = Offset(prevX, prevY),
+                end = Offset(nx, ny),
+                strokeWidth = maxOf(1.5f, px * 0.7f),
+                alpha = 0.88f
+            )
+            prevX = nx
+            prevY = ny
+        }
+
+        if (fishing.phase == FishingPhase.REELING) {
+            val fish = fishing.reelingFish
+            if (fish != null && inventoryItems != null) {
+                val srcOffset = inventoryItems.iconSrcOffset(fish.itemId)
+                if (srcOffset != null) {
+                    val dstSide = (26f * worldScale).roundToInt().coerceAtLeast(1)
+                    drawScope.drawImage(
+                        image = inventoryItems.itemsSheet,
+                        srcOffset = srcOffset,
+                        srcSize = inventoryItems.iconSrcSize(),
+                        dstOffset = IntOffset(
+                            (bobX - dstSide * 0.5f).roundToInt(),
+                            (bobY - dstSide * 0.5f).roundToInt()
+                        ),
+                        dstSize = IntSize(dstSide, dstSide),
+                        filterQuality = FilterQuality.None
+                    )
+                }
+            }
+            return
+        }
+
+        // Pelampung piksel merah-putih mengapung di air danau.
+        val bw = px * 4f
+        val bh = px * 5f
+        val bl = (bobX - bw * 0.5f).roundToInt().toFloat()
+        val bt = (bobY - bh * 0.65f).roundToInt().toFloat()
+        drawScope.drawRect(nameplateOuterColor, Offset(bl - px, bt - px), Size(bw + px * 2f, bh + px * 2f))
+        drawScope.drawRect(Color(0xFFE6253A), Offset(bl, bt), Size(bw, bh * 0.52f))
+        drawScope.drawRect(Color(0xFFF7F8FC), Offset(bl, bt + bh * 0.52f), Size(bw, bh * 0.48f))
+
+        // Tanda seru `!` berkedip di atas pelampung saat ikan menyambar kail!
+        if (fishing.phase == FishingPhase.BITE) {
+            val bounce = if (reduceFlashing) 0f else sin(elapsedMs * 0.025).toFloat() * 3f * worldScale
+            val bx = (bobX - px * 5f).roundToInt().toFloat()
+            val by = (bobY - 26f * worldScale + bounce).roundToInt().toFloat()
+            val badgeW = px * 10f
+            val badgeH = px * 13f
+            drawScope.drawRect(nameplateOuterColor, Offset(bx - px, by - px), Size(badgeW + px * 2f, badgeH + px * 2f))
+            drawScope.drawRect(Color(0xFFFFC82E), Offset(bx, by), Size(badgeW, badgeH))
+            drawScope.drawRect(Color(0xFFE6253A), Offset(bx + px, by + px), Size(badgeW - px * 2f, badgeH - px * 2f))
+            // Batang tanda seru `!` putih-emas tajam di tengah lencana.
+            drawScope.drawRect(Color(0xFFFFF394), Offset(bx + px * 4f, by + px * 2f), Size(px * 2f, px * 6f))
+            drawScope.drawRect(Color(0xFFFFF394), Offset(bx + px * 4f, by + px * 9.5f), Size(px * 2f, px * 2f))
+        }
+    }
+
+    /**
+     * Menggambar seluruh ikan hasil pancingan yang diletakkan pemain di atas meja Tempat Makan NPC
+     * (`npc_dining`) agar terlihat jelas saat hewan roaming datang menyantapnya.
+     */
+    fun drawPlacedDiningFish(
+        drawScope: DrawScope,
+        diningFeast: DiningFeastController,
+        inventoryItems: LoadedInventoryItemsAtlas?,
+        diningX: Float,
+        diningY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        if (!diningFeast.hasFish || inventoryItems == null) return
+        val srcSize = inventoryItems.iconSrcSize()
+        for (slotIdx in 0 until DiningFeastController.MAX_PLACED_FISH) {
+            val placed = diningFeast.fishAtSlot(slotIdx) ?: continue
+            val srcOffset = inventoryItems.iconSrcOffset(placed.species.itemId) ?: continue
+            val biteRatio = (placed.bitesRemaining.toFloat() / placed.maxBites.coerceAtLeast(1).toFloat())
+                .coerceIn(0.45f, 1f)
+            val fishWorldX = diningX + placed.offsetX
+            val fishWorldY = diningY - 21f
+            val sx = ((fishWorldX - cameraOriginX) * worldScale).roundToInt()
+            val sy = ((fishWorldY - cameraOriginY) * worldScale).roundToInt()
+            val dstSide = (19f * (0.76f + 0.24f * biteRatio) * worldScale).roundToInt().coerceAtLeast(1)
+            drawScope.drawImage(
+                image = inventoryItems.itemsSheet,
+                srcOffset = srcOffset,
+                srcSize = srcSize,
+                dstOffset = IntOffset(sx - dstSide / 2, sy - dstSide / 2),
+                dstSize = IntSize(dstSide, dstSide),
+                filterQuality = FilterQuality.None
+            )
+        }
+    }
+
+    /**
+     * Menggambar popup perayaan melayang di atas kepala Devil saat baru berhasil memancing ikan,
+     * memakai [labelLayout] yang sudah diukur sebelumnya agar jalur render `60 Hz` nol alokasi.
+     */
+    fun drawFishCatchPopup(
+        drawScope: DrawScope,
+        fish: FishSpecies,
+        remainingSec: Float,
+        labelLayout: TextLayoutResult,
+        inventoryItems: LoadedInventoryItemsAtlas?,
+        worldX: Float,
+        worldY: Float,
+        spriteHeadHeightWorldPx: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val alpha = (remainingSec / 0.45f).coerceIn(0f, 1f)
+        if (alpha <= 0.02f) return
+
+        val liftProgress = (1f - (remainingSec / FishingController.CATCH_POPUP_DURATION_SEC).coerceIn(0f, 1f))
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+        val iconSide = maxOf(22f, (14f * worldScale).roundToInt().toFloat())
+        val textW = labelLayout.size.width.toFloat()
+        val textH = labelLayout.size.height.toFloat()
+        val padH = 8f
+        val padV = 5f
+        val gap = 6f
+        val boxW = (padH * 2f + iconSide + gap + textW).roundToInt().toFloat()
+        val boxH = (padV * 2f + maxOf(iconSide, textH)).roundToInt().toFloat()
+        val maxLeft = (drawScope.size.width - boxW - 4f).coerceAtLeast(4f)
+        val boxLeft = (anchorScreenX - boxW * 0.5f).roundToInt().toFloat().coerceIn(4f, maxLeft)
+        val floatUpPx = liftProgress * 14f
+        val boxTop = (anchorScreenY - spriteHeadHeightWorldPx * worldScale - boxH - 28f - floatUpPx)
+            .roundToInt()
+            .toFloat()
+            .coerceAtLeast(4f)
+
+        val borderCol = Color(fish.rarity.borderColorArgb)
+        val fillCol = Color(fish.rarity.badgeBgArgb)
+        val stroke = 2f
+        drawScope.drawRect(nameplateOuterColor, Offset(boxLeft - stroke, boxTop - stroke), Size(boxW + stroke * 2f, boxH + stroke * 2f), alpha = alpha)
+        drawScope.drawRect(borderCol, Offset(boxLeft, boxTop), Size(boxW, boxH), alpha = alpha)
+        drawScope.drawRect(fillCol, Offset(boxLeft + stroke, boxTop + stroke), Size(boxW - stroke * 2f, boxH - stroke * 2f), alpha = alpha * 0.94f)
+
+        val iconLeft = (boxLeft + padH).roundToInt()
+        val iconTop = (boxTop + (boxH - iconSide) * 0.5f).roundToInt()
+        if (inventoryItems != null) {
+            val srcOffset = inventoryItems.iconSrcOffset(fish.itemId)
+            if (srcOffset != null) {
+                drawScope.drawImage(
+                    image = inventoryItems.itemsSheet,
+                    srcOffset = srcOffset,
+                    srcSize = inventoryItems.iconSrcSize(),
+                    dstOffset = IntOffset(iconLeft, iconTop),
+                    dstSize = IntSize(iconSide.roundToInt(), iconSide.roundToInt()),
+                    alpha = alpha,
+                    filterQuality = FilterQuality.None
+                )
+            }
+        }
+        val textX = boxLeft + padH + iconSide + gap
+        val textY = (boxTop + (boxH - textH) * 0.5f).roundToInt().toFloat()
+        drawScope.drawText(
+            textLayoutResult = labelLayout,
+            color = Color(0xFFF7F8FC).copy(alpha = alpha),
             topLeft = Offset(textX, textY)
         )
     }

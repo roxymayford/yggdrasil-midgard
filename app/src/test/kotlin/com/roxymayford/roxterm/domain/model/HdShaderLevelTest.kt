@@ -119,6 +119,14 @@ class HdShaderLevelTest {
         assertFalse(flags.depthOfFieldBlur)
         assertFalse(flags.cinematicChromaticAndGrain)
         assertFalse(flags.requiresAndroid13Note)
+        assertEquals(0, flags.volumetricFogLayers)
+        assertFalse(flags.foregroundVolumetricMist)
+        assertFalse(flags.lakeSurfaceReflections)
+        assertFalse(flags.lakeFloorCaustics)
+        assertFalse(flags.botStatusShaders)
+        assertFalse(flags.windSwayFoliage)
+        assertFalse(flags.lensRaindrops)
+        assertFalse(flags.globalLightningBolts)
     }
 
     @Test
@@ -142,6 +150,14 @@ class HdShaderLevelTest {
         assertFalse(flags33.trueUvDistortion)
         assertFalse(flags33.dynamicCastShadows)
         assertFalse(flags33.requiresAndroid13Note)
+        assertEquals(0, flags33.volumetricFogLayers)
+        assertFalse(flags33.foregroundVolumetricMist)
+        assertFalse(flags33.lakeSurfaceReflections)
+        assertTrue(flags33.lakeFloorCaustics)
+        assertTrue(flags33.botStatusShaders)
+        assertTrue(flags33.windSwayFoliage)
+        assertFalse(flags33.lensRaindrops)
+        assertFalse(flags33.globalLightningBolts)
     }
 
     @Test
@@ -162,6 +178,14 @@ class HdShaderLevelTest {
         assertFalse(api33.trueUvDistortion)
         assertFalse(api33.dynamicCastShadows)
         assertFalse(api33.requiresAndroid13Note)
+        assertEquals(2, api33.volumetricFogLayers)
+        assertFalse(api33.foregroundVolumetricMist)
+        assertTrue(api33.lakeSurfaceReflections)
+        assertTrue(api33.lakeFloorCaustics)
+        assertTrue(api33.botStatusShaders)
+        assertTrue(api33.windSwayFoliage)
+        assertTrue(api33.lensRaindrops)
+        assertTrue(api33.globalLightningBolts)
 
         val api31 = HdShaderFeatureResolver.resolve(
             requestedLevel = HdShaderLevel.ULTRA,
@@ -172,6 +196,14 @@ class HdShaderLevelTest {
         assertFalse(api31.heatShimmer)
         assertFalse(api31.dynamicRimLight)
         assertTrue(api31.requiresAndroid13Note)
+        assertEquals(2, api31.volumetricFogLayers)
+        assertFalse(api31.foregroundVolumetricMist)
+        assertTrue(api31.lakeSurfaceReflections)
+        assertTrue(api31.lakeFloorCaustics)
+        assertTrue(api31.botStatusShaders)
+        assertTrue(api31.windSwayFoliage)
+        assertTrue(api31.lensRaindrops)
+        assertTrue(api31.globalLightningBolts)
     }
 
     @Test
@@ -197,6 +229,14 @@ class HdShaderLevelTest {
         assertTrue(extreme33.depthOfFieldBlur)
         assertTrue(extreme33.cinematicChromaticAndGrain)
         assertFalse(extreme33.requiresAndroid13Note)
+        assertEquals(3, extreme33.volumetricFogLayers)
+        assertTrue(extreme33.foregroundVolumetricMist)
+        assertTrue(extreme33.lakeSurfaceReflections)
+        assertTrue(extreme33.lakeFloorCaustics)
+        assertTrue(extreme33.botStatusShaders)
+        assertTrue(extreme33.windSwayFoliage)
+        assertTrue(extreme33.lensRaindrops)
+        assertTrue(extreme33.globalLightningBolts)
 
         val extremeReduceFlash = HdShaderFeatureResolver.resolve(
             requestedLevel = HdShaderLevel.EXTREME,
@@ -207,6 +247,7 @@ class HdShaderLevelTest {
         )
         assertFalse(extremeReduceFlash.cinematicChromaticAndGrain)
         assertFalse(extremeReduceFlash.allowPulsingEffects)
+        assertFalse(extremeReduceFlash.globalLightningBolts)
 
         val extremeApi31 = HdShaderFeatureResolver.resolve(
             requestedLevel = HdShaderLevel.EXTREME,
@@ -222,6 +263,14 @@ class HdShaderLevelTest {
         assertFalse(extremeApi31.hdrSinglePassBloom)
         assertFalse(extremeApi31.hdrMultiPassBloom)
         assertTrue(extremeApi31.requiresAndroid13Note)
+        assertEquals(3, extremeApi31.volumetricFogLayers)
+        assertTrue(extremeApi31.foregroundVolumetricMist)
+        assertTrue(extremeApi31.lakeSurfaceReflections)
+        assertTrue(extremeApi31.lakeFloorCaustics)
+        assertTrue(extremeApi31.botStatusShaders)
+        assertTrue(extremeApi31.windSwayFoliage)
+        assertTrue(extremeApi31.lensRaindrops)
+        assertTrue(extremeApi31.globalLightningBolts)
     }
 
     @Test
@@ -247,6 +296,14 @@ class HdShaderLevelTest {
         assertTrue(max33.depthOfFieldBlur)
         assertTrue(max33.cinematicChromaticAndGrain)
         assertFalse(max33.requiresAndroid13Note)
+        assertEquals(3, max33.volumetricFogLayers)
+        assertTrue(max33.foregroundVolumetricMist)
+        assertTrue(max33.lakeSurfaceReflections)
+        assertTrue(max33.lakeFloorCaustics)
+        assertTrue(max33.botStatusShaders)
+        assertTrue(max33.windSwayFoliage)
+        assertTrue(max33.lensRaindrops)
+        assertTrue(max33.globalLightningBolts)
 
         // reduceFlashing mematikan CA + film grain serta pulsing.
         val maxReduceFlash = HdShaderFeatureResolver.resolve(
@@ -258,6 +315,7 @@ class HdShaderLevelTest {
         )
         assertFalse(maxReduceFlash.cinematicChromaticAndGrain)
         assertFalse(maxReduceFlash.allowPulsingEffects)
+        assertFalse(maxReduceFlash.globalLightningBolts)
 
         // API 31 fallback: efek geometris/cuaca MAX tetap hidup, efek GPU 33+ nonaktif dengan catatan Android 13+.
         val maxApi31 = HdShaderFeatureResolver.resolve(
@@ -279,5 +337,13 @@ class HdShaderLevelTest {
         assertFalse(maxApi31.depthOfFieldBlur)
         assertFalse(maxApi31.cinematicChromaticAndGrain)
         assertTrue(maxApi31.requiresAndroid13Note)
+        assertEquals(3, maxApi31.volumetricFogLayers)
+        assertTrue(maxApi31.foregroundVolumetricMist)
+        assertTrue(maxApi31.lakeSurfaceReflections)
+        assertTrue(maxApi31.lakeFloorCaustics)
+        assertTrue(maxApi31.botStatusShaders)
+        assertTrue(maxApi31.windSwayFoliage)
+        assertTrue(maxApi31.lensRaindrops)
+        assertTrue(maxApi31.globalLightningBolts)
     }
 }

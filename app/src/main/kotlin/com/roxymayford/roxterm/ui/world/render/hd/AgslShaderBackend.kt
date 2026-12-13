@@ -19,6 +19,10 @@ interface HdRuntimeShaderBackend {
 
     fun drawAtmosphericHaze(drawScope: DrawScope, ctx: HdFrameContext): Boolean
 
+    fun drawForegroundVolumetricMist(drawScope: DrawScope, ctx: HdFrameContext): Boolean
+
+    fun drawLensRaindrops(drawScope: DrawScope, ctx: HdFrameContext): Boolean
+
     fun drawGodRays(drawScope: DrawScope, ctx: HdFrameContext): Boolean
 
     fun drawHeatShimmer(drawScope: DrawScope, ctx: HdFrameContext)
@@ -42,6 +46,7 @@ class AgslShaderBackend : HdRuntimeShaderBackend {
     private val atmosphericHazeShader: RuntimeShader?
     private val heatShimmerShader: RuntimeShader?
     private val rimLightShader: RuntimeShader?
+    private val lensRaindropsShader: RuntimeShader?
 
     private val srcOverPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val additivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -56,59 +61,140 @@ class AgslShaderBackend : HdRuntimeShaderBackend {
         atmosphericHazeShader = compileShader("atmospheric_haze", HdShaderSources.ATMOSPHERIC_HAZE_AGSL)
         heatShimmerShader = compileShader("heat_shimmer", HdShaderSources.HEAT_SHIMMER_AGSL)
         rimLightShader = compileShader("rim_light", HdShaderSources.RIM_LIGHT_AGSL)
+        lensRaindropsShader = compileShader("lens_raindrops", HdShaderSources.LENS_RAINDROPS_AGSL)
         isAvailable = colorGradeShader != null && godRaysShader != null
     }
 
-    /** Menggambar kabut jarak jauh parallax (*atmospheric depth haze*) secara prosedural. */
+    /** Menggambar kabut volumetrik berlapis parallax (*volumetric parallax fog*) dalam 1 draw call. */
     override fun drawAtmosphericHaze(drawScope: DrawScope, ctx: HdFrameContext): Boolean {
         val shader = atmosphericHazeShader ?: return false
         val viewportW = ctx.viewportW
         val viewportH = ctx.viewportH
         if (viewportW <= 1f || viewportH <= 1f) return true
 
+        bindVolumetricFogUniforms(shader = shader, ctx = ctx, passMode = 0f)
+        srcOverPaint.shader = shader
+        drawScope.drawContext.canvas.nativeCanvas.drawRect(0f, 0f, viewportW, viewportH, srcOverPaint)
+        return true
+    }
+
+    /** Menggambar kabut lantai rendah lapisan foreground (1.12x parallax) di sekitar garis tanah. */
+    override fun drawForegroundVolumetricMist(drawScope: DrawScope, ctx: HdFrameContext): Boolean {
+        val shader = atmosphericHazeShader ?: return false
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return true
+
+        val bandTopY = (ctx.groundSurfaceScreenY - 88f * ctx.worldScale).coerceIn(0f, viewportH)
+        val bandBottomY = (ctx.groundSurfaceScreenY + 32f * ctx.worldScale).coerceIn(bandTopY, viewportH)
+        if (bandBottomY - bandTopY <= 1f) return true
+
+        bindVolumetricFogUniforms(shader = shader, ctx = ctx, passMode = 1f)
+        srcOverPaint.shader = shader
+        drawScope.drawContext.canvas.nativeCanvas.drawRect(0f, bandTopY, viewportW, bandBottomY, srcOverPaint)
+        return true
+    }
+
+    /** Menggambar tetesan hujan pada tepi lensa kamera saat hujan aktif di Bumi (`Ultra..Max`, API 33+). */
+    override fun drawLensRaindrops(drawScope: DrawScope, ctx: HdFrameContext): Boolean {
+        val shader = lensRaindropsShader ?: return false
+        if (ctx.weatherRainIntensity <= 0.08f) return true
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return true
+
         val timeSec = (ctx.elapsedMs % 600_000L) / 1000f
         val pulseScale = if (ctx.features.allowPulsingEffects) 1f else 0f
-        val canvas = drawScope.drawContext.canvas.nativeCanvas
-        val hellEnd = ctx.hellSeamScreenX.coerceIn(0f, viewportW)
-        val earthEnd = ctx.heavenSeamScreenX.coerceIn(hellEnd, viewportW)
-
         shader.setFloatUniform("iResolution", viewportW, viewportH)
         shader.setFloatUniform("iTime", timeSec)
         shader.setFloatUniform("iPulseScale", pulseScale)
-        srcOverPaint.shader = shader
+        shader.setFloatUniform("iRainIntensity", ctx.weatherRainIntensity)
+        shader.setFloatUniform("iNightFactor", ctx.nightFactor)
 
-        if (hellEnd > 1f) {
-            shader.setFloatUniform("iHazeColor", 1.00f, 0.36f, 0.16f)
-            shader.setFloatUniform("iDensity", 0.24f)
-            canvas.drawRect(0f, 0f, hellEnd, viewportH, srcOverPaint)
-        }
-        if (earthEnd > hellEnd + 1f) {
-            when {
-                ctx.sunsetFactor > 0.12f -> {
-                    shader.setFloatUniform("iHazeColor", 1.00f, 0.56f, 0.26f)
-                    shader.setFloatUniform("iDensity", 0.14f + ctx.sunsetFactor * 0.12f)
-                }
-                ctx.dawnFactor > 0.12f -> {
-                    shader.setFloatUniform("iHazeColor", 1.00f, 0.68f, 0.58f)
-                    shader.setFloatUniform("iDensity", 0.13f + ctx.dawnFactor * 0.10f)
-                }
-                ctx.nightFactor > 0.20f -> {
-                    shader.setFloatUniform("iHazeColor", 0.24f, 0.34f, 0.66f)
-                    shader.setFloatUniform("iDensity", 0.12f + ctx.nightFactor * 0.08f)
-                }
-                else -> {
-                    shader.setFloatUniform("iHazeColor", 0.72f, 0.84f, 0.98f)
-                    shader.setFloatUniform("iDensity", 0.09f)
-                }
-            }
-            canvas.drawRect(hellEnd, 0f, earthEnd, viewportH, srcOverPaint)
-        }
-        if (viewportW > earthEnd + 1f) {
-            shader.setFloatUniform("iHazeColor", 1.00f, 0.94f, 0.78f)
-            shader.setFloatUniform("iDensity", 0.22f)
-            canvas.drawRect(earthEnd, 0f, viewportW, viewportH, srcOverPaint)
-        }
+        srcOverPaint.shader = shader
+        drawScope.drawContext.canvas.nativeCanvas.drawRect(0f, 0f, viewportW, viewportH, srcOverPaint)
         return true
+    }
+
+    private fun bindVolumetricFogUniforms(
+        shader: RuntimeShader,
+        ctx: HdFrameContext,
+        passMode: Float
+    ) {
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        val timeSec = (ctx.elapsedMs % 600_000L) / 1000f
+        val pulseScale = if (ctx.features.allowPulsingEffects) 1f else 0f
+        val lavaCenterX = if (ctx.lavaRightScreenX > ctx.lavaLeftScreenX) {
+            (ctx.lavaLeftScreenX + ctx.lavaRightScreenX) * 0.5f
+        } else {
+            ctx.hellSeamScreenX * 0.65f
+        }
+
+        val earthR: Float
+        val earthG: Float
+        val earthB: Float
+        val rimR: Float
+        val rimG: Float
+        val rimB: Float
+        when {
+            ctx.sunsetFactor > 0.12f -> {
+                earthR = 1.00f
+                earthG = 0.54f
+                earthB = 0.28f
+                rimR = 1.00f
+                rimG = 0.78f
+                rimB = 0.44f
+            }
+            ctx.dawnFactor > 0.12f -> {
+                earthR = 0.96f
+                earthG = 0.68f
+                earthB = 0.62f
+                rimR = 1.00f
+                rimG = 0.85f
+                rimB = 0.72f
+            }
+            ctx.nightFactor > 0.20f -> {
+                earthR = 0.22f
+                earthG = 0.32f
+                earthB = 0.62f
+                rimR = 0.50f
+                rimG = 0.68f
+                rimB = 0.96f
+            }
+            else -> {
+                earthR = 0.74f
+                earthG = 0.86f
+                earthB = 0.98f
+                rimR = 0.94f
+                rimG = 0.98f
+                rimB = 1.00f
+            }
+        }
+
+        val earthDensity = VolumetricFogMath.computeEarthFogDensity(
+            dawnFactor = ctx.dawnFactor,
+            sunsetFactor = ctx.sunsetFactor,
+            nightFactor = ctx.nightFactor,
+            rainIntensity = ctx.weatherRainIntensity,
+            dawnFogIntensity = ctx.weatherDawnFogIntensity,
+            isExtremeOrMax = ctx.features.effectiveLevel.isExtremeOrMax
+        )
+
+        shader.setFloatUniform("iResolution", viewportW, viewportH)
+        shader.setFloatUniform("iCameraWorld", ctx.cameraOriginX, ctx.cameraOriginY)
+        shader.setFloatUniform("iWorldScale", ctx.worldScale.coerceAtLeast(1f))
+        shader.setFloatUniform("iTime", timeSec)
+        shader.setFloatUniform("iPulseScale", pulseScale)
+        shader.setFloatUniform("iHellSeamX", ctx.hellSeamScreenX)
+        shader.setFloatUniform("iHeavenSeamX", ctx.heavenSeamScreenX)
+        shader.setFloatUniform("iGroundScreenY", ctx.groundSurfaceScreenY)
+        shader.setFloatUniform("iLavaCenterX", lavaCenterX)
+        shader.setFloatUniform("iEarthColor", earthR, earthG, earthB)
+        shader.setFloatUniform("iEarthRimColor", rimR, rimG, rimB)
+        shader.setFloatUniform("iEarthDensity", earthDensity)
+        shader.setFloatUniform("iLayerCount", ctx.features.volumetricFogLayers.coerceAtLeast(1).toFloat())
+        shader.setFloatUniform("iPassMode", passMode)
     }
 
     /** Menggambar volumetric god rays dari matahari atau bulan dalam 1 draw call AGSL. */

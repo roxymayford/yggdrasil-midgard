@@ -286,12 +286,16 @@ object WorldSeasonRenderer {
         val tileSize = RealmLayout.TILE_SIZE.toFloat()
         val firstEarthTile = world.zoneBounds.hellEndTileX + 1
         val lastEarthTile = world.zoneBounds.heavenStartTileX - 1
+        val lakeStartTx = world.lakeStartTileX
+        val lakeEndTx = world.lakeStartTileX + world.lakeWidthTiles - 1
+        val lakeLeftPx = ((world.lakeLeftWorldX - cameraOriginX) * worldScale).coerceIn(earthLeft, earthRight)
+        val lakeRightPx = ((world.lakeRightWorldX - cameraOriginX) * worldScale).coerceIn(lakeLeftPx, earthRight)
         val px = maxOf(1f, worldScale.roundToInt().toFloat())
 
         when (season) {
             WorldSeason.WINTER -> {
-                // Hamparan salju berlapis di permukaan rumput Bumi — melompati lantai dalam gubuk kayu
-                // agar bagian dalam gubuk Sarang tetap kering, hangat, dan bebas salju!
+                // Hamparan salju berlapis di permukaan rumput Bumi — melompati danau es (punya shader es sendiri)
+                // serta lantai dalam gubuk kayu agar bagian dalam gubuk Sarang tetap kering, hangat, dan bebas salju!
                 val capH = ((4f + stormIntensity * 2.5f) * worldScale).coerceAtLeast(2f)
                 val dryLeft = shelterLeftPx.coerceIn(earthLeft, earthRight)
                 val dryRight = shelterRightPx.coerceIn(dryLeft, earthRight)
@@ -319,19 +323,32 @@ object WorldSeasonRenderer {
                     )
                 }
 
-                drawSnowStrip(earthLeft, dryLeft)
+                drawSnowStrip(earthLeft, lakeLeftPx)
+                drawSnowStrip(lakeRightPx, dryLeft)
                 drawSnowStrip(dryRight, earthRight)
             }
             WorldSeason.SUMMER -> {
-                drawScope.drawRect(
-                    color = summerDryGrassStrip,
-                    topLeft = Offset(earthLeft, groundScreenY),
-                    size = Size(earthRight - earthLeft, (5f * worldScale).coerceAtLeast(2f)),
-                    alpha = 0.36f
-                )
+                val stripH = (5f * worldScale).coerceAtLeast(2f)
+                if (lakeLeftPx > earthLeft + 1f) {
+                    drawScope.drawRect(
+                        color = summerDryGrassStrip,
+                        topLeft = Offset(earthLeft, groundScreenY),
+                        size = Size(lakeLeftPx - earthLeft, stripH),
+                        alpha = 0.36f
+                    )
+                }
+                if (earthRight > lakeRightPx + 1f) {
+                    drawScope.drawRect(
+                        color = summerDryGrassStrip,
+                        topLeft = Offset(lakeRightPx, groundScreenY),
+                        size = Size(earthRight - lakeRightPx, stripH),
+                        alpha = 0.36f
+                    )
+                }
             }
             WorldSeason.SPRING -> {
                 for (tx in firstEarthTile..lastEarthTile) {
+                    if (tx in lakeStartTx..lakeEndTx) continue
                     val sx = (tx * tileSize - cameraOriginX) * worldScale
                     if (sx + tileSize * worldScale < earthLeft || sx > earthRight) continue
                     val offset1 = ((tx * 7) % 19 + 4) * worldScale
@@ -345,6 +362,7 @@ object WorldSeasonRenderer {
             }
             WorldSeason.AUTUMN -> {
                 for (tx in firstEarthTile..lastEarthTile) {
+                    if (tx in lakeStartTx..lakeEndTx) continue
                     val sx = (tx * tileSize - cameraOriginX) * worldScale
                     if (sx + tileSize * worldScale < earthLeft || sx > earthRight) continue
                     val o1 = ((tx * 11) % 22 + 3) * worldScale

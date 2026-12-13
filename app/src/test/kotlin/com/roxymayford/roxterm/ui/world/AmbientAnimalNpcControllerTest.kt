@@ -19,6 +19,8 @@ class AmbientAnimalNpcControllerTest {
 
         val lavaLeftX = world.lavaStartTileX * RealmLayout.TILE_SIZE.toFloat()
         val lavaRightX = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat()
+        val lakeLeftX = world.lakeLeftWorldX
+        val lakeRightX = world.lakeRightWorldX
         for (npc in controller.npcs) {
             assertTrue(npc.minX < npc.maxX)
             assertTrue(npc.x in npc.minX..npc.maxX)
@@ -26,6 +28,8 @@ class AmbientAnimalNpcControllerTest {
                 assertEquals(world.spawnY, npc.baseY, 0.01f)
                 val overlapsLava = npc.maxX >= lavaLeftX && npc.minX <= lavaRightX
                 assertTrue(!overlapsLava, "Ground animal ${npc.spriteId} must stay clear of lava pit")
+                val overlapsLake = npc.maxX >= lakeLeftX && npc.minX <= lakeRightX
+                assertTrue(!overlapsLake, "Ground animal ${npc.spriteId} must stay clear of Earth lake")
             } else {
                 assertTrue(npc.baseY < world.spawnY - 40f)
             }
@@ -173,8 +177,10 @@ class AmbientAnimalNpcControllerTest {
 
         val lavaLeftX = world.lavaStartTileX * RealmLayout.TILE_SIZE.toFloat()
         val lavaRightX = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat()
+        val lakeLeftX = world.lakeLeftWorldX
+        val lakeRightX = world.lakeRightWorldX
 
-        // 1. Pukul 23:00: seluruh 9 NPC (dari Bumi, Neraka, & Surga) menuju Sarang & tidur tanpa menyentuh lava.
+        // 1. Pukul 23:00: seluruh 9 NPC (dari Bumi, Neraka, & Surga) menuju Sarang & tidur tanpa menyentuh lava/danau.
         var elapsedMs = 0L
         val nightSeconds = 23.2f * 3_600f
         repeat(3_600) {
@@ -185,6 +191,12 @@ class AmbientAnimalNpcControllerTest {
                     assertTrue(
                         npc.y < world.spawnY - 20f,
                         "${npc.spriteId} crossed lava at ground level going to nest"
+                    )
+                }
+                if (npc.x in lakeLeftX..lakeRightX) {
+                    assertTrue(
+                        npc.y < world.spawnY - 20f,
+                        "${npc.spriteId} crossed lake at ground level going to nest"
                     )
                 }
             }
@@ -532,6 +544,71 @@ class AmbientAnimalNpcControllerTest {
                 npc.x in npc.minX..npc.maxX,
                 "${npc.spriteId} harus kembali ke batas patroli [${npc.minX}, ${npc.maxX}], x=${npc.x}"
             )
+        }
+    }
+
+    @Test
+    fun `earth roaming pets gather at dining to eat player placed fish and return to roaming when empty`() {
+        val world = RealmLayout.build()
+        val controller = AmbientAnimalNpcController()
+        controller.ensureSynced(world, daySeconds = 13f * 3_600f)
+
+        val earthNpcs = controller.npcs.filter { it.isEarthResident }
+        assertTrue(earthNpcs.size >= 4, "Bumi wajib memiliki pet roaming penghuni Bumi")
+
+        // Letakkan ikan di Tempat Makan -> hewan roaming Bumi bergerak menuju dining dan menyantapnya.
+        var elapsedMs = 0L
+        repeat(1_200) {
+            elapsedMs += 50L
+            controller.update(
+                world = world,
+                dtSec = 0.05f,
+                elapsedMs = elapsedMs,
+                daySeconds = 13f * 3_600f,
+                isSnowstormActive = false,
+                hasPlayerFoodAtDining = true
+            )
+        }
+        assertEquals(earthNpcs.size, controller.countSettledDiningEaters())
+        for (npc in earthNpcs) {
+            assertEquals(AmbientSchedulePhase.PLAYER_FEAST, npc.activeSchedulePhase)
+            assertEquals(AmbientAnimalState.EAT, npc.behavior)
+            assertEquals("eat", npc.animName)
+            assertTrue(npc.settledInScheduleSpot)
+        }
+
+        // Jadwal tidur malam atau badai salju tetap memprioritaskan Sarang di atas PLAYER_FEAST.
+        repeat(10) {
+            elapsedMs += 50L
+            controller.update(
+                world = world,
+                dtSec = 0.05f,
+                elapsedMs = elapsedMs,
+                daySeconds = 13f * 3_600f,
+                isSnowstormActive = true,
+                hasPlayerFoodAtDining = true
+            )
+        }
+        for (npc in earthNpcs) {
+            assertEquals(AmbientSchedulePhase.STORM_SHELTER, npc.activeSchedulePhase)
+        }
+
+        // Begitu ikan habis & cuaca cerah siang, hewan roaming Bumi kembali berpatroli normal.
+        repeat(1_800) {
+            elapsedMs += 50L
+            controller.update(
+                world = world,
+                dtSec = 0.05f,
+                elapsedMs = elapsedMs,
+                daySeconds = 13.5f * 3_600f,
+                isSnowstormActive = false,
+                hasPlayerFoodAtDining = false
+            )
+        }
+        assertEquals(0, controller.countSettledDiningEaters())
+        for (npc in earthNpcs) {
+            assertEquals(AmbientSchedulePhase.FREE_ROAM, npc.activeSchedulePhase)
+            assertTrue(npc.x in npc.minX..npc.maxX)
         }
     }
 }

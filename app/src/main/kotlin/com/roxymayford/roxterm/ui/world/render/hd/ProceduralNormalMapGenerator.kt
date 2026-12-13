@@ -120,7 +120,7 @@ class ProceduralNormalMapCache(
                     putGenerated("yggdrasil", sheet, strength = 2.0f)
                 }
                 for ((id, atlas) in bundle.characters) {
-                    val strength = if (id == "devil") 2.4f else 2.1f
+                    val strength = if (id == "devil" || id == "devil_unarmed") 2.4f else 2.1f
                     putGenerated(id, atlas.bodySheet, strength = strength)
                 }
                 preparedBundleIdentity = identity

@@ -50,7 +50,24 @@ class TileMap(
     }
 
     /** Mengembalikan `true` jika ubin lapisan depan di `(x, y)` bertipe tumbukan [TileCollision.SOLID]. */
-    fun isSolid(x: Int, y: Int): Boolean = tileAt(x, y).collision == TileCollision.SOLID
+    fun isSolid(x: Int, y: Int): Boolean = isSolid(x, y, isWaterFrozen = false)
+
+    /**
+     * Mengembalikan `true` jika ubin lapisan depan di `(x, y)` padat; saat [isWaterFrozen] bernilai `true`
+     * (musim Salju), permukaan danau [TileType.WATER] membeku menjadi lapisan es padat yang dapat diinjak.
+     */
+    fun isSolid(x: Int, y: Int, isWaterFrozen: Boolean): Boolean {
+        val tile = tileAt(x, y)
+        if (tile.collision == TileCollision.SOLID) return true
+        return isWaterFrozen && tile == TileType.WATER
+    }
+
+    /** Mengembalikan `true` jika ubin lapisan depan di `(x, y)` bertipe cairan [TileCollision.LIQUID]. */
+    fun isLiquid(x: Int, y: Int): Boolean = tileAt(x, y).collision == TileCollision.LIQUID
+
+    /** Mengembalikan `true` jika ubin di `(x, y)` adalah permukaan danau yang membeku menjadi es. */
+    fun isFrozenWaterSurface(x: Int, y: Int, isWaterFrozen: Boolean): Boolean =
+        isWaterFrozen && tileAt(x, y) == TileType.WATER
 
     /** Mengembalikan `true` jika ubin lapisan depan di `(x, y)` bertipe [TileCollision.ONE_WAY]. */
     fun isOneWay(x: Int, y: Int): Boolean = tileAt(x, y).collision == TileCollision.ONE_WAY

@@ -10,6 +10,8 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import com.roxymayford.roxterm.core.common.AppDispatchers
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
@@ -78,6 +80,29 @@ data class LoadedFxAtlas(
 )
 
 /**
+ * Bundel lembar ikon kotak Inventory bergaya Growtopia & sprite joran pancing (`assets/items/`).
+ */
+@Immutable
+data class LoadedInventoryItemsAtlas(
+    val spec: InventoryItemsAtlasSpec,
+    val itemsSheet: ImageBitmap,
+    val heldRodBitmap: ImageBitmap?
+) {
+    /** Mengembalikan koordinat potongan `srcOffset` untuk [itemId] di `items_sheet.png`, atau `null` bila tak ada. */
+    fun iconSrcOffset(itemId: String): IntOffset? {
+        val index = spec.icons[itemId] ?: return null
+        val cols = spec.columns.coerceAtLeast(1)
+        val col = index % cols
+        val row = index / cols
+        val sz = spec.iconSize
+        return IntOffset(col * sz, row * sz)
+    }
+
+    /** Ukuran sumber satu ikon item pada lembar `items_sheet.png`. */
+    fun iconSrcSize(): IntSize = IntSize(spec.iconSize, spec.iconSize)
+}
+
+/**
  * Bundel 3 lapisan latar parallax (`sky`, `far`, `near`) + langit atas untuk satu zona alam.
  */
 @Immutable
@@ -116,8 +141,15 @@ data class WorldSpriteBundle(
     val yggdrasil: LoadedCharacterAtlas? = null,
     val npcNest: LoadedCharacterAtlas? = null,
     val npcNestShelter: LoadedCharacterAtlas? = null,
-    val npcDining: LoadedCharacterAtlas? = null
+    val npcDining: LoadedCharacterAtlas? = null,
+    val fishingRack: LoadedCharacterAtlas? = null,
+    val lakeDock: LoadedCharacterAtlas? = null,
+    val inventoryItems: LoadedInventoryItemsAtlas? = null
 ) {
+    /** Mengembalikan atlas Devil tanpa pedang default (dipakai saat memegang Pancingan atau Ikan). */
+    val devilUnarmedAtlas: LoadedCharacterAtlas?
+        get() = characters["devil_unarmed"]
+
     /** Mengembalikan atlas karakter Butler Ratatoskr untuk papan To-Do & reminder. */
     val butlerAtlas: LoadedCharacterAtlas?
         get() = characters["butler_npc"]
@@ -149,6 +181,14 @@ data class WorldSpriteBundle(
     val npcDiningAtlas: LoadedCharacterAtlas?
         get() = npcDining
 
+    /** Mengembalikan atlas prop Rak Pancingan (`48×64`) di sisi kiri dalam Sarang NPC. */
+    val fishingRackAtlas: LoadedCharacterAtlas?
+        get() = fishingRack
+
+    /** Mengembalikan atlas prop Dermaga Kayu & Lentera tepi Danau Bumi (`64×48`). */
+    val lakeDockAtlas: LoadedCharacterAtlas?
+        get() = lakeDock
+
     /** Mengembalikan atlas karakter yang sesuai dengan [skin], atau fallback `devil`. */
     fun characterForSkin(skin: CharacterSkin): LoadedCharacterAtlas? = when (skin) {
         CharacterSkin.DEVIL -> characters["devil"]
@@ -176,6 +216,7 @@ class SpriteAtlasLoader(
     suspend fun loadWorldBundle(context: Context): WorldSpriteBundle = withContext(dispatchers.io) {
         val appContext = context.applicationContext
         val devil = loadCharacterInternal(appContext, "devil")
+        val devilUnarmed = loadCharacterOrFallback(appContext, "devil_unarmed", devil)
         val sloth = loadCharacterInternal(appContext, "sloth_bot")
         val greed = loadCharacterInternal(appContext, "greed_bot")
         val commander = loadCharacterOrFallback(appContext, "commander_bot", sloth)
@@ -195,6 +236,7 @@ class SpriteAtlasLoader(
 
         val characters = linkedMapOf(
             "devil" to devil,
+            "devil_unarmed" to devilUnarmed,
             "sloth_bot" to sloth,
             "greed_bot" to greed,
             "commander_bot" to commander,
@@ -234,8 +276,34 @@ class SpriteAtlasLoader(
             yggdrasil = loadPropAtlasInternal(appContext, "yggdrasil"),
             npcNest = loadPropAtlasInternal(appContext, "npc_nest"),
             npcNestShelter = loadPropAtlasInternal(appContext, "npc_nest_shelter"),
-            npcDining = loadPropAtlasInternal(appContext, "npc_dining")
+            npcDining = loadPropAtlasInternal(appContext, "npc_dining"),
+            fishingRack = loadPropAtlasInternal(appContext, "fishing_rack"),
+            lakeDock = loadPropAtlasInternal(appContext, "lake_dock"),
+            inventoryItems = loadInventoryItemsInternal(appContext)
         )
+    }
+
+    private fun loadInventoryItemsInternal(context: Context): LoadedInventoryItemsAtlas? {
+        val jsonPath = "items/inventory_items.json"
+        if (!assetExists(context, jsonPath)) return null
+        return try {
+            val rawJson = context.assets.open(jsonPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val spec = SpriteAtlasParser.parseInventoryItemsAtlas(rawJson)
+            val options = BitmapFactory.Options().apply { inScaled = false }
+            val sheet = decodeBitmapOrNull(context, "items/${spec.image}", options)?.asImageBitmap()
+                ?: return null
+            val rod = decodeBitmapOrNull(context, "items/${spec.heldRodImage}", options)?.asImageBitmap()
+            LoadedInventoryItemsAtlas(
+                spec = spec,
+                itemsSheet = sheet,
+                heldRodBitmap = rod
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.w(TAG, "Gagal memuat $jsonPath: ${ex.message}")
+            null
+        }
     }
 
     private fun loadPropAtlasInternal(context: Context, propId: String): LoadedCharacterAtlas? {

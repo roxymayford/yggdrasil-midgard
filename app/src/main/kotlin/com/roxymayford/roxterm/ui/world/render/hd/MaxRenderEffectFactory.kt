@@ -162,6 +162,12 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
         val wetTop = groundScreenY.coerceIn(0f, viewportH)
         val wetBottom = (groundScreenY + 18f * ctx.worldScale).coerceIn(wetTop, viewportH)
 
+        val lakeLeft = ctx.lakeLeftScreenX.coerceIn(0f, viewportW)
+        val lakeRight = ctx.lakeRightScreenX.coerceIn(lakeLeft, viewportW)
+        val lakeTop = (ctx.lakeTopScreenY + 4.5f * ctx.worldScale).coerceIn(0f, viewportH)
+        val lakeBottom = ctx.lakeBottomScreenY.coerceIn(lakeTop, viewportH)
+        val lakeLiquid = if (!ctx.isLakeFrozen && (lakeRight - lakeLeft) > 2f && (lakeBottom - lakeTop) > 2f) 1f else 0f
+
         val useMultiPassBloom = ctx.features.hdrMultiPassBloom
         val useInlineBloom = ctx.features.hdrSinglePassBloom && !useMultiPassBloom
         val postFxActive = enablePostFx && ctx.features.cinematicChromaticAndGrain
@@ -170,6 +176,8 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
         postShader.setFloatUniform("iHellRect", 0f, hellTop, hellEnd, viewportH)
         postShader.setFloatUniform("iLavaRect", lavaLeft, lavaTop, lavaRight, lavaBottom)
         postShader.setFloatUniform("iWetStripRect", earthLeft, wetTop, earthRight, wetBottom)
+        postShader.setFloatUniform("iLakeRect", lakeLeft, lakeTop, lakeRight, lakeBottom)
+        postShader.setFloatUniform("iLakeLiquid", lakeLiquid)
         postShader.setFloatUniform("iWetness", wetness.coerceIn(0f, 1f))
         postShader.setFloatUniform("iPulseScale", pulseScale)
         postShader.setFloatUniform("iInlineBloomStrength", if (useInlineBloom) EXTREME_INLINE_BLOOM_STRENGTH else 0f)

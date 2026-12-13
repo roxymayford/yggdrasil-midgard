@@ -35,14 +35,28 @@ class WorldWeatherController {
         private set
     var hellLightningFlash: Float = 0f
         private set
+    var earthLightningFlash: Float = 0f
+        private set
+    var lightningBoltSeed: Int = 1
+        private set
+    var lightningBoltNormX: Float = 0.5f
+        private set
+    var windStrength: Float = 0.25f
+        private set
+    var windPhaseSec: Float = 0f
+        private set
     var cloudPhaseSec: Float = 0f
         private set
     var smokePhaseSec: Float = 0f
         private set
 
+    val globalLightningFlash: Float
+        get() = maxOf(hellLightningFlash, earthLightningFlash)
+
     private var autoCycleElapsedMs: Float = 0f
     private var rainSpawnAccumMs: Float = 0f
     private var lightningCooldownMs: Float = 14_000f
+    private var earthLightningCooldownMs: Float = 16_000f
     private var rainCursor: Int = 0
     private var splashCursor: Int = 0
     private var rngState: Int = 0x3C6EF35F
@@ -70,7 +84,19 @@ class WorldWeatherController {
         wetness = 0f
         dawnFogIntensity = 0f
         hellLightningFlash = 0f
+        earthLightningFlash = 0f
         rainSpawnAccumMs = 0f
+    }
+
+    /** Memajukan simulasi angin halus untuk goyangan rumput/bunga/kain (aktif mulai level `BALANCED`). */
+    fun stepWind(dtMs: Float, snowstormIntensity: Float = 0f) {
+        if (dtMs <= 0f) return
+        val dtSec = (dtMs / 1_000f).coerceAtMost(0.1f)
+        val storm = snowstormIntensity.coerceIn(0f, 1f)
+        val targetWind = (0.26f + rainIntensity * 0.62f + storm * 0.72f).coerceIn(0.20f, 1.10f)
+        windStrength = approach(windStrength, targetWind, 0.45f * dtSec)
+        val windSpeed = 0.95f + windStrength * 0.95f
+        windPhaseSec = (windPhaseSec + dtSec * windSpeed) % 3_600f
     }
 
     fun step(
@@ -84,7 +110,8 @@ class WorldWeatherController {
         visibleWorldW: Float,
         visibleWorldH: Float,
         groundSurfaceWorldY: Float,
-        activeSeason: WorldSeason = WorldSeason.DEFAULT
+        activeSeason: WorldSeason = WorldSeason.DEFAULT,
+        snowstormIntensity: Float = 0f
     ) {
         if (dtMs <= 0f) return
         val dtSec = (dtMs / 1_000f).coerceAtMost(0.1f)
@@ -123,19 +150,43 @@ class WorldWeatherController {
         }
         dawnFogIntensity = approach(dawnFogIntensity, targetDawnFog, 0.50f * dtSec)
 
-        // 4. Petir vulkanik di Neraka (seketika 0 bila reduceFlashing aktif).
-        if (reduceFlashing || currentZone != WorldZone.HELL) {
+        // 4. Petir vulkanik Neraka & petir badai Bumi (seketika 0 bila reduceFlashing aktif).
+        if (reduceFlashing) {
             hellLightningFlash = 0f
+            earthLightningFlash = 0f
         } else {
-            if (hellLightningFlash > 0.005f) {
-                hellLightningFlash = (hellLightningFlash - dtSec * 3.2f).coerceAtLeast(0f)
+            if (currentZone == WorldZone.HELL) {
+                if (hellLightningFlash > 0.005f) {
+                    hellLightningFlash = (hellLightningFlash - dtSec * 3.2f).coerceAtLeast(0f)
+                }
+                lightningCooldownMs -= dtMs
+                if (lightningCooldownMs <= 0f) {
+                    hellLightningFlash = 0.65f + nextUnitFloat() * 0.30f
+                    lightningBoltSeed++
+                    lightningBoltNormX = 0.16f + nextUnitFloat() * 0.68f
+                    lightningCooldownMs = 12_000f + nextUnitFloat() * 16_000f
+                }
+            } else {
+                hellLightningFlash = 0f
             }
-            lightningCooldownMs -= dtMs
-            if (lightningCooldownMs <= 0f) {
-                hellLightningFlash = 0.65f + nextUnitFloat() * 0.30f
-                lightningCooldownMs = 12_000f + nextUnitFloat() * 16_000f
+
+            if (currentZone == WorldZone.EARTH && rainIntensity > 0.55f) {
+                if (earthLightningFlash > 0.005f) {
+                    earthLightningFlash = (earthLightningFlash - dtSec * 3.4f).coerceAtLeast(0f)
+                }
+                earthLightningCooldownMs -= dtMs
+                if (earthLightningCooldownMs <= 0f) {
+                    earthLightningFlash = 0.68f + nextUnitFloat() * 0.28f
+                    lightningBoltSeed++
+                    lightningBoltNormX = 0.14f + nextUnitFloat() * 0.72f
+                    earthLightningCooldownMs = 14_000f + nextUnitFloat() * 12_000f
+                }
+            } else {
+                earthLightningFlash = (earthLightningFlash - dtSec * 4.0f).coerceAtLeast(0f)
             }
         }
+
+        stepWind(dtMs = dtMs, snowstormIntensity = snowstormIntensity)
 
         // 5. Simulasi tetes hujan & cipratan di atas lantai Bumi.
         updateRainDrops(

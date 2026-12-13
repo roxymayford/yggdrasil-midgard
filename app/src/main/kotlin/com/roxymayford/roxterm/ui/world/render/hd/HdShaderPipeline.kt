@@ -57,6 +57,7 @@ class HdShaderPipeline(
 
     val maxEffectsRenderer: MaxWorldEffectsRenderer = MaxWorldEffectsRenderer()
     val normalMapCache: ProceduralNormalMapCache = ProceduralNormalMapCache()
+    val botStatusRenderer: BotStatusEffectsRenderer = BotStatusEffectsRenderer(apiLevel)
     val frameContext: HdFrameContext = HdFrameContext()
     private val scratchDir = FloatArray(2)
 
@@ -69,6 +70,7 @@ class HdShaderPipeline(
     fun releaseMaxCaches() {
         normalMapCache.clear()
         maxRenderEffectBackend?.clearShaderCaches()
+        botStatusRenderer.clearCaches()
     }
 
     /**
@@ -97,7 +99,11 @@ class HdShaderPipeline(
         isPlayerAtDoor: Boolean,
         cinematicPostFxEnabled: Boolean = true,
         isSnowstormActive: Boolean = false,
-        hearthWarmthLevel: Float = 0f
+        hearthWarmthLevel: Float = 0f,
+        isLakeFrozen: Boolean = false,
+        isHoldingDefaultSwords: Boolean = true,
+        weatherRainIntensity: Float = 0f,
+        weatherDawnFogIntensity: Float = 0f
     ): Boolean {
         val features = HdShaderFeatureResolver.resolve(
             requestedLevel = requestedLevel,
@@ -123,6 +129,11 @@ class HdShaderPipeline(
         val lavaLeftScreenX = (world.lavaStartTileX * RealmLayout.TILE_SIZE - cameraOriginX) * worldScale
         val lavaRightScreenX = ((world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE - cameraOriginX) * worldScale
         val lavaTopScreenY = (RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE + 4f - cameraOriginY) * worldScale
+        val lakeLeftScreenX = (world.lakeLeftWorldX - cameraOriginX) * worldScale
+        val lakeRightScreenX = (world.lakeRightWorldX - cameraOriginX) * worldScale
+        val lakeTopScreenY = (world.lakeSurfaceWorldY - cameraOriginY) * worldScale
+        val lakeBottomScreenY = (world.lakeBottomWorldY - cameraOriginY) * worldScale
+        val groundSurfaceScreenY = (RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE - cameraOriginY) * worldScale
 
         val sunScreenX = (CelestialOrbitMath.orbitWorldX(sunAngle, zoneBounds) - cameraOriginX) * worldScale
         val sunScreenY = (CelestialOrbitMath.orbitWorldY(sunAngle) - cameraOriginY) * worldScale
@@ -149,6 +160,14 @@ class HdShaderPipeline(
             lavaLeftScreenX = lavaLeftScreenX,
             lavaRightScreenX = lavaRightScreenX,
             lavaTopScreenY = lavaTopScreenY,
+            lakeLeftScreenX = lakeLeftScreenX,
+            lakeRightScreenX = lakeRightScreenX,
+            lakeTopScreenY = lakeTopScreenY,
+            lakeBottomScreenY = lakeBottomScreenY,
+            isLakeFrozen = isLakeFrozen,
+            groundSurfaceScreenY = groundSurfaceScreenY,
+            weatherRainIntensity = weatherRainIntensity,
+            weatherDawnFogIntensity = weatherDawnFogIntensity,
             sunScreenX = sunScreenX,
             sunScreenY = sunScreenY,
             moonScreenX = moonScreenX,
@@ -173,7 +192,9 @@ class HdShaderPipeline(
                 sunElev = sunElev,
                 features = features,
                 isSnowstormActive = isSnowstormActive,
-                hearthWarmthLevel = hearthWarmthLevel
+                hearthWarmthLevel = hearthWarmthLevel,
+                isLakeFrozen = isLakeFrozen,
+                isHoldingDefaultSwords = isHoldingDefaultSwords
             )
         }
 
@@ -371,6 +392,13 @@ class HdShaderPipeline(
             maxEffectsRenderer.drawWeatherOverlay(drawScope, ctx, weather, world)
         }
 
+        if (features.foregroundVolumetricMist) {
+            val handled = agsl?.drawForegroundVolumetricMist(drawScope, ctx) == true
+            if (!handled) {
+                canvasBackend.drawForegroundVolumetricMist(drawScope, ctx)
+            }
+        }
+
         if (features.selectiveBloom) {
             canvasBackend.drawSelectiveBloom(drawScope, ctx)
         }
@@ -381,6 +409,13 @@ class HdShaderPipeline(
 
         if (features.heatShimmer && agsl != null) {
             agsl.drawHeatShimmer(drawScope, ctx)
+        }
+
+        if (features.lensRaindrops && ctx.weatherRainIntensity > 0.08f) {
+            val handled = agsl?.drawLensRaindrops(drawScope, ctx) == true
+            if (!handled) {
+                canvasBackend.drawLensRaindrops(drawScope, ctx)
+            }
         }
 
         if (!skipColorGradeAndVignette && features.colorGradingAndVignette) {
@@ -404,7 +439,9 @@ class HdShaderPipeline(
         sunElev: Float,
         features: HdShaderFeatureFlags,
         isSnowstormActive: Boolean = false,
-        hearthWarmthLevel: Float = 0f
+        hearthWarmthLevel: Float = 0f,
+        isLakeFrozen: Boolean = false,
+        isHoldingDefaultSwords: Boolean = true
     ) {
         val scale = ctx.worldScale
         val camX = ctx.cameraOriginX
@@ -502,27 +539,42 @@ class HdShaderPipeline(
             )
         }
 
-        // 4. Karakter Pemain Devil: Excalibur (emas-cyan), Demon Sword (crimson), dan kilau mata heterokromia.
+        // 4. Karakter Pemain Devil: Excalibur & Demon Sword hanya berpendar bila memegang pedang default.
         val dirSign = if (playerFacingRight) 1f else -1f
-        val excaliburSx = (playerWorldX + dirSign * 22f - camX) * scale
-        val excaliburSy = (playerWorldY - 24f - camY) * scale
-        ctx.addBloomEmitter(
-            screenX = excaliburSx,
-            screenY = excaliburSy,
-            radiusPx = 28f * scale,
-            alpha = 0.28f * bloomBoost,
-            kind = HdBloomKind.EXCALIBUR_GOLD
-        )
+        if (isHoldingDefaultSwords) {
+            val excaliburSx = (playerWorldX + dirSign * 22f - camX) * scale
+            val excaliburSy = (playerWorldY - 24f - camY) * scale
+            ctx.addBloomEmitter(
+                screenX = excaliburSx,
+                screenY = excaliburSy,
+                radiusPx = 28f * scale,
+                alpha = 0.28f * bloomBoost,
+                kind = HdBloomKind.EXCALIBUR_GOLD
+            )
 
-        val demonSwordSx = (playerWorldX - dirSign * 20f - camX) * scale
-        val demonSwordSy = (playerWorldY - 22f - camY) * scale
-        ctx.addBloomEmitter(
-            screenX = demonSwordSx,
-            screenY = demonSwordSy,
-            radiusPx = 26f * scale,
-            alpha = 0.26f * bloomBoost,
-            kind = HdBloomKind.DEMON_CRIMSON
-        )
+            val demonSwordSx = (playerWorldX - dirSign * 20f - camX) * scale
+            val demonSwordSy = (playerWorldY - 22f - camY) * scale
+            ctx.addBloomEmitter(
+                screenX = demonSwordSx,
+                screenY = demonSwordSy,
+                radiusPx = 26f * scale,
+                alpha = 0.26f * bloomBoost,
+                kind = HdBloomKind.DEMON_CRIMSON
+            )
+        }
+
+        // 4b. Kilau pantulan air atau kristal es lembut di permukaan Danau Bumi.
+        if (world.lakeWidthTiles > 0) {
+            val lakeMidSx = ((world.lakeLeftWorldX + world.lakeRightWorldX) * 0.5f - camX) * scale
+            val lakeSurfSy = (world.lakeSurfaceWorldY + 6f - camY) * scale
+            ctx.addBloomEmitter(
+                screenX = lakeMidSx,
+                screenY = lakeSurfSy,
+                radiusPx = 64f * scale,
+                alpha = (if (isLakeFrozen) 0.16f else 0.14f) * bloomBoost,
+                kind = if (isLakeFrozen) HdBloomKind.EYE_GLINT else HdBloomKind.PORTAL_ARCANA
+            )
+        }
 
         val eyesSx = (playerWorldX + dirSign * 3f - camX) * scale
         val eyesSy = (playerWorldY - 40f - camY) * scale
