@@ -1130,6 +1130,62 @@ object ParallaxBackgroundRenderer {
         }
     }
 
+    /**
+     * Menggambar pendaran api unggun hangat dari **Hearth Bot** saat badai salju aktif serta
+     * aura kehangatan keemasan yang menyelimuti pemain Devil ketika mendekati Hearth Bot.
+     */
+    fun drawHearthWarmthGlow(
+        drawScope: DrawScope,
+        hearthWorldX: Float,
+        hearthWorldY: Float,
+        playerWorldX: Float,
+        playerWorldY: Float,
+        stormIntensity: Float,
+        playerWarmthLevel: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        if (stormIntensity <= 0.05f) return
+        val viewportW = drawScope.size.width
+        val viewportH = drawScope.size.height
+        if (viewportW <= 1f || viewportH <= 1f) return
+
+        val flicker = computeTorchFlicker(elapsedMs, index = 99, reduceFlashing = reduceFlashing)
+        val hearthCx = (hearthWorldX - cameraOriginX) * worldScale
+        val hearthCy = (hearthWorldY - 18f - cameraOriginY) * worldScale
+        val warmth = playerWarmthLevel.coerceIn(0f, 1f)
+        val baseRadius = (118f + warmth * 56f) * worldScale * flicker
+        if (hearthCx >= -baseRadius && hearthCx <= viewportW + baseRadius) {
+            drawRadialLightmap(
+                drawScope = drawScope,
+                bitmap = warmTorchGlowBitmap,
+                centerX = hearthCx,
+                centerY = hearthCy,
+                radiusPx = baseRadius,
+                alpha = ((0.55f + warmth * 0.36f) * stormIntensity.coerceIn(0.25f, 1f)).coerceIn(0f, 0.92f),
+                blendMode = BlendMode.Plus
+            )
+        }
+
+        if (warmth > 0.05f) {
+            val playerCx = (playerWorldX - cameraOriginX) * worldScale
+            val playerCy = (playerWorldY - 30f - cameraOriginY) * worldScale
+            val auraRadius = (58f + warmth * 26f) * worldScale * flicker
+            drawRadialLightmap(
+                drawScope = drawScope,
+                bitmap = warmTorchGlowBitmap,
+                centerX = playerCx,
+                centerY = playerCy,
+                radiusPx = auraRadius,
+                alpha = (warmth * 0.48f).coerceIn(0f, 0.55f),
+                blendMode = BlendMode.Plus
+            )
+        }
+    }
+
     private fun buildVerticalGradientBitmap(
         stops: FloatArray,
         rgbStops: IntArray,

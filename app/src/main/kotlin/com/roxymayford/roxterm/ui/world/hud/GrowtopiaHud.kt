@@ -1,5 +1,6 @@
 package com.roxymayford.roxterm.ui.world.hud
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -67,7 +68,12 @@ import com.roxymayford.roxterm.domain.model.AgentStatus
 import com.roxymayford.roxterm.domain.model.ButlerSummary
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
+import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
+import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
+import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.theme.GrowtopiaAmberAction
 import com.roxymayford.roxterm.ui.theme.GrowtopiaArcanaPurple
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
@@ -836,7 +842,11 @@ fun GrowtopiaHeaderPopupMenu(
     butlerSummary: ButlerSummary = ButlerSummary(),
     onOpenYggdrasil: () -> Unit = {},
     onOpenOutbox: () -> Unit = {},
-    onOpenHomeDirectory: () -> Unit = {}
+    onOpenHomeDirectory: () -> Unit = {},
+    onCycleHdShaderLevel: () -> Unit = {},
+    onCycleWeatherOverrideMode: () -> Unit = {},
+    onToggleCinematicPostFx: () -> Unit = {},
+    onCycleSeasonOverrideMode: () -> Unit = {}
 ) {
     val connectionBadge = remember(uiState.connectionState, uiState.hasConfiguredProfile) {
         GrowtopiaHudLogic.resolveConnectionBadge(
@@ -995,6 +1005,154 @@ fun GrowtopiaHeaderPopupMenu(
                     }
 
                     HorizontalDivider(color = GrowtopiaWoodDark)
+
+                    // Pintasan 1-ketuk Grafik / HD Shader langsung di Menu Utama Atas.
+                    val shaderLevel = uiState.hdShaderLevel
+                    val effectiveShader = uiState.effectiveHdShaderLevel
+                    val shaderActive = shaderLevel != HdShaderLevel.OFF
+                    GrowtopiaWoodButton(
+                        onClick = {
+                            val nextLevel = shaderLevel.next()
+                            playSfx(if (nextLevel == HdShaderLevel.OFF) SfxId.TOGGLE_OFF else SfxId.TOGGLE_ON)
+                            onCycleHdShaderLevel()
+                        },
+                        containerColor = when (shaderLevel) {
+                            HdShaderLevel.OFF -> GrowtopiaPanelBevel
+                            HdShaderLevel.BALANCED -> GrowtopiaWoodMid
+                            HdShaderLevel.ULTRA -> GrowtopiaArcanaPurple
+                            HdShaderLevel.EXTREME -> GrowtopiaAmberAction
+                            HdShaderLevel.MAX -> GrowtopiaCrimsonDark
+                        },
+                        topHighlightColor = if (shaderActive) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
+                        bottomShadowColor = GrowtopiaPanelBg,
+                        rivetColor = if (shaderActive) GrowtopiaGoldTrim else null,
+                        modifier = Modifier.fillMaxWidth(),
+                        accessibilityLabel = "Ubah grafik HD Shader, saat ini ${shaderLevel.displayLabel}"
+                    ) {
+                        GrowtopiaOutlinedPixelText(
+                            text = "Grafik Shader: ${shaderLevel.displayLabel}",
+                            color = if (shaderActive) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
+                            fontSize = 13.sp
+                        )
+                    }
+
+                    // Tombol Musim (berlaku di SEMUA tingkat grafik: Off/Balanced/Ultra/Max, siklus 1 minggu realtime).
+                    val seasonLabel = if (uiState.seasonOverrideMode == SeasonOverrideMode.AUTO) {
+                        "Musim: ${uiState.activeSeason.displayLabel} (Auto • ${uiState.seasonRemainingDays}h)"
+                    } else {
+                        "Musim: ${uiState.activeSeason.displayLabel} (Kunci)"
+                    }
+                    GrowtopiaWoodButton(
+                        onClick = {
+                            playSfx(SfxId.TOGGLE_ON)
+                            onCycleSeasonOverrideMode()
+                        },
+                        containerColor = when (uiState.activeSeason) {
+                            WorldSeason.SPRING -> GrowtopiaEmeraldDeep
+                            WorldSeason.SUMMER -> GrowtopiaAmberAction
+                            WorldSeason.AUTUMN -> GrowtopiaWoodMid
+                            WorldSeason.WINTER -> GrowtopiaSapphire
+                        },
+                        topHighlightColor = GrowtopiaGoldBorder,
+                        bottomShadowColor = GrowtopiaPanelBg,
+                        rivetColor = GrowtopiaGoldTrim,
+                        modifier = Modifier.fillMaxWidth(),
+                        accessibilityLabel = "Ubah mode musim, saat ini $seasonLabel"
+                    ) {
+                        GrowtopiaOutlinedPixelText(
+                            text = seasonLabel,
+                            color = GrowtopiaBubbleWhite,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    // Cuaca aktif di ULTRA/EXTREME/MAX serta saat musim Salju (badai salju instan); Post-FX untuk EXTREME & MAX.
+                    val showWeatherButton = shaderLevel.isUltraOrHigher || uiState.activeSeason == WorldSeason.WINTER
+                    val showPostFxButton = shaderLevel.isExtremeOrMax
+                    if (showWeatherButton || showPostFxButton) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (showWeatherButton) {
+                                val weatherLabel = if (
+                                    uiState.activeSeason == WorldSeason.WINTER &&
+                                    uiState.weatherOverrideMode == WeatherOverrideMode.RAIN
+                                ) {
+                                    "Badai"
+                                } else {
+                                    uiState.weatherOverrideMode.displayLabel
+                                }
+                                GrowtopiaWoodButton(
+                                    onClick = {
+                                        playSfx(SfxId.TOGGLE_ON)
+                                        onCycleWeatherOverrideMode()
+                                    },
+                                    containerColor = GrowtopiaTealDark,
+                                    topHighlightColor = GrowtopiaTealTrim,
+                                    bottomShadowColor = GrowtopiaPanelBg,
+                                    rivetColor = GrowtopiaGoldBorder,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f),
+                                    accessibilityLabel = "Ubah cuaca dinamis, saat ini $weatherLabel"
+                                ) {
+                                    GrowtopiaOutlinedPixelText(
+                                        text = "Cuaca: $weatherLabel",
+                                        color = GrowtopiaBubbleWhite,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                            if (showPostFxButton) {
+                                val postFxActive = uiState.cinematicPostFxEnabled && !uiState.reduceFlashing
+                                GrowtopiaWoodButton(
+                                    onClick = {
+                                        playSfx(if (!uiState.cinematicPostFxEnabled) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
+                                        onToggleCinematicPostFx()
+                                    },
+                                    containerColor = if (postFxActive) GrowtopiaWoodMid else GrowtopiaPanelBevel,
+                                    topHighlightColor = if (postFxActive) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
+                                    bottomShadowColor = GrowtopiaPanelBg,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier.weight(1f),
+                                    accessibilityLabel = "Ubah efek sinematik grain dan chromatic aberration"
+                                ) {
+                                    GrowtopiaOutlinedPixelText(
+                                        text = if (postFxActive) "Post-FX: On" else "Post-FX: Off",
+                                        color = if (postFxActive) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    val menuNeedsAndroid13Note = shaderLevel.isUltraOrHigher &&
+                        Build.VERSION.SDK_INT < HdShaderFeatureResolver.AGSL_MIN_API_LEVEL
+                    val menuDowngradeReason = uiState.powerDowngradeReason?.takeIf { effectiveShader != shaderLevel }
+                    if (menuNeedsAndroid13Note || menuDowngradeReason != null) {
+                        val note = buildString {
+                            if (menuDowngradeReason != null) {
+                                append("Aktif: ${effectiveShader.displayLabel} (${menuDowngradeReason.shortLabel})")
+                            }
+                            if (menuNeedsAndroid13Note) {
+                                if (isNotEmpty()) append(" • ")
+                                append(
+                                    if (shaderLevel.isExtremeOrMax) {
+                                        "Efek ${shaderLevel.displayLabel} GPU butuh Android 13+"
+                                    } else {
+                                        "Shimmer & rim-light butuh Android 13+"
+                                    }
+                                )
+                            }
+                        }
+                        Text(
+                            text = note,
+                            color = GrowtopiaGoldTrim,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
 
                     GrowtopiaWoodButton(
                         onClick = {

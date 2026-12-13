@@ -1007,6 +1007,66 @@ object CharacterRenderer {
         )
     }
 
+    /**
+     * Menggambar lencana hangat mini `"HANGAT +"` berikon api piksel di atas **Hearth Bot**
+     * saat pemain Devil berdiri di dekatnya selama badai salju (0 alokasi heap).
+     */
+    fun drawWarmthBadge(
+        drawScope: DrawScope,
+        textLayout: TextLayoutResult,
+        worldX: Float,
+        worldY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        warmthLevel: Float
+    ) {
+        val alpha = ((warmthLevel - 0.12f) / 0.35f).coerceIn(0f, 1f)
+        if (alpha <= 0.02f) return
+        val textW = textLayout.size.width.toFloat()
+        val textH = textLayout.size.height.toFloat()
+        if (textW <= 0f || textH <= 0f) return
+
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+        val u = (textH / 5f).roundToInt().coerceAtLeast(2).toFloat()
+        val flameW = u * 3f
+        val flameH = u * 4f
+        val gap = (u * 1.4f).roundToInt().toFloat()
+        val padH = (u * 2.2f).roundToInt().toFloat()
+        val padV = (u * 1.2f).roundToInt().toFloat()
+
+        val boxW = (padH * 2f + flameW + gap + textW).roundToInt().toFloat()
+        val boxH = (padV * 2f + maxOf(textH, flameH)).roundToInt().toFloat()
+        val boxLeft = (anchorScreenX - boxW * 0.5f).roundToInt().toFloat()
+        val boxTop = (anchorScreenY - 54f * worldScale - boxH).roundToInt().toFloat()
+
+        if (boxLeft > drawScope.size.width || boxLeft + boxW < 0f || boxTop > drawScope.size.height || boxTop + boxH < 0f) {
+            return
+        }
+
+        val strokePx = 2f
+        drawScope.drawRect(nameplateOuterColor, Offset(boxLeft - strokePx, boxTop - strokePx), Size(boxW + strokePx * 2f, boxH + strokePx * 2f), alpha = alpha)
+        drawScope.drawRect(Color(0xFFFF6A1A), Offset(boxLeft, boxTop), Size(boxW, boxH), alpha = alpha)
+        drawScope.drawRect(Color(0xE82A1418), Offset(boxLeft + strokePx, boxTop + strokePx), Size(boxW - strokePx * 2f, boxH - strokePx * 2f), alpha = alpha)
+
+        // Ikon api kecil 3 warna (oranye luar, emas tengah, kuning-putih inti).
+        val fx = boxLeft + padH
+        val fy = (boxTop + (boxH - flameH) * 0.5f).roundToInt().toFloat()
+        drawScope.drawRect(Color(0xFFFF6A1A), Offset(fx, fy + u), Size(flameW, u * 3f), alpha = alpha)
+        drawScope.drawRect(Color(0xFFFFC82E), Offset(fx + u * 0.5f, fy), Size(u * 2f, u * 3.5f), alpha = alpha)
+        drawScope.drawRect(Color(0xFFFFF394), Offset(fx + u, fy + u * 1.6f), Size(u, u * 1.8f), alpha = alpha)
+
+        val textX = fx + flameW + gap
+        val textY = (boxTop + (boxH - textH) * 0.5f).roundToInt().toFloat()
+        drawScope.drawText(
+            textLayoutResult = textLayout,
+            color = Color(0xFFFFF394).copy(alpha = alpha),
+            topLeft = Offset(textX, textY)
+        )
+    }
+
     const val ALL_WEARABLES_MASK = -1
     const val EMPTY_SLOT_HITBOX_W = 36f
     const val EMPTY_SLOT_HITBOX_H = 44f

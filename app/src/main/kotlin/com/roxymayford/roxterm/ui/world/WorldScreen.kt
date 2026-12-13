@@ -36,6 +36,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -63,8 +66,12 @@ import com.roxymayford.roxterm.domain.model.ButlerMood
 import com.roxymayford.roxterm.domain.model.ButlerSummary
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
+import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
+import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyPin
 import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.theme.RoxBgVoid
 import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
 import com.roxymayford.roxterm.ui.world.camera.CameraController
@@ -92,6 +99,11 @@ import com.roxymayford.roxterm.ui.world.render.ParallaxBackgroundRenderer
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
 import com.roxymayford.roxterm.ui.world.render.TileMapRenderer
 import com.roxymayford.roxterm.ui.world.render.WorldSpriteBundle
+import com.roxymayford.roxterm.ui.world.render.hd.HdShaderPipeline
+import com.roxymayford.roxterm.ui.world.render.hd.MaxFpsWatchdog
+import com.roxymayford.roxterm.ui.world.render.hd.WorldSeasonController
+import com.roxymayford.roxterm.ui.world.render.hd.WorldSeasonRenderer
+import com.roxymayford.roxterm.ui.world.render.hd.WorldWeatherController
 import com.roxymayford.roxterm.ui.world.tile.BoothSlot
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
@@ -148,7 +160,10 @@ class WorldSimulationState {
         initialTargetY = RealmLayout.DEFAULT_SPAWN_Y - CAMERA_TARGET_OFFSET_Y
     )
     val cameraSnapshot = WorldCameraSnapshot()
-    val particlePool = ParticlePool(ParticlePool.MAX_PARTICLES)
+    val particlePool = ParticlePool(ParticlePool.HD_WORLD_CAPACITY)
+    val weatherController = WorldWeatherController()
+    val seasonController = WorldSeasonController()
+    val fpsWatchdog = MaxFpsWatchdog()
     val animalNpcController = AmbientAnimalNpcController()
     val livingInteraction = LivingWorldInteractionController()
     val inputController = PlatformerInputController()
@@ -170,6 +185,9 @@ class WorldSimulationState {
     var footstepDustAccumMs = 0f
     var footstepSfxCounter = 0
     var botParticleAccumMs = 0f
+    var hearthParticleAccumMs = 0f
+    var playerWarmthLevel = 0f
+    var isPlayerNearHearthBot = false
     var sfxSink: WorldSfxSink = WorldSfxSink.None
 
     /** Memicu animasi aksi singkat, efek squash, dan ledakan partikel saat `ACT` ditekan. */
@@ -258,7 +276,11 @@ class WorldSimulationState {
         world: RealmWorld,
         nodes: List<WorldAgentNode>,
         reduceCameraShake: Boolean,
-        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS
+        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS,
+        effectiveHdShaderLevel: HdShaderLevel = HdShaderLevel.OFF,
+        weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
+        reduceFlashing: Boolean = false,
+        activeSeason: WorldSeason = WorldSeason.DEFAULT
     ) {
         val clampedDtMs = rawDtMs.coerceIn(1f, MAX_FRAME_DT_MS)
         val stepDtMs = clampedDtMs.roundToInt().toLong()
@@ -341,7 +363,8 @@ class WorldSimulationState {
             playerIdleSec = 0f
         }
 
-        animalNpcController.update(world, dtSec, elapsedMs, daySeconds)
+        val isSnowstormNow = seasonController.isSnowstormActive
+        animalNpcController.update(world, dtSec, elapsedMs, daySeconds, isSnowstormActive = isSnowstormNow)
 
         val interactionRes = livingInteraction.step(
             dtSec = dtSec,
@@ -356,7 +379,7 @@ class WorldSimulationState {
             jumpPressedEdge = jumpPressedInFrame,
             actionPressedEdge = actionPressedInFrame,
             playerHasMoveInput = hasActiveMove || actionAnimRemainingMs > 0L,
-            schedulePhase = AmbientSchedule.phaseFor(daySeconds),
+            schedulePhase = AmbientSchedule.resolvePhase(daySeconds, isSnowstormNow),
             world = world,
             npcs = animalNpcController.npcs
         )
@@ -503,6 +526,95 @@ class WorldSimulationState {
             lavaWidthTiles = world.lavaWidthTiles
         )
 
+        val maxHdParticles = when (effectiveHdShaderLevel) {
+            HdShaderLevel.OFF -> HdShaderFeatureResolver.MAX_AMBIENT_PARTICLES_OFF
+            HdShaderLevel.BALANCED -> HdShaderFeatureResolver.MAX_AMBIENT_PARTICLES_BALANCED
+            HdShaderLevel.ULTRA -> HdShaderFeatureResolver.MAX_AMBIENT_PARTICLES_ULTRA
+            HdShaderLevel.EXTREME -> HdShaderFeatureResolver.MAX_AMBIENT_PARTICLES_EXTREME
+            HdShaderLevel.MAX -> HdShaderFeatureResolver.MAX_AMBIENT_PARTICLES_MAX
+        }
+        val sunAngleNow = CelestialOrbitMath.sunAngleRad(daySeconds)
+        val sunElevNow = sin(sunAngleNow.toDouble()).toFloat()
+        val currentZoneNow = world.zoneBounds.zoneAtWorldX(playerBody.posX)
+        particlePool.emitHdAmbient(
+            dtMs = clampedDtMs,
+            maxHdParticles = maxHdParticles,
+            currentZone = currentZoneNow,
+            cameraOriginX = cameraSnapshot.cameraOriginX,
+            cameraOriginY = cameraSnapshot.cameraOriginY,
+            visibleWorldW = viewW,
+            visibleWorldH = viewH,
+            isNightOrDusk = sunElevNow <= 0.16f
+        )
+
+        val isUltraOrHigher = effectiveHdShaderLevel.isUltraOrHigher
+        val groundSurfaceWorldY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+
+        // Musim & Badai Salju Musim Dingin berjalan di SEMUA tingkat grafik (Off..Max),
+        // dengan kolisi salju langsung pada atap & dinding kayu gubuk Sarang NPC.
+        seasonController.step(
+            dtMs = clampedDtMs,
+            season = activeSeason,
+            currentZone = currentZoneNow,
+            cameraOriginX = cameraSnapshot.cameraOriginX,
+            cameraOriginY = cameraSnapshot.cameraOriginY,
+            visibleWorldW = viewW,
+            visibleWorldH = viewH,
+            groundSurfaceWorldY = groundSurfaceWorldY,
+            blizzardBoost = activeSeason == WorldSeason.WINTER && weatherOverrideMode == WeatherOverrideMode.RAIN,
+            weatherOverrideMode = weatherOverrideMode,
+            shelterBounds = world.nestShelter
+        )
+
+        // Interaksi Hearth Bot (Bot Penghangat) saat badai salju aktif:
+        // menyala terang & memancarkan kehangatan saat pemain mendekat.
+        val stormActiveAfterStep = seasonController.snowstormIntensity > 0.05f
+        val nearHearth = stormActiveAfterStep &&
+            abs(playerBody.posX - world.hearthBotX) <= HEARTH_WARMTH_RADIUS_X &&
+            abs(playerBody.posY - world.hearthBotY) <= HEARTH_WARMTH_RADIUS_Y
+        isPlayerNearHearthBot = nearHearth
+        playerWarmthLevel = if (nearHearth) {
+            (playerWarmthLevel + 1.65f * dtSec).coerceAtMost(1f)
+        } else {
+            (playerWarmthLevel - 0.75f * dtSec).coerceAtLeast(0f)
+        }
+        if (stormActiveAfterStep) {
+            hearthParticleAccumMs += clampedDtMs
+            val intervalMs = if (nearHearth) HEARTH_PARTICLE_WARMING_MS else HEARTH_PARTICLE_IDLE_MS
+            if (hearthParticleAccumMs >= intervalMs) {
+                hearthParticleAccumMs = 0f
+                particlePool.emitHearthWarmthParticles(
+                    hearthX = world.hearthBotX,
+                    hearthY = world.hearthBotY,
+                    playerX = playerBody.posX,
+                    playerY = playerBody.posY,
+                    isWarmingPlayer = nearHearth
+                )
+            }
+        } else {
+            hearthParticleAccumMs = 0f
+        }
+
+        // Cuaca dinamis (hujan cair, lantai basah, kabut subuh, petir Neraka) aktif di ULTRA, EXTREME & MAX.
+        if (isUltraOrHigher) {
+            val dawnFactorNow = CelestialOrbitMath.earthDawnFactor(sunAngleNow)
+            weatherController.step(
+                dtMs = clampedDtMs,
+                currentZone = currentZoneNow,
+                dawnFactor = dawnFactorNow,
+                overrideMode = weatherOverrideMode,
+                reduceFlashing = reduceFlashing,
+                cameraOriginX = cameraSnapshot.cameraOriginX,
+                cameraOriginY = cameraSnapshot.cameraOriginY,
+                visibleWorldW = viewW,
+                visibleWorldH = viewH,
+                groundSurfaceWorldY = groundSurfaceWorldY,
+                activeSeason = activeSeason
+            )
+        } else if (weatherController.rainIntensity > 0f || weatherController.wetness > 0f || weatherController.activeRainCount() > 0) {
+            weatherController.clear()
+        }
+
         botParticleAccumMs += clampedDtMs
         if (botParticleAccumMs >= ParticlePool.BOT_AMBIENT_TICK_MS) {
             botParticleAccumMs -= ParticlePool.BOT_AMBIENT_TICK_MS
@@ -544,6 +656,10 @@ class WorldSimulationState {
         private const val FOOTSTEP_DUST_INTERVAL_MS = 160f
         private const val MIN_LANDING_SFX_SPEED = 60f
         private const val CAMERA_TARGET_OFFSET_Y = 26f
+        internal const val HEARTH_WARMTH_RADIUS_X = 92f
+        internal const val HEARTH_WARMTH_RADIUS_Y = 72f
+        private const val HEARTH_PARTICLE_IDLE_MS = 220f
+        private const val HEARTH_PARTICLE_WARMING_MS = 105f
     }
 }
 
@@ -619,7 +735,10 @@ fun WorldRoute(
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> viewModel.setForegroundActive(true)
+                Lifecycle.Event.ON_START -> {
+                    viewModel.setForegroundActive(true)
+                    viewModel.refreshSeasonCalendar()
+                }
                 Lifecycle.Event.ON_STOP -> viewModel.setForegroundActive(false)
                 else -> Unit
             }
@@ -745,6 +864,11 @@ fun WorldRoute(
         onDismissBanner = viewModel::onDismissBanner,
         onToggleReduceFlashing = viewModel::onToggleReduceFlashing,
         onToggleReduceCameraShake = viewModel::onToggleReduceCameraShake,
+        onCycleHdShaderLevel = viewModel::onCycleHdShaderLevel,
+        onCycleWeatherOverrideMode = viewModel::onCycleWeatherOverrideMode,
+        onToggleCinematicPostFx = viewModel::onToggleCinematicPostFx,
+        onCycleSeasonOverrideMode = viewModel::onCycleSeasonOverrideMode,
+        onMaxLowFpsWarning = viewModel::onMaxLowFpsWarning,
         onUpdateCustomPlayerName = viewModel::updateCustomPlayerName,
         onControlHaptic = { latestHaptic(WorldFeedbackCue.CONTROL_TICK) },
         onOpenSettings = onOpenSettings,
@@ -816,6 +940,11 @@ fun WorldScreen(
     onOpenSettings: () -> Unit,
     onOpenSandbox: () -> Unit,
     modifier: Modifier = Modifier,
+    onCycleHdShaderLevel: () -> Unit = {},
+    onCycleWeatherOverrideMode: () -> Unit = {},
+    onToggleCinematicPostFx: () -> Unit = {},
+    onCycleSeasonOverrideMode: () -> Unit = {},
+    onMaxLowFpsWarning: (Int) -> Unit = {},
     onUpdateCustomPlayerName: (String) -> Unit = {},
     onControlHaptic: () -> Unit = {},
     onDeleteAgent: (String) -> Unit = onRemoveMissingSession,
@@ -890,6 +1019,11 @@ fun WorldScreen(
     val latestPositionCallback by rememberUpdatedState(onPlayerPositionChanged)
     val latestActionCallback by rememberUpdatedState(onActionPressed)
     val latestReduceShake by rememberUpdatedState(uiState.reduceCameraShake)
+    val latestReduceFlashing by rememberUpdatedState(uiState.reduceFlashing)
+    val latestEffectiveHdShader by rememberUpdatedState(uiState.effectiveHdShaderLevel)
+    val latestWeatherOverride by rememberUpdatedState(uiState.weatherOverrideMode)
+    val latestActiveSeason by rememberUpdatedState(uiState.activeSeason)
+    val latestMaxLowFpsWarning by rememberUpdatedState(onMaxLowFpsWarning)
 
     LaunchedEffect(simulation, uiState.agentNodes) {
         latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
@@ -941,6 +1075,7 @@ fun WorldScreen(
                     simulation.playerBody.grounded &&
                     !hasActiveInput &&
                     !simulation.livingInteraction.isAnyInteractionActive &&
+                    !simulation.seasonController.isSnowstormActive &&
                     idleMillis >= IDLE_THROTTLE_AFTER_MS
 
                 if (shouldThrottle30Fps) {
@@ -955,8 +1090,20 @@ fun WorldScreen(
                     world = latestWorld,
                     nodes = nodes,
                     reduceCameraShake = latestReduceShake,
-                    daySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
+                    daySeconds = CelestialOrbitMath.currentLocalSecondsOfDay(),
+                    effectiveHdShaderLevel = latestEffectiveHdShader,
+                    weatherOverrideMode = latestWeatherOverride,
+                    reduceFlashing = latestReduceFlashing,
+                    activeSeason = latestActiveSeason
                 )
+                val lowFps = simulation.fpsWatchdog.recordFrame(
+                    dtMs = rawDtMs,
+                    isMaxModeActive = latestEffectiveHdShader == HdShaderLevel.MAX,
+                    isThrottledIdle = shouldThrottle30Fps
+                )
+                if (lowFps != null) {
+                    latestMaxLowFpsWarning(lowFps)
+                }
                 simulation.frameTick.longValue = simulation.frameTick.longValue + 1L
 
                 val dx = simulation.playerBody.posX - simulation.lastReportedPlayerX
@@ -1007,6 +1154,7 @@ fun WorldScreen(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
+                        .clipToBounds()
                 ) {
                     WorldPlatformerViewport(
                         uiState = uiState,
@@ -1048,7 +1196,7 @@ fun WorldScreen(
                         reduceFlashing = uiState.reduceFlashing,
                         modifier = Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 8.dp)
+                            .padding(top = if (isHeaderHidden) 56.dp else 8.dp, start = 8.dp, end = 8.dp)
                     )
 
                     if (isHeaderHidden) {
@@ -1294,7 +1442,11 @@ fun WorldScreen(
             onOpenHomeDirectory = {
                 isHeaderMenuOpen = false
                 onOpenHomeDirectory()
-            }
+            },
+            onCycleHdShaderLevel = onCycleHdShaderLevel,
+            onCycleWeatherOverrideMode = onCycleWeatherOverrideMode,
+            onToggleCinematicPostFx = onToggleCinematicPostFx,
+            onCycleSeasonOverrideMode = onCycleSeasonOverrideMode
         )
     }
 
@@ -1367,6 +1519,18 @@ fun WorldScreen(
             reduceCameraShake = uiState.reduceCameraShake,
             onToggleReduceFlashing = onToggleReduceFlashing,
             onToggleReduceCameraShake = onToggleReduceCameraShake,
+            hdShaderLevel = uiState.hdShaderLevel,
+            effectiveHdShaderLevel = uiState.effectiveHdShaderLevel,
+            powerDowngradeReason = uiState.powerDowngradeReason,
+            onCycleHdShaderLevel = onCycleHdShaderLevel,
+            weatherOverrideMode = uiState.weatherOverrideMode,
+            cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
+            onCycleWeatherOverrideMode = onCycleWeatherOverrideMode,
+            onToggleCinematicPostFx = onToggleCinematicPostFx,
+            seasonOverrideMode = uiState.seasonOverrideMode,
+            activeSeason = uiState.activeSeason,
+            seasonRemainingDays = uiState.seasonRemainingDays,
+            onCycleSeasonOverrideMode = onCycleSeasonOverrideMode,
             onDismiss = onDismissRosterSheet,
             onOpenTerminal = onOpenTerminalConfirmed,
             onCreateNewClicked = { onOpenCreateSessionDialog("") },
@@ -1457,6 +1621,21 @@ private fun WorldPlatformerViewport(
     val latestOnYggdrasilTapped by rememberUpdatedState(onYggdrasilTapped)
     val latestOnErebusTapped by rememberUpdatedState(onErebusTapped)
     val hardwareActionDown = remember { booleanArrayOf(false) }
+    val hdShaderPipeline = remember { HdShaderPipeline() }
+    val isMaxNormalMapActive = uiState.effectiveHdShaderLevel.isExtremeOrMax &&
+        hdShaderPipeline.supportsMaxRenderEffects
+    LaunchedEffect(isMaxNormalMapActive, spriteBundle) {
+        if (isMaxNormalMapActive && spriteBundle != null) {
+            hdShaderPipeline.normalMapCache.ensureBuiltForBundle(spriteBundle)
+        } else {
+            hdShaderPipeline.releaseMaxCaches()
+        }
+    }
+    DisposableEffect(hdShaderPipeline) {
+        onDispose {
+            hdShaderPipeline.releaseMaxCaches()
+        }
+    }
     val textMeasurer = rememberTextMeasurer()
     val playerNameTextStyle = remember {
         TextStyle(
@@ -1482,9 +1661,18 @@ private fun WorldPlatformerViewport(
             softWrap = false
         )
     }
+    val hearthWarmthBadgeLayout = remember(playerNameTextStyle, textMeasurer) {
+        textMeasurer.measure(
+            text = "HANGAT +",
+            style = playerNameTextStyle,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
 
     Box(
         modifier = modifier
+            .clipToBounds()
             .onSizeChanged { size ->
                 val vw = size.width.toFloat()
                 val vh = size.height.toFloat()
@@ -1627,45 +1815,29 @@ private fun WorldPlatformerViewport(
                 }
             }
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            // Membaca tick frame hanya di dalam fase Draw agar 0 rekomposisi terjadi di 60 Hz.
-            simulation.frameTick.longValue
+        val useMaxRenderEffectLayers = uiState.effectiveHdShaderLevel.isExtremeOrMax &&
+            hdShaderPipeline.supportsMaxRenderEffects
 
-            val viewportW = size.width
-            val viewportH = size.height
-            if (viewportW <= 1f || viewportH <= 1f) return@Canvas
-
-            val worldScale = computeIntegerWorldScale(
-                viewportW = viewportW,
-                viewportH = viewportH,
-                worldHeightPx = worldLayout.tileMap.worldHeightPx,
-                isLandscape = isLandscape
-            )
-            val snap = simulation.cameraSnapshot
-            snap.worldScale = worldScale
-            snap.viewportWidthPx = viewportW
-            snap.viewportHeightPx = viewportH
-
-            val visibleWorldW = viewportW / worldScale
-            val visibleWorldH = viewportH / worldScale
-            val shakeWorldX = snap.shakeOffsetX / worldScale
-            val shakeWorldY = snap.shakeOffsetY / worldScale
-            val effectiveCamX = snap.cameraOriginX - shakeWorldX
-            val effectiveCamY = snap.cameraOriginY - shakeWorldY
-
-            val currentDaySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
-
-            ParallaxBackgroundRenderer.draw(
-                drawScope = this,
-                backgrounds = spriteBundle?.backgrounds,
-                zoneBounds = worldLayout.zoneBounds,
-                cameraOriginX = effectiveCamX,
-                cameraOriginY = effectiveCamY,
-                worldScale = worldScale,
-                daySeconds = currentDaySeconds,
-                elapsedMs = simulation.elapsedMs,
-                reduceFlashing = uiState.reduceFlashing
-            )
+        fun DrawScope.drawForegroundWorldPass(
+            worldScale: Float,
+            visibleWorldW: Float,
+            visibleWorldH: Float,
+            effectiveCamX: Float,
+            effectiveCamY: Float,
+            currentDaySeconds: Float,
+            hdShaderEnabled: Boolean,
+            skipColorGradeAndVignette: Boolean
+        ) {
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawPlanarReflections(
+                    drawScope = this,
+                    world = worldLayout,
+                    spriteBundle = spriteBundle,
+                    playerPose = simulation.playerPose,
+                    agentNodes = uiState.agentNodes,
+                    elapsedMs = simulation.elapsedMs
+                )
+            }
 
             if (bakedTileMap != null) {
                 TileMapRenderer.drawVisibleWorld(
@@ -1758,31 +1930,85 @@ private fun WorldPlatformerViewport(
                 }
             }
 
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawDynamicCastShadows(
+                    drawScope = this,
+                    world = worldLayout,
+                    playerPose = simulation.playerPose,
+                    agentNodes = nodes
+                )
+            }
+
             // Gambar Pohon Dunia Raksasa Yggdrasil di zona Bumi sisi kiri White Door (di belakang karakter).
             if (worldLayout.yggdrasilX + 112f >= effectiveCamX &&
                 worldLayout.yggdrasilX - 112f <= effectiveCamX + visibleWorldW
             ) {
-                CharacterRenderer.drawYggdrasilTreeProp(
-                    drawScope = this,
-                    loaded = spriteBundle?.yggdrasilAtlas,
-                    worldX = worldLayout.yggdrasilX,
-                    worldY = worldLayout.yggdrasilY,
-                    isHighlighted = uiState.isNearYggdrasil,
-                    cameraOriginX = effectiveCamX,
-                    cameraOriginY = effectiveCamY,
-                    worldScale = worldScale,
-                    elapsedMs = simulation.elapsedMs,
-                    reduceFlashing = uiState.reduceFlashing
-                )
+                val yggAtlas = spriteBundle?.yggdrasilAtlas
+                val yggClip = if (uiState.isNearYggdrasil && yggAtlas?.atlas?.animations?.containsKey("glow") == true) {
+                    "glow"
+                } else {
+                    "idle"
+                }
+                val drewNormalYgg = yggAtlas != null &&
+                    !uiState.isNearYggdrasil &&
+                    hdShaderEnabled &&
+                    hdShaderPipeline.tryDrawNormalLitSprite(
+                        drawScope = this,
+                        normalCacheKey = "yggdrasil",
+                        loaded = yggAtlas,
+                        worldX = worldLayout.yggdrasilX,
+                        worldY = worldLayout.yggdrasilY,
+                        facingRight = true,
+                        animName = yggClip,
+                        animElapsedMs = simulation.elapsedMs,
+                        torches = worldLayout.torches
+                    )
+                if (!drewNormalYgg) {
+                    CharacterRenderer.drawYggdrasilTreeProp(
+                        drawScope = this,
+                        loaded = yggAtlas,
+                        worldX = worldLayout.yggdrasilX,
+                        worldY = worldLayout.yggdrasilY,
+                        isHighlighted = uiState.isNearYggdrasil,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
             }
 
-            val schedulePhase = AmbientSchedule.phaseFor(currentDaySeconds)
+            val isSnowstormActiveNow = simulation.seasonController.isSnowstormActive
+            val isWinterNow = uiState.activeSeason == WorldSeason.WINTER
+            val schedulePhase = AmbientSchedule.resolvePhase(currentDaySeconds, isSnowstormActiveNow)
 
-            // Gambar prop Sarang NPC & Tempat Makan Pagi di padang rumput sebelah kiri Yggdrasil.
-            if (worldLayout.nestX + 112f >= effectiveCamX &&
-                worldLayout.nestX - 112f <= effectiveCamX + visibleWorldW
+            // Gambar lapisan belakang gubuk kayu pelindung & Sarang NPC di padang rumput sebelah kiri Yggdrasil.
+            if (worldLayout.nestX + 136f >= effectiveCamX &&
+                worldLayout.nestX - 136f <= effectiveCamX + visibleWorldW
             ) {
-                val nestAnim = if (schedulePhase == AmbientSchedulePhase.NEST_SLEEP) "night" else "idle"
+                val shelterBackAnim = if (isWinterNow || isSnowstormActiveNow) "back_snow" else "back_normal"
+                spriteBundle?.npcNestShelterAtlas?.let { shelterAtlas ->
+                    CharacterRenderer.drawSanctuaryProp(
+                        drawScope = this,
+                        loaded = shelterAtlas,
+                        worldX = worldLayout.nestX,
+                        worldY = worldLayout.nestY,
+                        animName = shelterBackAnim,
+                        fallbackWidthPx = 240f,
+                        fallbackHeightPx = 120f,
+                        isNestFallback = true,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs
+                    )
+                }
+                val nestAnim = if (schedulePhase == AmbientSchedulePhase.NEST_SLEEP || isSnowstormActiveNow) {
+                    "night"
+                } else {
+                    "idle"
+                }
                 CharacterRenderer.drawSanctuaryProp(
                     drawScope = this,
                     loaded = spriteBundle?.npcNestAtlas,
@@ -1819,7 +2045,6 @@ private fun WorldPlatformerViewport(
             }
 
             if (spriteBundle != null) {
-                // Gambar hewan bot NPC 2.5D yang berjalan/terbang mandiri di belakang karakter utama.
                 val animalNpcs = simulation.animalNpcController.npcs
                 val perchedBatIdx = simulation.livingInteraction.perchedBatIndex
                 for (i in animalNpcs.indices) {
@@ -1847,7 +2072,7 @@ private fun WorldPlatformerViewport(
                         paletteVariant = PaletteVariant.DEFAULT,
                         isHighlighted = false,
                         reduceFlashing = uiState.reduceFlashing,
-                        drawShadow = !npc.isAirborne
+                        drawShadow = !npc.isAirborne && !hdShaderPipeline.frameContext.features.dynamicCastShadows
                     )
                 }
 
@@ -1862,23 +2087,42 @@ private fun WorldPlatformerViewport(
                     val charAtlas = spriteBundle.characterForSkin(node.assignedSkin) ?: continue
                     val isHighlighted = node.sessionName == uiState.activeBotSessionName
                     val botAnim = CharacterRenderer.resolveAgentAnimationName(node.status, node.isSessionMissing)
-                    CharacterRenderer.drawCharacter(
+                    val canUseNormalBot = hdShaderEnabled &&
+                        node.paletteVariant == PaletteVariant.DEFAULT &&
+                        node.status != AgentStatus.ERROR &&
+                        charAtlas.backWearables.isEmpty() &&
+                        charAtlas.frontWearables.isEmpty()
+                    val drewNormalBot = canUseNormalBot && hdShaderPipeline.tryDrawNormalLitSprite(
                         drawScope = this,
+                        normalCacheKey = charAtlas.atlas.id,
                         loaded = charAtlas,
                         worldX = node.pedestalX,
                         worldY = node.pedestalY,
-                        cameraOriginX = effectiveCamX,
-                        cameraOriginY = effectiveCamY,
-                        worldScale = worldScale,
                         facingRight = simulation.playerPose.x >= node.pedestalX,
                         animName = botAnim,
                         animElapsedMs = simulation.elapsedMs,
-                        status = node.status,
-                        skin = node.assignedSkin,
-                        paletteVariant = node.paletteVariant,
-                        isHighlighted = isHighlighted,
-                        reduceFlashing = uiState.reduceFlashing
+                        torches = worldLayout.torches
                     )
+                    if (!drewNormalBot) {
+                        CharacterRenderer.drawCharacter(
+                            drawScope = this,
+                            loaded = charAtlas,
+                            worldX = node.pedestalX,
+                            worldY = node.pedestalY,
+                            cameraOriginX = effectiveCamX,
+                            cameraOriginY = effectiveCamY,
+                            worldScale = worldScale,
+                            facingRight = simulation.playerPose.x >= node.pedestalX,
+                            animName = botAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            status = node.status,
+                            skin = node.assignedSkin,
+                            paletteVariant = node.paletteVariant,
+                            isHighlighted = isHighlighted,
+                            reduceFlashing = uiState.reduceFlashing,
+                            drawShadow = !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                        )
+                    }
                 }
 
                 // Gambar NPC Butler Ratatoskr di sebelah Pohon Yggdrasil.
@@ -1892,23 +2136,41 @@ private fun WorldPlatformerViewport(
                         ButlerMood.PROUD,
                         ButlerMood.CALM -> AgentStatus.IDLE
                     }
-                    CharacterRenderer.drawCharacter(
-                        drawScope = this,
-                        loaded = butlerAtlas,
-                        worldX = worldLayout.butlerX,
-                        worldY = worldLayout.butlerY,
-                        cameraOriginX = effectiveCamX,
-                        cameraOriginY = effectiveCamY,
-                        worldScale = worldScale,
-                        facingRight = simulation.playerPose.x >= worldLayout.butlerX,
-                        animName = butlerAnim,
-                        animElapsedMs = simulation.elapsedMs,
-                        status = butlerStatus,
-                        skin = CharacterSkin.DEVIL,
-                        paletteVariant = PaletteVariant.DEFAULT,
-                        isHighlighted = uiState.isNearButler || butlerSummary.mood == ButlerMood.PROUD,
-                        reduceFlashing = uiState.reduceFlashing
-                    )
+                    val drewNormalButler = hdShaderEnabled &&
+                        butlerStatus != AgentStatus.ERROR &&
+                        butlerAtlas.backWearables.isEmpty() &&
+                        butlerAtlas.frontWearables.isEmpty() &&
+                        hdShaderPipeline.tryDrawNormalLitSprite(
+                            drawScope = this,
+                            normalCacheKey = "butler_npc",
+                            loaded = butlerAtlas,
+                            worldX = worldLayout.butlerX,
+                            worldY = worldLayout.butlerY,
+                            facingRight = simulation.playerPose.x >= worldLayout.butlerX,
+                            animName = butlerAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            torches = worldLayout.torches
+                        )
+                    if (!drewNormalButler) {
+                        CharacterRenderer.drawCharacter(
+                            drawScope = this,
+                            loaded = butlerAtlas,
+                            worldX = worldLayout.butlerX,
+                            worldY = worldLayout.butlerY,
+                            cameraOriginX = effectiveCamX,
+                            cameraOriginY = effectiveCamY,
+                            worldScale = worldScale,
+                            facingRight = simulation.playerPose.x >= worldLayout.butlerX,
+                            animName = butlerAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            status = butlerStatus,
+                            skin = CharacterSkin.DEVIL,
+                            paletteVariant = PaletteVariant.DEFAULT,
+                            isHighlighted = uiState.isNearButler || butlerSummary.mood == ButlerMood.PROUD,
+                            reduceFlashing = uiState.reduceFlashing,
+                            drawShadow = !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                        )
+                    }
                 }
 
                 // Gambar NPC Erebus (pilar ungu bermata putih) sebagai Penjaga Brankas Outbox di sisi kanan.
@@ -1933,23 +2195,86 @@ private fun WorldPlatformerViewport(
                         isErebusOffline -> AgentStatus.OFFLINE
                         else -> AgentStatus.IDLE
                     }
-                    CharacterRenderer.drawCharacter(
-                        drawScope = this,
-                        loaded = erebusAtlas,
-                        worldX = worldLayout.erebusX,
-                        worldY = worldLayout.erebusY,
-                        cameraOriginX = effectiveCamX,
-                        cameraOriginY = effectiveCamY,
-                        worldScale = worldScale,
-                        facingRight = simulation.playerPose.x >= worldLayout.erebusX,
-                        animName = erebusAnim,
-                        animElapsedMs = simulation.elapsedMs,
-                        status = erebusStatus,
-                        skin = CharacterSkin.DEVIL,
-                        paletteVariant = PaletteVariant.DEFAULT,
-                        isHighlighted = uiState.isNearErebus || isErebusReady,
-                        reduceFlashing = uiState.reduceFlashing
-                    )
+                    val drewNormalErebus = hdShaderEnabled &&
+                        erebusStatus != AgentStatus.ERROR &&
+                        erebusAtlas.backWearables.isEmpty() &&
+                        erebusAtlas.frontWearables.isEmpty() &&
+                        hdShaderPipeline.tryDrawNormalLitSprite(
+                            drawScope = this,
+                            normalCacheKey = "erebus_npc",
+                            loaded = erebusAtlas,
+                            worldX = worldLayout.erebusX,
+                            worldY = worldLayout.erebusY,
+                            facingRight = simulation.playerPose.x >= worldLayout.erebusX,
+                            animName = erebusAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            torches = worldLayout.torches
+                        )
+                    if (!drewNormalErebus) {
+                        CharacterRenderer.drawCharacter(
+                            drawScope = this,
+                            loaded = erebusAtlas,
+                            worldX = worldLayout.erebusX,
+                            worldY = worldLayout.erebusY,
+                            cameraOriginX = effectiveCamX,
+                            cameraOriginY = effectiveCamY,
+                            worldScale = worldScale,
+                            facingRight = simulation.playerPose.x >= worldLayout.erebusX,
+                            animName = erebusAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            status = erebusStatus,
+                            skin = CharacterSkin.DEVIL,
+                            paletteVariant = PaletteVariant.DEFAULT,
+                            isHighlighted = uiState.isNearErebus || isErebusReady,
+                            reduceFlashing = uiState.reduceFlashing,
+                            drawShadow = !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                        )
+                    }
+                }
+
+                // Gambar Hearth Bot (Bot Penghangat Musim Dingin) di dalam gubuk kayu saat Badai Salju aktif!
+                val hearthAtlas = spriteBundle.hearthBotAtlas
+                if (hearthAtlas != null &&
+                    simulation.seasonController.snowstormIntensity > 0.05f &&
+                    worldLayout.hearthBotX + 48f >= effectiveCamX &&
+                    worldLayout.hearthBotX - 48f <= effectiveCamX + visibleWorldW
+                ) {
+                    val hearthAnim = if (simulation.isPlayerNearHearthBot) "warming" else "idle"
+                    val hearthFacingRight = simulation.playerPose.x >= worldLayout.hearthBotX
+                    val drewNormalHearth = hdShaderEnabled &&
+                        hearthAtlas.backWearables.isEmpty() &&
+                        hearthAtlas.frontWearables.isEmpty() &&
+                        hdShaderPipeline.tryDrawNormalLitSprite(
+                            drawScope = this,
+                            normalCacheKey = "hearth_bot",
+                            loaded = hearthAtlas,
+                            worldX = worldLayout.hearthBotX,
+                            worldY = worldLayout.hearthBotY,
+                            facingRight = hearthFacingRight,
+                            animName = hearthAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            torches = worldLayout.torches
+                        )
+                    if (!drewNormalHearth) {
+                        CharacterRenderer.drawCharacter(
+                            drawScope = this,
+                            loaded = hearthAtlas,
+                            worldX = worldLayout.hearthBotX,
+                            worldY = worldLayout.hearthBotY,
+                            cameraOriginX = effectiveCamX,
+                            cameraOriginY = effectiveCamY,
+                            worldScale = worldScale,
+                            facingRight = hearthFacingRight,
+                            animName = hearthAnim,
+                            animElapsedMs = simulation.elapsedMs,
+                            status = if (simulation.isPlayerNearHearthBot) AgentStatus.WORKING else AgentStatus.IDLE,
+                            skin = CharacterSkin.DEVIL,
+                            paletteVariant = PaletteVariant.DEFAULT,
+                            isHighlighted = simulation.isPlayerNearHearthBot,
+                            reduceFlashing = uiState.reduceFlashing,
+                            drawShadow = !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                        )
+                    }
                 }
 
                 // Gambar karakter pemain The 7 Great Sins Devil di lapisan terdepan.
@@ -1957,26 +2282,44 @@ private fun WorldPlatformerViewport(
                 if (devilAtlas != null) {
                     val squashX = simulation.computeSquashScaleX()
                     val squashY = simulation.computeSquashScaleY()
-                    CharacterRenderer.drawCharacter(
-                        drawScope = this,
-                        loaded = devilAtlas,
-                        worldX = simulation.playerPose.x,
-                        worldY = simulation.playerPose.y,
-                        cameraOriginX = effectiveCamX,
-                        cameraOriginY = effectiveCamY,
-                        worldScale = worldScale,
-                        facingRight = simulation.playerPose.facingRight,
-                        animName = simulation.playerPose.animName,
-                        animElapsedMs = simulation.playerPose.animElapsedMs,
-                        status = AgentStatus.IDLE,
-                        skin = CharacterSkin.DEVIL,
-                        paletteVariant = PaletteVariant.DEFAULT,
-                        isHighlighted = false,
-                        squashScaleX = squashX,
-                        squashScaleY = squashY,
-                        reduceFlashing = uiState.reduceFlashing,
-                        drawShadow = simulation.playerPose.grounded
-                    )
+                    val drewNormalDevil = hdShaderEnabled &&
+                        devilAtlas.backWearables.isEmpty() &&
+                        devilAtlas.frontWearables.isEmpty() &&
+                        hdShaderPipeline.tryDrawNormalLitSprite(
+                            drawScope = this,
+                            normalCacheKey = "devil",
+                            loaded = devilAtlas,
+                            worldX = simulation.playerPose.x,
+                            worldY = simulation.playerPose.y,
+                            facingRight = simulation.playerPose.facingRight,
+                            animName = simulation.playerPose.animName,
+                            animElapsedMs = simulation.playerPose.animElapsedMs,
+                            torches = worldLayout.torches,
+                            squashScaleX = squashX,
+                            squashScaleY = squashY
+                        )
+                    if (!drewNormalDevil) {
+                        CharacterRenderer.drawCharacter(
+                            drawScope = this,
+                            loaded = devilAtlas,
+                            worldX = simulation.playerPose.x,
+                            worldY = simulation.playerPose.y,
+                            cameraOriginX = effectiveCamX,
+                            cameraOriginY = effectiveCamY,
+                            worldScale = worldScale,
+                            facingRight = simulation.playerPose.facingRight,
+                            animName = simulation.playerPose.animName,
+                            animElapsedMs = simulation.playerPose.animElapsedMs,
+                            status = AgentStatus.IDLE,
+                            skin = CharacterSkin.DEVIL,
+                            paletteVariant = PaletteVariant.DEFAULT,
+                            isHighlighted = false,
+                            squashScaleX = squashX,
+                            squashScaleY = squashY,
+                            reduceFlashing = uiState.reduceFlashing,
+                            drawShadow = simulation.playerPose.grounded && !hdShaderPipeline.frameContext.features.dynamicCastShadows
+                        )
+                    }
                 }
 
                 // Gambar bat_bot di atas mahkota Devil saat sedang bertengger manja.
@@ -2006,6 +2349,30 @@ private fun WorldPlatformerViewport(
                 }
             }
 
+            // Gambar lapisan depan atap sirap kayu & tiang dinding samping gubuk Sarang NPC di depan karakter
+            // agar pemain & seluruh hewan NPC benar-benar berteduh di bawah atap kayu saat badai salju!
+            if (worldLayout.nestX + 136f >= effectiveCamX &&
+                worldLayout.nestX - 136f <= effectiveCamX + visibleWorldW
+            ) {
+                val shelterRoofAnim = if (isWinterNow || isSnowstormActiveNow) "roof_snow" else "roof_normal"
+                spriteBundle?.npcNestShelterAtlas?.let { shelterAtlas ->
+                    CharacterRenderer.drawSanctuaryProp(
+                        drawScope = this,
+                        loaded = shelterAtlas,
+                        worldX = worldLayout.nestX,
+                        worldY = worldLayout.nestY,
+                        animName = shelterRoofAnim,
+                        fallbackWidthPx = 240f,
+                        fallbackHeightPx = 120f,
+                        isNestFallback = true,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        elapsedMs = simulation.elapsedMs
+                    )
+                }
+            }
+
             ParallaxBackgroundRenderer.drawWorldNightAndTorchLighting(
                 drawScope = this,
                 zoneBounds = worldLayout.zoneBounds,
@@ -2022,6 +2389,24 @@ private fun WorldPlatformerViewport(
                 playerWorldY = simulation.playerPose.y
             )
 
+            // Pendaran api unggun hangat Hearth Bot & aura kehangatan Devil saat badai salju.
+            if (simulation.seasonController.snowstormIntensity > 0.05f) {
+                ParallaxBackgroundRenderer.drawHearthWarmthGlow(
+                    drawScope = this,
+                    hearthWorldX = worldLayout.hearthBotX,
+                    hearthWorldY = worldLayout.hearthBotY,
+                    playerWorldX = simulation.playerPose.x,
+                    playerWorldY = simulation.playerPose.y,
+                    stormIntensity = simulation.seasonController.snowstormIntensity,
+                    playerWarmthLevel = simulation.playerWarmthLevel,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+            }
+
             simulation.particlePool.draw(
                 drawScope = this,
                 cameraOriginX = effectiveCamX,
@@ -2030,7 +2415,34 @@ private fun WorldPlatformerViewport(
                 reduceFlashing = uiState.reduceFlashing
             )
 
-            // Gambar username player di atas kepala Devil setelah partikel agar selalu terbaca tajam.
+            // Efek musim & badai salju (Semi / Kemarau / Gugur / Salju) berjalan di SEMUA tingkat grafik (Off..Max).
+            WorldSeasonRenderer.draw(
+                drawScope = this,
+                season = uiState.activeSeason,
+                controller = simulation.seasonController,
+                world = worldLayout,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale,
+                reduceFlashing = uiState.reduceFlashing,
+                playerWarmthLevel = simulation.playerWarmthLevel
+            )
+
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawForegroundAndPostProcessEffects(
+                    drawScope = this,
+                    weather = simulation.weatherController,
+                    world = worldLayout,
+                    skipColorGradeAndVignette = skipColorGradeAndVignette
+                )
+            }
+        }
+
+        fun DrawScope.drawNameplateAndEscapeOverlay(
+            worldScale: Float,
+            effectiveCamX: Float,
+            effectiveCamY: Float
+        ) {
             val nameplateDevilAtlas = spriteBundle?.characters?.get("devil")
             val headClearanceWorldPx = nameplateDevilAtlas?.atlas?.anchor?.y?.let {
                 (it - 6f).coerceIn(38f, 84f)
@@ -2056,6 +2468,289 @@ private fun WorldPlatformerViewport(
                     cameraOriginX = effectiveCamX,
                     cameraOriginY = effectiveCamY,
                     worldScale = worldScale
+                )
+            }
+            if (simulation.seasonController.snowstormIntensity > 0.05f && simulation.playerWarmthLevel > 0.15f) {
+                CharacterRenderer.drawWarmthBadge(
+                    drawScope = this,
+                    textLayout = hearthWarmthBadgeLayout,
+                    worldX = worldLayout.hearthBotX,
+                    worldY = worldLayout.hearthBotY,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    warmthLevel = simulation.playerWarmthLevel
+                )
+            }
+        }
+
+        if (useMaxRenderEffectLayers) {
+            // Layer 1 (EXTREME & MAX API 33+): Parallax latar + awan/asap volumetrik + god rays + haze dengan DoF GPU.
+            // `clip = true` wajib agar blur tidak pernah bocor keluar viewport, tanpa invalidasi frameTick di layer.
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        clip = true
+                        renderEffect = hdShaderPipeline.backdropDofRenderEffect()
+                    }
+            ) {
+                simulation.frameTick.longValue
+                val viewportW = size.width
+                val viewportH = size.height
+                if (viewportW <= 1f || viewportH <= 1f) return@Canvas
+
+                val worldScale = computeIntegerWorldScale(
+                    viewportW = viewportW,
+                    viewportH = viewportH,
+                    worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                    isLandscape = isLandscape
+                )
+                val snap = simulation.cameraSnapshot
+                snap.worldScale = worldScale
+                snap.viewportWidthPx = viewportW
+                snap.viewportHeightPx = viewportH
+
+                val shakeWorldX = snap.shakeOffsetX / worldScale
+                val shakeWorldY = snap.shakeOffsetY / worldScale
+                val effectiveCamX = snap.cameraOriginX - shakeWorldX
+                val effectiveCamY = snap.cameraOriginY - shakeWorldY
+                val currentDaySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
+                val activeZoneNow = worldLayout.zoneBounds.zoneAtWorldX(simulation.playerPose.x)
+
+                val hdEnabled = hdShaderPipeline.prepareFrame(
+                    viewportW = viewportW,
+                    viewportH = viewportH,
+                    world = worldLayout,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    daySeconds = currentDaySeconds,
+                    elapsedMs = simulation.elapsedMs,
+                    currentZone = activeZoneNow,
+                    requestedLevel = uiState.hdShaderLevel,
+                    effectiveLevel = uiState.effectiveHdShaderLevel,
+                    reduceFlashing = uiState.reduceFlashing,
+                    playerWorldX = simulation.playerPose.x,
+                    playerWorldY = simulation.playerPose.y,
+                    playerFacingRight = simulation.playerPose.facingRight,
+                    agentNodes = uiState.agentNodes,
+                    booths = worldLayout.booths,
+                    activeDoorSessionName = uiState.activeDoorSessionName,
+                    isPlayerAtDoor = uiState.isPlayerAtDoor,
+                    cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
+                    isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
+                    hearthWarmthLevel = simulation.playerWarmthLevel
+                )
+
+                ParallaxBackgroundRenderer.draw(
+                    drawScope = this,
+                    backgrounds = spriteBundle?.backgrounds,
+                    zoneBounds = worldLayout.zoneBounds,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    daySeconds = currentDaySeconds,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+                if (hdEnabled) {
+                    hdShaderPipeline.drawBackgroundEffects(this, simulation.weatherController)
+                }
+            }
+
+            // Layer 2 (EXTREME & MAX API 33+): Dunia depan dibungkus GPU RenderEffect dengan `clip = true`
+            // agar distorsi UV / HDR Bloom tidak pernah merembes ke status bar, banner, atau navigation bar.
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        clip = true
+                        simulation.frameTick.longValue
+                        val lw = size.width
+                        val lh = size.height
+                        if (lw > 1f && lh > 1f) {
+                            val layerScale = computeIntegerWorldScale(
+                                viewportW = lw,
+                                viewportH = lh,
+                                worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                                isLandscape = isLandscape
+                            )
+                            val snap = simulation.cameraSnapshot
+                            val layerCamX = snap.cameraOriginX - (snap.shakeOffsetX / layerScale)
+                            val layerCamY = snap.cameraOriginY - (snap.shakeOffsetY / layerScale)
+                            hdShaderPipeline.prepareFrame(
+                                viewportW = lw,
+                                viewportH = lh,
+                                world = worldLayout,
+                                cameraOriginX = layerCamX,
+                                cameraOriginY = layerCamY,
+                                worldScale = layerScale,
+                                daySeconds = CelestialOrbitMath.currentLocalSecondsOfDay(),
+                                elapsedMs = simulation.elapsedMs,
+                                currentZone = worldLayout.zoneBounds.zoneAtWorldX(simulation.playerPose.x),
+                                requestedLevel = uiState.hdShaderLevel,
+                                effectiveLevel = uiState.effectiveHdShaderLevel,
+                                reduceFlashing = uiState.reduceFlashing,
+                                playerWorldX = simulation.playerPose.x,
+                                playerWorldY = simulation.playerPose.y,
+                                playerFacingRight = simulation.playerPose.facingRight,
+                                agentNodes = uiState.agentNodes,
+                                booths = worldLayout.booths,
+                                activeDoorSessionName = uiState.activeDoorSessionName,
+                                isPlayerAtDoor = uiState.isPlayerAtDoor,
+                                cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
+                                isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
+                                hearthWarmthLevel = simulation.playerWarmthLevel
+                            )
+                            renderEffect = hdShaderPipeline.buildWorldChainRenderEffect(
+                                weather = simulation.weatherController,
+                                cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
+                                viewportWidthOverride = lw,
+                                viewportHeightOverride = lh
+                            )
+                        } else {
+                            renderEffect = null
+                        }
+                    }
+            ) {
+                simulation.frameTick.longValue
+                val viewportW = size.width
+                val viewportH = size.height
+                if (viewportW <= 1f || viewportH <= 1f) return@Canvas
+
+                val worldScale = computeIntegerWorldScale(
+                    viewportW = viewportW,
+                    viewportH = viewportH,
+                    worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                    isLandscape = isLandscape
+                )
+                val snap = simulation.cameraSnapshot
+                val visibleWorldW = viewportW / worldScale
+                val visibleWorldH = viewportH / worldScale
+                val effectiveCamX = snap.cameraOriginX - (snap.shakeOffsetX / worldScale)
+                val effectiveCamY = snap.cameraOriginY - (snap.shakeOffsetY / worldScale)
+                val currentDaySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
+
+                drawForegroundWorldPass(
+                    worldScale = worldScale,
+                    visibleWorldW = visibleWorldW,
+                    visibleWorldH = visibleWorldH,
+                    effectiveCamX = effectiveCamX,
+                    effectiveCamY = effectiveCamY,
+                    currentDaySeconds = currentDaySeconds,
+                    hdShaderEnabled = hdShaderPipeline.frameContext.features.isAnyHdEffectEnabled,
+                    skipColorGradeAndVignette = true
+                )
+            }
+
+            // Layer 3 (MAX API 33+): Nameplate & gauge terpisah tanpa RenderEffect agar teks 100% tajam.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                simulation.frameTick.longValue
+                val viewportW = size.width
+                val viewportH = size.height
+                if (viewportW <= 1f || viewportH <= 1f) return@Canvas
+
+                val worldScale = computeIntegerWorldScale(
+                    viewportW = viewportW,
+                    viewportH = viewportH,
+                    worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                    isLandscape = isLandscape
+                )
+                val snap = simulation.cameraSnapshot
+                val effectiveCamX = snap.cameraOriginX - (snap.shakeOffsetX / worldScale)
+                val effectiveCamY = snap.cameraOriginY - (snap.shakeOffsetY / worldScale)
+                drawNameplateAndEscapeOverlay(
+                    worldScale = worldScale,
+                    effectiveCamX = effectiveCamX,
+                    effectiveCamY = effectiveCamY
+                )
+            }
+        } else {
+            // Jalur cepat 1-Canvas (OFF / BALANCED / ULTRA serta MAX fallback API 29-32): 0 layer tambahan.
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                simulation.frameTick.longValue
+
+                val viewportW = size.width
+                val viewportH = size.height
+                if (viewportW <= 1f || viewportH <= 1f) return@Canvas
+
+                val worldScale = computeIntegerWorldScale(
+                    viewportW = viewportW,
+                    viewportH = viewportH,
+                    worldHeightPx = worldLayout.tileMap.worldHeightPx,
+                    isLandscape = isLandscape
+                )
+                val snap = simulation.cameraSnapshot
+                snap.worldScale = worldScale
+                snap.viewportWidthPx = viewportW
+                snap.viewportHeightPx = viewportH
+
+                val visibleWorldW = viewportW / worldScale
+                val visibleWorldH = viewportH / worldScale
+                val shakeWorldX = snap.shakeOffsetX / worldScale
+                val shakeWorldY = snap.shakeOffsetY / worldScale
+                val effectiveCamX = snap.cameraOriginX - shakeWorldX
+                val effectiveCamY = snap.cameraOriginY - shakeWorldY
+                val currentDaySeconds = CelestialOrbitMath.currentLocalSecondsOfDay()
+                val activeZoneNow = worldLayout.zoneBounds.zoneAtWorldX(simulation.playerPose.x)
+
+                val hdShaderEnabled = hdShaderPipeline.prepareFrame(
+                    viewportW = viewportW,
+                    viewportH = viewportH,
+                    world = worldLayout,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    daySeconds = currentDaySeconds,
+                    elapsedMs = simulation.elapsedMs,
+                    currentZone = activeZoneNow,
+                    requestedLevel = uiState.hdShaderLevel,
+                    effectiveLevel = uiState.effectiveHdShaderLevel,
+                    reduceFlashing = uiState.reduceFlashing,
+                    playerWorldX = simulation.playerPose.x,
+                    playerWorldY = simulation.playerPose.y,
+                    playerFacingRight = simulation.playerPose.facingRight,
+                    agentNodes = uiState.agentNodes,
+                    booths = worldLayout.booths,
+                    activeDoorSessionName = uiState.activeDoorSessionName,
+                    isPlayerAtDoor = uiState.isPlayerAtDoor,
+                    cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
+                    isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
+                    hearthWarmthLevel = simulation.playerWarmthLevel
+                )
+
+                ParallaxBackgroundRenderer.draw(
+                    drawScope = this,
+                    backgrounds = spriteBundle?.backgrounds,
+                    zoneBounds = worldLayout.zoneBounds,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    daySeconds = currentDaySeconds,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+
+                if (hdShaderEnabled) {
+                    hdShaderPipeline.drawBackgroundEffects(this, simulation.weatherController)
+                }
+
+                drawForegroundWorldPass(
+                    worldScale = worldScale,
+                    visibleWorldW = visibleWorldW,
+                    visibleWorldH = visibleWorldH,
+                    effectiveCamX = effectiveCamX,
+                    effectiveCamY = effectiveCamY,
+                    currentDaySeconds = currentDaySeconds,
+                    hdShaderEnabled = hdShaderEnabled,
+                    skipColorGradeAndVignette = false
+                )
+
+                drawNameplateAndEscapeOverlay(
+                    worldScale = worldScale,
+                    effectiveCamX = effectiveCamX,
+                    effectiveCamY = effectiveCamY
                 )
             }
         }

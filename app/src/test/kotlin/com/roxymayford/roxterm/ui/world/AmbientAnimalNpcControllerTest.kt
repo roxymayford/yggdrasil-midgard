@@ -447,4 +447,91 @@ class AmbientAnimalNpcControllerTest {
         )
         assertTrue(!engine.isAnyInteractionActive, "Schedule sleep phase must cancel active interactions")
     }
+
+    @Test
+    fun `winter snowstorm shelters all 9 roaming npcs inside nest and resumes roaming when storm clears`() {
+        assertEquals(
+            AmbientSchedulePhase.STORM_SHELTER,
+            AmbientSchedule.resolvePhase(daySeconds = 12f * 3_600f, isSnowstormActive = true)
+        )
+        assertEquals(
+            AmbientSchedulePhase.NEST_SLEEP,
+            AmbientSchedule.resolvePhase(daySeconds = 23.5f * 3_600f, isSnowstormActive = true)
+        )
+        assertEquals(
+            AmbientSchedulePhase.FREE_ROAM,
+            AmbientSchedule.resolvePhase(daySeconds = 12f * 3_600f, isSnowstormActive = false)
+        )
+
+        val world = RealmLayout.build()
+        val shelter = world.nestShelter
+
+        // 1. Spawn langsung di tengah badai salju siang: seluruh 9 NPC langsung berteduh di dalam Sarang.
+        val stormSpawn = AmbientAnimalNpcController()
+        stormSpawn.ensureSynced(world, daySeconds = 12f * 3_600f, isSnowstormActive = true)
+        assertEquals(9, stormSpawn.npcs.size)
+        for (npc in stormSpawn.npcs) {
+            assertEquals(AmbientSchedulePhase.STORM_SHELTER, npc.activeSchedulePhase)
+            assertEquals(AmbientAnimalState.IDLE, npc.behavior)
+            assertTrue(npc.settledInScheduleSpot)
+            assertTrue(!npc.isAirborne)
+            assertTrue(
+                shelter.isInsideShelter(npc.x, npc.y),
+                "${npc.spriteId} harus berada di dalam batas gubuk kayu saat badai salju"
+            )
+        }
+
+        // 2. Transisi dari FREE_ROAM siang -> badai salju: semua 9 NPC pulang melintasi lava dengan aman & diam di Sarang.
+        val controller = AmbientAnimalNpcController()
+        controller.ensureSynced(world, daySeconds = 13f * 3_600f, isSnowstormActive = false)
+        val lavaLeftX = world.lavaStartTileX * RealmLayout.TILE_SIZE.toFloat()
+        val lavaRightX = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat()
+        var elapsedMs = 0L
+        repeat(3_600) {
+            elapsedMs += 50L
+            controller.update(
+                world = world,
+                dtSec = 0.05f,
+                elapsedMs = elapsedMs,
+                daySeconds = 13f * 3_600f,
+                isSnowstormActive = true
+            )
+            for (npc in controller.npcs) {
+                if (npc.x in lavaLeftX..lavaRightX) {
+                    assertTrue(
+                        npc.y < world.spawnY - 20f,
+                        "${npc.spriteId} tidak boleh menyentuh lava saat pulang berteduh"
+                    )
+                }
+            }
+        }
+        for (npc in controller.npcs) {
+            assertEquals(AmbientSchedulePhase.STORM_SHELTER, npc.activeSchedulePhase)
+            assertEquals(AmbientAnimalState.IDLE, npc.behavior)
+            assertTrue(npc.settledInScheduleSpot, "${npc.spriteId} harus tiba dan diam di Sarang")
+            assertTrue(!npc.isAirborne, "${npc.spriteId} tidak boleh terus terbang di dalam gubuk")
+            assertEquals(npc.nestSpotX, npc.x, 0.5f)
+            assertEquals(npc.nestSpotY, npc.y, 0.5f)
+            assertTrue(shelter.isInsideShelter(npc.x, npc.y))
+        }
+
+        // 3. Setelah badai mereda, seluruh 9 NPC kembali berpatroli ke zona masing-masing dengan aman.
+        repeat(3_600) {
+            elapsedMs += 50L
+            controller.update(
+                world = world,
+                dtSec = 0.05f,
+                elapsedMs = elapsedMs,
+                daySeconds = 13.5f * 3_600f,
+                isSnowstormActive = false
+            )
+        }
+        for (npc in controller.npcs) {
+            assertEquals(AmbientSchedulePhase.FREE_ROAM, npc.activeSchedulePhase)
+            assertTrue(
+                npc.x in npc.minX..npc.maxX,
+                "${npc.spriteId} harus kembali ke batas patroli [${npc.minX}, ${npc.maxX}], x=${npc.x}"
+            )
+        }
+    }
 }

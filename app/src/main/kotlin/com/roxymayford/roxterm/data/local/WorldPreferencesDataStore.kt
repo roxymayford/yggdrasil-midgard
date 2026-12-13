@@ -1,0 +1,203 @@
+package com.roxymayford.roxterm.data.local
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.roxymayford.roxterm.core.common.AppDispatchers
+import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
+import com.roxymayford.roxterm.core.common.SafeLogger
+import com.roxymayford.roxterm.domain.model.HdShaderLevel
+import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
+import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+
+/**
+ * Snapshot preferensi visual & aksesibilitas Dunia Game yang dipersistensikan antar sesi aplikasi.
+ */
+@Immutable
+data class WorldPreferencesSnapshot(
+    val hdShaderLevel: HdShaderLevel = HdShaderLevel.DEFAULT,
+    val reduceFlashing: Boolean = false,
+    val reduceCameraShake: Boolean = false,
+    val leftHandedDpad: Boolean = false,
+    val cinematicPostFxEnabled: Boolean = true,
+    val weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
+    val seasonOverrideMode: SeasonOverrideMode = SeasonOverrideMode.DEFAULT,
+    val seasonAnchorEpochMs: Long = 0L
+)
+
+/**
+ * Penyimpanan lokal berbasis Preferences DataStore untuk preferensi dunia 2D:
+ * tingkat HD Shader (`Off / Balanced / Ultra`), redupkan kedipan (`reduceFlashing`),
+ * kurangi getaran kamera (`reduceCameraShake`), dan tata letak D-Pad kidal (`leftHandedDpad`).
+ */
+class WorldPreferencesDataStore private constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val ownedScope: CoroutineScope?
+) : Closeable {
+
+    constructor(
+        context: Context,
+        dispatchers: AppDispatchers = DefaultAppDispatchers
+    ) : this(
+        produceFile = { File(context.applicationContext.filesDir, "datastore/$STORE_FILE_NAME") },
+        dispatchers = dispatchers
+    )
+
+    internal constructor(
+        produceFile: () -> File,
+        dispatchers: AppDispatchers = DefaultAppDispatchers,
+        scope: CoroutineScope? = null
+    ) : this(
+        dataStoreAndScope = createDataStore(produceFile, dispatchers, scope)
+    )
+
+    private constructor(
+        dataStoreAndScope: Pair<DataStore<Preferences>, CoroutineScope?>
+    ) : this(dataStoreAndScope.first, dataStoreAndScope.second)
+
+    /** Aliran preferensi dunia 2D yang tahan terhadap korupsi berkas DataStore. */
+    val preferencesFlow: Flow<WorldPreferencesSnapshot> = dataStore.data
+        .catch { error ->
+            if (error is IOException) {
+                SafeLogger.w(TAG, "Gagal membaca world preferences, kembali ke default", error)
+                emit(emptyPreferences())
+            } else {
+                throw error
+            }
+        }
+        .map { prefs ->
+            WorldPreferencesSnapshot(
+                hdShaderLevel = HdShaderLevel.fromStorageValue(prefs[KEY_HD_SHADER_LEVEL]),
+                reduceFlashing = prefs[KEY_REDUCE_FLASHING] ?: false,
+                reduceCameraShake = prefs[KEY_REDUCE_CAMERA_SHAKE] ?: false,
+                leftHandedDpad = prefs[KEY_LEFT_HANDED_DPAD] ?: false,
+                cinematicPostFxEnabled = prefs[KEY_CINEMATIC_POST_FX] ?: true,
+                weatherOverrideMode = WeatherOverrideMode.fromStorageValue(prefs[KEY_WEATHER_OVERRIDE_MODE]),
+                seasonOverrideMode = SeasonOverrideMode.fromStorageValue(prefs[KEY_SEASON_OVERRIDE_MODE]),
+                seasonAnchorEpochMs = prefs[KEY_SEASON_ANCHOR_EPOCH_MS] ?: 0L
+            )
+        }
+
+    /** Menyimpan pilihan tingkat HD Shader pengguna secara persisten. */
+    suspend fun setHdShaderLevel(level: HdShaderLevel) {
+        dataStore.edit { prefs ->
+            prefs[KEY_HD_SHADER_LEVEL] = level.storageValue
+        }
+    }
+
+    /** Menyimpan preferensi aksesibilitas redupkan kedipan. */
+    suspend fun setReduceFlashing(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_REDUCE_FLASHING] = enabled
+        }
+    }
+
+    /** Menyimpan preferensi aksesibilitas kurangi getaran kamera. */
+    suspend fun setReduceCameraShake(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_REDUCE_CAMERA_SHAKE] = enabled
+        }
+    }
+
+    /** Menyimpan preferensi tata letak D-Pad kidal. */
+    suspend fun setLeftHandedDpad(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_LEFT_HANDED_DPAD] = enabled
+        }
+    }
+
+    /** Menyimpan opsi chromatic aberration & film grain sinematik pada level `MAX`. */
+    suspend fun setCinematicPostFxEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_CINEMATIC_POST_FX] = enabled
+        }
+    }
+
+    /** Menyimpan mode cuaca dinamis (`Auto / Cerah / Hujan`) untuk level `ULTRA` & `MAX`. */
+    suspend fun setWeatherOverrideMode(mode: WeatherOverrideMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_WEATHER_OVERRIDE_MODE] = mode.storageValue
+        }
+    }
+
+    /** Menyimpan mode pilihan musim (`Auto (1 minggu) / Semi / Kemarau / Gugur / Salju`). */
+    suspend fun setSeasonOverrideMode(mode: SeasonOverrideMode) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SEASON_OVERRIDE_MODE] = mode.storageValue
+        }
+    }
+
+    /**
+     * Memastikan timestamp jangkar kalender musim 7-hari tertulis satu kali secara permanen
+     * agar menutup HP atau memulai ulang aplikasi tidak pernah mengubah musim secara mendadak.
+     */
+    suspend fun ensureSeasonAnchorInitialized(nowEpochMs: Long): Long {
+        var resolved = nowEpochMs
+        dataStore.edit { prefs ->
+            val existing = prefs[KEY_SEASON_ANCHOR_EPOCH_MS]
+            if (existing != null && existing > 0L) {
+                resolved = existing
+            } else {
+                prefs[KEY_SEASON_ANCHOR_EPOCH_MS] = nowEpochMs
+                resolved = nowEpochMs
+            }
+        }
+        return resolved
+    }
+
+    override fun close() {
+        ownedScope?.cancel()
+    }
+
+    companion object {
+        private const val TAG = "WorldPrefsDataStore"
+        private const val STORE_FILE_NAME = "roxterm_world_prefs.preferences_pb"
+        private val KEY_HD_SHADER_LEVEL = stringPreferencesKey("hd_shader_level")
+        private val KEY_REDUCE_FLASHING = booleanPreferencesKey("reduce_flashing")
+        private val KEY_REDUCE_CAMERA_SHAKE = booleanPreferencesKey("reduce_camera_shake")
+        private val KEY_LEFT_HANDED_DPAD = booleanPreferencesKey("left_handed_dpad")
+        private val KEY_CINEMATIC_POST_FX = booleanPreferencesKey("cinematic_post_fx_enabled")
+        private val KEY_WEATHER_OVERRIDE_MODE = stringPreferencesKey("weather_override_mode")
+        private val KEY_SEASON_OVERRIDE_MODE = stringPreferencesKey("season_override_mode")
+        private val KEY_SEASON_ANCHOR_EPOCH_MS = longPreferencesKey("season_anchor_epoch_ms")
+
+        private fun createDataStore(
+            produceFile: () -> File,
+            dispatchers: AppDispatchers,
+            externalScope: CoroutineScope?
+        ): Pair<DataStore<Preferences>, CoroutineScope?> {
+            val ownScope = if (externalScope == null) {
+                CoroutineScope(SupervisorJob() + dispatchers.io)
+            } else {
+                null
+            }
+            val effectiveScope = externalScope ?: ownScope ?: CoroutineScope(SupervisorJob() + dispatchers.io)
+            val store = PreferenceDataStoreFactory.create(
+                corruptionHandler = ReplaceFileCorruptionHandler { error ->
+                    SafeLogger.w(TAG, "DataStore world preferences korup, reset ke default", error)
+                    emptyPreferences()
+                },
+                scope = effectiveScope,
+                produceFile = produceFile
+            )
+            return store to ownScope
+        }
+    }
+}

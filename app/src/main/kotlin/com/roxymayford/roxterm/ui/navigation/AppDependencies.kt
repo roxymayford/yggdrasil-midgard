@@ -15,6 +15,7 @@ import com.roxymayford.roxterm.audio.SoundPoolSfxPlayer
 import com.roxymayford.roxterm.core.common.AppDispatchers
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
+import com.roxymayford.roxterm.core.power.DevicePowerMonitor
 import com.roxymayford.roxterm.core.text.ShellQuoteEscaper
 import com.roxymayford.roxterm.data.export.DownloadManager
 import com.roxymayford.roxterm.data.export.DownloadQueueProcessor
@@ -37,6 +38,7 @@ import com.roxymayford.roxterm.data.local.RosterDataStore
 import com.roxymayford.roxterm.data.local.room.ButlerDatabase
 import com.roxymayford.roxterm.data.local.UploadPreferencesDataStore
 import com.roxymayford.roxterm.data.local.UploadQueueDataStore
+import com.roxymayford.roxterm.data.local.WorldPreferencesDataStore
 import com.roxymayford.roxterm.midgard.kernel.KernelClient
 import com.roxymayford.roxterm.midgard.kernel.KernelStatus
 import com.roxymayford.roxterm.midgard.kernel.MidgardMemoryGuard
@@ -172,6 +174,8 @@ class AppDependencies private constructor(
     )
     val activeRealm: StateFlow<ActiveRealm> = realmExclusivityCoordinator.activeRealm
     val butlerTodoDataStore: ButlerTodoDataStore = ButlerTodoDataStore(appContext, dispatchers)
+    val worldPreferencesDataStore: WorldPreferencesDataStore = WorldPreferencesDataStore(appContext, dispatchers)
+    val devicePowerMonitor: DevicePowerMonitor = DevicePowerMonitor(appContext)
     val uploadPreferencesDataStore: UploadPreferencesDataStore = UploadPreferencesDataStore(appContext, dispatchers)
     val uploadQueueDataStore: UploadQueueDataStore = UploadQueueDataStore(appContext, dispatchers)
     val exportPreferencesDataStore: ExportPreferencesDataStore = ExportPreferencesDataStore(appContext, dispatchers)

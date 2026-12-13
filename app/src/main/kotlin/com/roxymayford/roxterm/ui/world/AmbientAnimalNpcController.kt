@@ -24,15 +24,17 @@ enum class AmbientAnimalState(val clipName: String) {
 }
 
 /**
- * Fase jadwal harian seluruh hewan NPC berdasarkan waktu lokal perangkat:
+ * Fase jadwal harian seluruh hewan NPC berdasarkan waktu lokal perangkat & cuaca badai salju:
  * - `NEST_SLEEP`: pukul 23:00–06:00, seluruh NPC berkumpul tidur di Sarang (`npc_nest`) sebelah Yggdrasil.
+ * - `STORM_SHELTER`: saat Badai Salju musim dingin aktif, seluruh NPC berteduh tenang di dalam gubuk kayu Sarang.
  * - `MORNING_MEAL`: pukul 06:00–06:30, seluruh NPC sarapan bersama di Tempat Makan (`npc_dining`).
- * - `FREE_ROAM`: pukul 06:30–23:00, seluruh NPC kembali berpatroli tenang di zona masing-masing.
+ * - `FREE_ROAM`: pukul 06:30–23:00 saat tidak badai, seluruh NPC berpatroli tenang di zona masing-masing.
  */
 enum class AmbientSchedulePhase {
     FREE_ROAM,
     NEST_SLEEP,
-    MORNING_MEAL
+    MORNING_MEAL,
+    STORM_SHELTER
 }
 
 /**
@@ -53,6 +55,17 @@ object AmbientSchedule {
             wrapped < MORNING_MEAL_END_SEC -> AmbientSchedulePhase.MORNING_MEAL
             else -> AmbientSchedulePhase.FREE_ROAM
         }
+    }
+
+    /**
+     * Memecah jadwal aktif dengan mempertimbangkan badai salju musim dingin:
+     * tidur malam (`23:00–06:00`) tetap prioritas utama, sedangkan badai salju siang/pagi
+     * membuat seluruh hewan NPC segera berlindung di dalam gubuk kayu Sarang (`STORM_SHELTER`).
+     */
+    fun resolvePhase(daySeconds: Float, isSnowstormActive: Boolean): AmbientSchedulePhase {
+        val base = phaseFor(daySeconds)
+        if (base == AmbientSchedulePhase.NEST_SLEEP) return base
+        return if (isSnowstormActive) AmbientSchedulePhase.STORM_SHELTER else base
     }
 }
 
@@ -112,7 +125,7 @@ class AmbientAnimalNpc(
     /** Bernilai `true` saat hewan sedang melayang di udara sehingga bayangan menempel di kaki disembunyikan. */
     val isAirborne: Boolean
         get() = when {
-            settledInScheduleSpot && behavior == AmbientAnimalState.SLEEP -> false
+            settledInScheduleSpot && (behavior == AmbientAnimalState.SLEEP || activeSchedulePhase == AmbientSchedulePhase.STORM_SHELTER) -> false
             controlledByInteraction -> isFlying
             isFlying -> true
             canClimbPlatforms -> y < surfaceY - AIRBORNE_SHADOW_THRESHOLD_PX
@@ -157,6 +170,17 @@ class AmbientAnimalNpc(
                     targetY = nestSpotY,
                     targetFacingRight = nestFacingRight,
                     settledState = AmbientAnimalState.SLEEP,
+                    eatBob = false
+                )
+            }
+            AmbientSchedulePhase.STORM_SHELTER -> {
+                stepCommuteOrSettle(
+                    dtSec = dtSec,
+                    elapsedSec = elapsedSec,
+                    targetX = nestSpotX,
+                    targetY = nestSpotY,
+                    targetFacingRight = nestFacingRight,
+                    settledState = AmbientAnimalState.IDLE,
                     eatBob = false
                 )
             }
@@ -803,18 +827,19 @@ class AmbientAnimalNpcController {
 
     /**
      * Memastikan roster NPC sinkron dengan dimensi [world], lalu memajukan simulasi satu frame
-     * sesuai waktu lokal [daySeconds].
+     * sesuai waktu lokal [daySeconds] serta status badai salju [isSnowstormActive].
      */
     fun update(
         world: RealmWorld,
         dtSec: Float,
         elapsedMs: Long,
-        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS
+        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS,
+        isSnowstormActive: Boolean = false
     ) {
-        ensureSynced(world, daySeconds)
+        ensureSynced(world, daySeconds, isSnowstormActive)
         val clampedDt = dtSec.coerceIn(0f, MAX_STEP_DT_SEC)
         val elapsedSec = elapsedMs / 1_000f
-        val phase = AmbientSchedule.phaseFor(daySeconds)
+        val phase = AmbientSchedule.resolvePhase(daySeconds, isSnowstormActive)
         for (i in mutableNpcs.indices) {
             mutableNpcs[i].step(clampedDt, elapsedSec, phase, world.tileMap)
         }
@@ -825,7 +850,8 @@ class AmbientAnimalNpcController {
      */
     fun ensureSynced(
         world: RealmWorld,
-        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS
+        daySeconds: Float = AmbientSchedule.DEFAULT_DAYTIME_SECONDS,
+        isSnowstormActive: Boolean = false
     ) {
         if (syncedWorldWidthTiles == world.tileMap.width &&
             abs(syncedSpawnX - world.spawnX) <= 0.5f &&
@@ -838,7 +864,7 @@ class AmbientAnimalNpcController {
         syncedSpawnX = world.spawnX
         syncedNestX = world.nestX
         mutableNpcs.clear()
-        populateForWorld(world, mutableNpcs, AmbientSchedule.phaseFor(daySeconds))
+        populateForWorld(world, mutableNpcs, AmbientSchedule.resolvePhase(daySeconds, isSnowstormActive))
     }
 
     companion object {
@@ -865,7 +891,7 @@ class AmbientAnimalNpcController {
             SanctuarySpotSpec(40f, -4f, false, 54f, 0f, false),
             SanctuarySpotSpec(22f, -3f, false, 14f, 0f, false),
             SanctuarySpotSpec(-62f, -1f, true, -74f, 0f, true),
-            SanctuarySpotSpec(62f, -1f, false, 74f, 0f, false)
+            SanctuarySpotSpec(50f, -1f, false, 74f, 0f, false)
         )
 
         private fun createNpc(
@@ -909,6 +935,13 @@ class AmbientAnimalNpcController {
                     startY = nestY
                     startFacing = spot.nestFacingRight
                     startBehavior = AmbientAnimalState.SLEEP
+                    settled = true
+                }
+                AmbientSchedulePhase.STORM_SHELTER -> {
+                    startX = nestX
+                    startY = nestY
+                    startFacing = spot.nestFacingRight
+                    startBehavior = AmbientAnimalState.IDLE
                     settled = true
                 }
                 AmbientSchedulePhase.MORNING_MEAL -> {

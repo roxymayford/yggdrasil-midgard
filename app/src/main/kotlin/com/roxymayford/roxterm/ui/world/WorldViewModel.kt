@@ -8,9 +8,13 @@ import com.roxymayford.roxterm.core.common.AppDispatchers
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.core.common.SshResult
+import com.roxymayford.roxterm.core.power.PowerConstraintProvider
+import com.roxymayford.roxterm.core.power.PowerShaderConstraint
+import com.roxymayford.roxterm.core.power.PowerShaderPolicy
 import com.roxymayford.roxterm.core.text.ShellQuoteEscaper
 import com.roxymayford.roxterm.data.export.HomeDirectoryBrowser
 import com.roxymayford.roxterm.data.local.RosterDataStore
+import com.roxymayford.roxterm.data.local.WorldPreferencesDataStore
 import com.roxymayford.roxterm.data.ssh.ConnectionStateMachine
 import com.roxymayford.roxterm.data.ssh.NetworkMonitor
 import com.roxymayford.roxterm.data.ssh.NetworkStatus
@@ -22,11 +26,17 @@ import com.roxymayford.roxterm.domain.model.BotAppearanceRandomizer
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.CreatedHomeDirectory
+import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
 import com.roxymayford.roxterm.domain.model.HostKeyPin
 import com.roxymayford.roxterm.domain.model.PaletteVariant
+import com.roxymayford.roxterm.domain.model.PowerDowngradeReason
 import com.roxymayford.roxterm.domain.model.ProjectDirectory
 import com.roxymayford.roxterm.domain.model.ProjectDirectoryResolver
+import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
+import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
+import com.roxymayford.roxterm.domain.model.WorldSeason
+import com.roxymayford.roxterm.domain.model.WorldSeasonCalendar
 import com.roxymayford.roxterm.domain.repository.TmuxRepository
 import com.roxymayford.roxterm.domain.repository.VaultRepository
 import com.roxymayford.roxterm.ui.world.input.InputState
@@ -147,6 +157,14 @@ data class WorldUiState(
     val leftHandedDpad: Boolean = false,
     val reduceFlashing: Boolean = false,
     val reduceCameraShake: Boolean = false,
+    val hdShaderLevel: HdShaderLevel = HdShaderLevel.DEFAULT,
+    val effectiveHdShaderLevel: HdShaderLevel = HdShaderLevel.DEFAULT,
+    val powerDowngradeReason: PowerDowngradeReason? = null,
+    val cinematicPostFxEnabled: Boolean = true,
+    val weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
+    val seasonOverrideMode: SeasonOverrideMode = SeasonOverrideMode.DEFAULT,
+    val activeSeason: WorldSeason = WorldSeason.DEFAULT,
+    val seasonRemainingDays: Int = 7,
     val customPlayerName: String = "",
     val playerDisplayName: String = PlayerNamePolicy.DEFAULT_FALLBACK_NAME,
     val pendingHostKeyPin: HostKeyPin? = null,
@@ -507,7 +525,9 @@ class WorldViewModel(
     private val dispatchers: AppDispatchers = DefaultAppDispatchers,
     private val customPlayerNameFlow: StateFlow<String> = MutableStateFlow(""),
     private val onUpdateCustomPlayerName: (String) -> Unit = {},
-    private val homeDirectoryBrowser: HomeDirectoryBrowser? = null
+    private val homeDirectoryBrowser: HomeDirectoryBrowser? = null,
+    private val worldPreferencesDataStore: WorldPreferencesDataStore? = null,
+    private val powerConstraintProvider: PowerConstraintProvider = PowerConstraintProvider.UNCONSTRAINED
 ) : ViewModel() {
 
     private val initialCustomName = PlayerNamePolicy.sanitizeCustomName(customPlayerNameFlow.value)
@@ -571,12 +591,94 @@ class WorldViewModel(
     private var autoConnectAttempted = false
     @Volatile
     private var lastRolledBotSkin: CharacterSkin? = null
+    @Volatile
+    private var latestPowerConstraint: PowerShaderConstraint = PowerShaderConstraint.NONE
+    @Volatile
+    private var persistedSeasonAnchorEpochMs: Long = 0L
 
     init {
         loadInitialState()
         observeConnectionAndNetwork()
         observeRosterEntries()
         observeCustomPlayerName()
+        observeWorldPreferences()
+        observePowerConstraints()
+    }
+
+    private fun observeWorldPreferences() {
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            val anchorNow = prefsStore.ensureSeasonAnchorInitialized(System.currentTimeMillis())
+            persistedSeasonAnchorEpochMs = anchorNow
+            prefsStore.preferencesFlow.collect { snapshot ->
+                val effectiveAnchor = if (snapshot.seasonAnchorEpochMs > 0L) {
+                    snapshot.seasonAnchorEpochMs
+                } else {
+                    persistedSeasonAnchorEpochMs
+                }
+                persistedSeasonAnchorEpochMs = effectiveAnchor
+                val seasonStatus = WorldSeasonCalendar.resolveStatus(
+                    nowEpochMs = System.currentTimeMillis(),
+                    anchorEpochMs = effectiveAnchor,
+                    overrideMode = snapshot.seasonOverrideMode
+                )
+                val effective = PowerShaderPolicy.resolveEffectiveLevel(
+                    requestedLevel = snapshot.hdShaderLevel,
+                    constraint = latestPowerConstraint
+                )
+                val activeReason = if (effective != snapshot.hdShaderLevel) {
+                    latestPowerConstraint.reason
+                } else {
+                    null
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        hdShaderLevel = snapshot.hdShaderLevel,
+                        effectiveHdShaderLevel = effective,
+                        powerDowngradeReason = activeReason,
+                        reduceFlashing = snapshot.reduceFlashing,
+                        reduceCameraShake = snapshot.reduceCameraShake,
+                        leftHandedDpad = snapshot.leftHandedDpad,
+                        cinematicPostFxEnabled = snapshot.cinematicPostFxEnabled,
+                        weatherOverrideMode = snapshot.weatherOverrideMode,
+                        seasonOverrideMode = snapshot.seasonOverrideMode,
+                        activeSeason = seasonStatus.activeSeason,
+                        seasonRemainingDays = seasonStatus.remainingDays
+                    )
+                }
+            }
+        }
+    }
+
+    private fun observePowerConstraints() {
+        viewModelScope.launch(dispatchers.io) {
+            powerConstraintProvider.constraintFlow.collect { constraint ->
+                latestPowerConstraint = constraint
+                _uiState.update { state ->
+                    val newEffective = PowerShaderPolicy.resolveEffectiveLevel(
+                        requestedLevel = state.hdShaderLevel,
+                        constraint = constraint
+                    )
+                    val activeReason = if (newEffective != state.hdShaderLevel) {
+                        constraint.reason
+                    } else {
+                        null
+                    }
+                    val bannerNotice = PowerShaderPolicy.transitionBannerMessage(
+                        previousEffective = state.effectiveHdShaderLevel,
+                        newEffective = newEffective,
+                        requestedLevel = state.hdShaderLevel,
+                        reason = constraint.reason
+                    )
+                    state.copy(
+                        effectiveHdShaderLevel = newEffective,
+                        powerDowngradeReason = activeReason,
+                        bannerMessage = bannerNotice ?: state.bannerMessage,
+                        isBannerError = if (bannerNotice != null) false else state.isBannerError
+                    )
+                }
+            }
+        }
     }
 
     private fun observeCustomPlayerName() {
@@ -1609,21 +1711,140 @@ class WorldViewModel(
      * Menukar posisi kontrol gerak dan tombol aksi untuk kenyamanan pengguna tangan kiri atau kanan.
      */
     fun onToggleLeftHandedDpad() {
-        _uiState.update { it.copy(leftHandedDpad = !it.leftHandedDpad) }
+        val nextValue = !_uiState.value.leftHandedDpad
+        _uiState.update { it.copy(leftHandedDpad = nextValue) }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setLeftHandedDpad(nextValue)
+        }
     }
 
     /**
      * Mengaktifkan/menonaktifkan mode pengurangan kedipan visual aksesibilitas.
      */
     fun onToggleReduceFlashing() {
-        _uiState.update { it.copy(reduceFlashing = !it.reduceFlashing) }
+        val nextValue = !_uiState.value.reduceFlashing
+        _uiState.update { it.copy(reduceFlashing = nextValue) }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setReduceFlashing(nextValue)
+        }
     }
 
     /**
      * Mengaktifkan/menonaktifkan getaran trauma kamera saat kejadian error atau interaksi kuat.
      */
     fun onToggleReduceCameraShake() {
-        _uiState.update { it.copy(reduceCameraShake = !it.reduceCameraShake) }
+        val nextValue = !_uiState.value.reduceCameraShake
+        _uiState.update { it.copy(reduceCameraShake = nextValue) }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setReduceCameraShake(nextValue)
+        }
+    }
+
+    /**
+     * Memutar tingkat HD Shader: Off -> Balanced -> Ultra -> Extreme -> Max -> Off dan menyimpannya ke DataStore.
+     */
+    fun onCycleHdShaderLevel() {
+        val nextRequested = _uiState.value.hdShaderLevel.next()
+        val constraint = latestPowerConstraint
+        val effective = PowerShaderPolicy.resolveEffectiveLevel(nextRequested, constraint)
+        val activeReason = if (effective != nextRequested) constraint.reason else null
+        _uiState.update {
+            it.copy(
+                hdShaderLevel = nextRequested,
+                effectiveHdShaderLevel = effective,
+                powerDowngradeReason = activeReason
+            )
+        }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setHdShaderLevel(nextRequested)
+        }
+    }
+
+    /**
+     * Mengaktifkan/menonaktifkan chromatic aberration & film grain sinematik pada mode `EXTREME` & `MAX`.
+     */
+    fun onToggleCinematicPostFx() {
+        val nextValue = !_uiState.value.cinematicPostFxEnabled
+        _uiState.update { it.copy(cinematicPostFxEnabled = nextValue) }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setCinematicPostFxEnabled(nextValue)
+        }
+    }
+
+    /**
+     * Memutar kontrol cuaca dinamis (`ULTRA`/`EXTREME`/`MAX` serta badai salju musim dingin): Auto -> Cerah -> Hujan/Badai -> Auto.
+     */
+    fun onCycleWeatherOverrideMode() {
+        val nextMode = _uiState.value.weatherOverrideMode.next()
+        _uiState.update { it.copy(weatherOverrideMode = nextMode) }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setWeatherOverrideMode(nextMode)
+        }
+    }
+
+    /**
+     * Memutar pilihan musim: Auto (1 minggu realtime) -> Semi -> Kemarau -> Gugur -> Salju -> Auto.
+     */
+    fun onCycleSeasonOverrideMode() {
+        val nextMode = _uiState.value.seasonOverrideMode.next()
+        val nowMs = System.currentTimeMillis()
+        val anchor = if (persistedSeasonAnchorEpochMs > 0L) persistedSeasonAnchorEpochMs else nowMs
+        val status = WorldSeasonCalendar.resolveStatus(
+            nowEpochMs = nowMs,
+            anchorEpochMs = anchor,
+            overrideMode = nextMode
+        )
+        _uiState.update {
+            it.copy(
+                seasonOverrideMode = nextMode,
+                activeSeason = status.activeSeason,
+                seasonRemainingDays = status.remainingDays
+            )
+        }
+        val prefsStore = worldPreferencesDataStore ?: return
+        viewModelScope.launch(dispatchers.io) {
+            prefsStore.setSeasonOverrideMode(nextMode)
+        }
+    }
+
+    /**
+     * Menyegarkan status kalender musim 7-hari saat aplikasi kembali ke foreground.
+     */
+    fun refreshSeasonCalendar(nowEpochMs: Long = System.currentTimeMillis()) {
+        val current = _uiState.value
+        val anchor = if (persistedSeasonAnchorEpochMs > 0L) persistedSeasonAnchorEpochMs else nowEpochMs
+        val status = WorldSeasonCalendar.resolveStatus(
+            nowEpochMs = nowEpochMs,
+            anchorEpochMs = anchor,
+            overrideMode = current.seasonOverrideMode
+        )
+        if (status.activeSeason != current.activeSeason || status.remainingDays != current.seasonRemainingDays) {
+            _uiState.update {
+                it.copy(
+                    activeSeason = status.activeSeason,
+                    seasonRemainingDays = status.remainingDays
+                )
+            }
+        }
+    }
+
+    /**
+     * Menampilkan banner peringatan non-intrusif bila mode `MAX` berjalan di bawah `38 fps` selama `>= 5 detik`.
+     */
+    fun onMaxLowFpsWarning(avgFps: Int) {
+        if (_uiState.value.effectiveHdShaderLevel != HdShaderLevel.MAX) return
+        _uiState.update { state ->
+            state.copy(
+                bannerMessage = "Mode Max berat di perangkat ini (~$avgFps fps). Pertimbangkan turun ke Extreme/Ultra.",
+                isBannerError = false
+            )
+        }
     }
 
     /**
@@ -1862,7 +2083,9 @@ class WorldViewModel(
             dispatchers: AppDispatchers = DefaultAppDispatchers,
             customPlayerNameFlow: StateFlow<String> = MutableStateFlow(""),
             onUpdateCustomPlayerName: (String) -> Unit = {},
-            homeDirectoryBrowser: HomeDirectoryBrowser? = null
+            homeDirectoryBrowser: HomeDirectoryBrowser? = null,
+            worldPreferencesDataStore: WorldPreferencesDataStore? = null,
+            powerConstraintProvider: PowerConstraintProvider = PowerConstraintProvider.UNCONSTRAINED
         ): ViewModelProvider.Factory {
             return object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -1879,7 +2102,9 @@ class WorldViewModel(
                         dispatchers = dispatchers,
                         customPlayerNameFlow = customPlayerNameFlow,
                         onUpdateCustomPlayerName = onUpdateCustomPlayerName,
-                        homeDirectoryBrowser = homeDirectoryBrowser
+                        homeDirectoryBrowser = homeDirectoryBrowser,
+                        worldPreferencesDataStore = worldPreferencesDataStore,
+                        powerConstraintProvider = powerConstraintProvider
                     ) as T
                 }
             }

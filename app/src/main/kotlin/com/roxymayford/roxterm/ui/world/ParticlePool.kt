@@ -36,9 +36,32 @@ class ParticlePool(
     private var totalActive = 0
     private var rngState = 0x5A17C0DE
     private var ambientAccumMs = 0f
+    private var hdAmbientAccumMs = 0f
 
     /** Jumlah partikel yang sedang aktif pada frame saat ini (selalu `0..capacity`). */
     fun activeCount(): Int = totalActive
+
+    /** Jumlah partikel ambien khusus HD Shader (`Hell ember`, `Heaven dust`, `Earth firefly`) yang aktif. */
+    fun activeHdAmbientCount(): Int {
+        var count = 0
+        for (i in 0 until capacity) {
+            if (active[i] && isHdAmbientKind(kind[i])) {
+                count++
+            }
+        }
+        return count
+    }
+
+    /** Menghapus seluruh partikel ambien HD Shader (misalnya saat mode shader dimatikan ke `OFF`). */
+    fun clearHdAmbientParticles() {
+        for (i in 0 until capacity) {
+            if (active[i] && isHdAmbientKind(kind[i])) {
+                active[i] = false
+                totalActive = (totalActive - 1).coerceAtLeast(0)
+            }
+        }
+        hdAmbientAccumMs = 0f
+    }
 
     /** Menghitung partikel aktif berdasarkan jenis [particleKind] tanpa alokasi koleksi baru. */
     fun countByKind(particleKind: Int): Int {
@@ -59,6 +82,7 @@ class ParticlePool(
         writeCursor = 0
         totalActive = 0
         ambientAccumMs = 0f
+        hdAmbientAccumMs = 0f
     }
 
     /** Memunculkan satu partikel baru atau mendaur ulang slot berikutnya ketika kapasitas penuh. */
@@ -142,6 +166,23 @@ class ParticlePool(
                     val sway = sin((nextAge * 0.012f + i).toDouble()).toFloat() * 6f
                     x[i] += (vx[i] + sway) * dtSec
                     y[i] += vy[i] * dtSec
+                }
+                KIND_HD_HELL_EMBER -> {
+                    val drift = sin((nextAge * 0.0045f + i * 1.1f).toDouble()).toFloat() * 10f
+                    x[i] += (vx[i] + drift) * dtSec
+                    y[i] += vy[i] * dtSec
+                }
+                KIND_HD_HEAVEN_DUST -> {
+                    val driftX = sin((nextAge * 0.0028f + i * 0.9f).toDouble()).toFloat() * 6f
+                    val driftY = sin((nextAge * 0.0036f + i * 1.7f).toDouble()).toFloat() * 3f
+                    x[i] += (vx[i] + driftX) * dtSec
+                    y[i] += (vy[i] + driftY) * dtSec
+                }
+                KIND_HD_EARTH_FIREFLY -> {
+                    val wanderX = sin((nextAge * 0.0032f + i * 1.3f).toDouble()).toFloat() * 11f
+                    val wanderY = sin((nextAge * 0.0048f + i * 0.7f).toDouble()).toFloat() * 7f
+                    x[i] += (vx[i] + wanderX) * dtSec
+                    y[i] += (vy[i] + wanderY) * dtSec
                 }
                 else -> {
                     x[i] += vx[i] * dtSec
@@ -356,6 +397,70 @@ class ParticlePool(
                 lifetimeMs = if (escaped) 480f else 320f,
                 pixelSize = 2f,
                 argb = if (isAngel) 0xFFF7F8FC.toInt() else 0xFFE6253A.toInt()
+            )
+        }
+    }
+
+    /**
+     * Memancarkan bara hangat, uap cerobong, dan kilau kehangatan dari Hearth Bot saat badai salju;
+     * menguat dengan partikel hangat mengelilingi pemain saat Devil berdiri di dekatnya.
+     */
+    fun emitHearthWarmthParticles(
+        hearthX: Float,
+        hearthY: Float,
+        playerX: Float,
+        playerY: Float,
+        isWarmingPlayer: Boolean
+    ) {
+        // Uap hangat naik dari cerobong kecil Hearth Bot.
+        spawn(
+            particleKind = KIND_ZZ_SMOKE,
+            startX = hearthX - 6f + nextSignedFloat() * 2f,
+            startY = hearthY - 40f,
+            velocityX = -3f + nextSignedFloat() * 3f,
+            velocityY = -11f - nextUnitFloat() * 8f,
+            lifetimeMs = 680f + nextUnitFloat() * 320f,
+            pixelSize = 2f,
+            argb = if (nextPositiveInt() % 2 == 0) 0xFFF7F8FC.toInt() else 0xFFFFF2CE.toInt()
+        )
+        // Bara emas dari tungku Hearth Bot.
+        spawn(
+            particleKind = KIND_TORCH_FLAME,
+            startX = hearthX + nextSignedFloat() * 9f,
+            startY = hearthY - 14f + nextSignedFloat() * 5f,
+            velocityX = nextSignedFloat() * 8f,
+            velocityY = -14f - nextUnitFloat() * 12f,
+            lifetimeMs = 460f + nextUnitFloat() * 280f,
+            pixelSize = if (isWarmingPlayer) 2f else 1.5f,
+            argb = when (nextPositiveInt() % 3) {
+                0 -> 0xFFFFF394.toInt()
+                1 -> 0xFFFFC82E.toInt()
+                else -> 0xFFFF6A1A.toInt()
+            }
+        )
+        // Saat pemain mendekat: gelombang kehangatan mengalir menyelimuti Devil!
+        if (isWarmingPlayer) {
+            val dx = playerX - hearthX
+            val towardsPlayerVx = (dx * 0.45f).coerceIn(-36f, 36f)
+            spawn(
+                particleKind = KIND_EXCALIBUR_SPARKLE,
+                startX = hearthX + nextSignedFloat() * 8f,
+                startY = hearthY - 22f + nextSignedFloat() * 8f,
+                velocityX = towardsPlayerVx + nextSignedFloat() * 6f,
+                velocityY = -12f - nextUnitFloat() * 14f,
+                lifetimeMs = 560f + nextUnitFloat() * 260f,
+                pixelSize = 2f,
+                argb = if (nextPositiveInt() % 3 == 0) 0xFFE6253A.toInt() else 0xFFFFC82E.toInt()
+            )
+            spawn(
+                particleKind = KIND_EMBER,
+                startX = playerX + nextSignedFloat() * 16f,
+                startY = playerY - 10f - nextUnitFloat() * 28f,
+                velocityX = nextSignedFloat() * 6f,
+                velocityY = -16f - nextUnitFloat() * 14f,
+                lifetimeMs = 520f + nextUnitFloat() * 240f,
+                pixelSize = if (nextPositiveInt() % 2 == 0) 2f else 1.5f,
+                argb = if (nextPositiveInt() % 2 == 0) 0xFFFF6A1A.toInt() else 0xFFFFF394.toInt()
             )
         }
     }
@@ -746,6 +851,134 @@ class ParticlePool(
         }
     }
 
+    /**
+     * Memancarkan partikel cahaya melayang khusus HD Shader sesuai zona aktif:
+     * bara melayang di Neraka, debu cahaya emas di Surga, dan kunang-kunang/serbuk hangat di Bumi.
+     *
+     * Ketat mematuhi kuota [maxHdParticles] (`0` untuk Off, `48` untuk Balanced, `96` untuk Ultra)
+     * tanpa alokasi objek baru.
+     */
+    fun emitHdAmbient(
+        dtMs: Float,
+        maxHdParticles: Int,
+        currentZone: WorldZone,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        visibleWorldW: Float,
+        visibleWorldH: Float,
+        isNightOrDusk: Boolean
+    ) {
+        if (maxHdParticles <= 0) {
+            if (activeHdAmbientCount() > 0) {
+                clearHdAmbientParticles()
+            }
+            return
+        }
+        if (visibleWorldW <= 1f || visibleWorldH <= 1f) return
+
+        // Jika kuota menyusut (mis. Ultra -> Balanced), pangkas kelebihan partikel HD aktif.
+        var activeHd = activeHdAmbientCount()
+        if (activeHd > maxHdParticles) {
+            var excess = activeHd - maxHdParticles
+            for (i in 0 until capacity) {
+                if (excess <= 0) break
+                if (active[i] && isHdAmbientKind(kind[i])) {
+                    active[i] = false
+                    totalActive = (totalActive - 1).coerceAtLeast(0)
+                    excess--
+                    activeHd--
+                }
+            }
+        }
+
+        val tickMs = when {
+            maxHdParticles > 96 -> HD_AMBIENT_TICK_MAX_MS
+            maxHdParticles > 48 -> HD_AMBIENT_TICK_ULTRA_MS
+            else -> HD_AMBIENT_TICK_BALANCED_MS
+        }
+        hdAmbientAccumMs += dtMs
+        if (hdAmbientAccumMs < tickMs) return
+        hdAmbientAccumMs -= tickMs
+        if (hdAmbientAccumMs > tickMs) {
+            hdAmbientAccumMs = 0f
+        }
+
+        val spawnBatch = when {
+            maxHdParticles > 96 -> 3
+            maxHdParticles > 48 -> 2
+            else -> 1
+        }
+        var spawned = 0
+        while (spawned < spawnBatch && activeHd < maxHdParticles) {
+            val startX = cameraOriginX + nextUnitFloat() * visibleWorldW
+            when (currentZone) {
+                WorldZone.HELL -> {
+                    val startY = cameraOriginY + visibleWorldH * (0.45f + nextUnitFloat() * 0.55f)
+                    val emberColor = when (nextPositiveInt() % 3) {
+                        0 -> 0xFFFF7A26.toInt()
+                        1 -> 0xFFFFB84A.toInt()
+                        else -> 0xFFE63544.toInt()
+                    }
+                    spawn(
+                        particleKind = KIND_HD_HELL_EMBER,
+                        startX = startX,
+                        startY = startY,
+                        velocityX = nextSignedFloat() * 6f,
+                        velocityY = -12f - nextUnitFloat() * 14f,
+                        lifetimeMs = 1_800f + nextUnitFloat() * 1_600f,
+                        pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
+                        argb = emberColor
+                    )
+                }
+                WorldZone.HEAVEN -> {
+                    val startY = cameraOriginY + nextUnitFloat() * visibleWorldH * 0.85f
+                    val dustColor = when (nextPositiveInt() % 3) {
+                        0 -> 0xFFFFF8D6.toInt()
+                        1 -> 0xFFFFE28A.toInt()
+                        else -> 0xFFB8F4FF.toInt()
+                    }
+                    spawn(
+                        particleKind = KIND_HD_HEAVEN_DUST,
+                        startX = startX,
+                        startY = startY,
+                        velocityX = nextSignedFloat() * 4f,
+                        velocityY = -4f - nextUnitFloat() * 6f,
+                        lifetimeMs = 2_200f + nextUnitFloat() * 1_800f,
+                        pixelSize = if (nextPositiveInt() % 4 == 0) 2f else 1f,
+                        argb = dustColor
+                    )
+                }
+                WorldZone.EARTH -> {
+                    val startY = cameraOriginY + visibleWorldH * (0.28f + nextUnitFloat() * 0.62f)
+                    val fireflyColor = if (isNightOrDusk) {
+                        when (nextPositiveInt() % 3) {
+                            0 -> 0xFFD9FF6E.toInt()
+                            1 -> 0xFFFFE57A.toInt()
+                            else -> 0xFF8CFF9E.toInt()
+                        }
+                    } else {
+                        when (nextPositiveInt() % 2) {
+                            0 -> 0xFFFFF4C8.toInt()
+                            else -> 0xFFE5FFBF.toInt()
+                        }
+                    }
+                    spawn(
+                        particleKind = KIND_HD_EARTH_FIREFLY,
+                        startX = startX,
+                        startY = startY,
+                        velocityX = nextSignedFloat() * 5f,
+                        velocityY = -3f + nextSignedFloat() * 5f,
+                        lifetimeMs = 2_000f + nextUnitFloat() * 1_800f,
+                        pixelSize = if (isNightOrDusk && nextPositiveInt() % 2 == 0) 2f else 1f,
+                        argb = fireflyColor
+                    )
+                }
+            }
+            activeHd++
+            spawned++
+        }
+    }
+
     /** Menggambar seluruh partikel aktif dengan pembulatan piksel integer dan nol alokasi objek. */
     fun draw(
         drawScope: DrawScope,
@@ -780,6 +1013,30 @@ class ParticlePool(
                     size = Size(pixelSide, arm + pixelSide),
                     alpha = fadeAlpha
                 )
+            } else if (isHdAmbientKind(kind[i])) {
+                val envelope = (sin(lifeProgress * kotlin.math.PI)).toFloat().coerceIn(0f, 1f)
+                val pulse = if (reduceFlashing) {
+                    0.82f
+                } else {
+                    0.58f + 0.42f * (sin((ageMs[i] * 0.0085f + i * 1.3f).toDouble()).toFloat() * 0.5f + 0.5f)
+                }
+                val hdAlpha = (envelope * pulse * alphaFloor).coerceIn(0f, 1f)
+                if (hdAlpha > 0.02f) {
+                    val haloSize = pixelSide * 2.4f
+                    val haloOffset = (haloSize - pixelSide) * 0.5f
+                    drawScope.drawRect(
+                        color = color,
+                        topLeft = Offset(sx - haloOffset, sy - haloOffset),
+                        size = Size(haloSize, haloSize),
+                        alpha = (hdAlpha * 0.30f).coerceIn(0f, 1f)
+                    )
+                    drawScope.drawRect(
+                        color = color,
+                        topLeft = Offset(sx, sy),
+                        size = Size(pixelSide, pixelSide),
+                        alpha = hdAlpha
+                    )
+                }
             } else {
                 drawScope.drawRect(
                     color = color,
@@ -806,6 +1063,7 @@ class ParticlePool(
 
     companion object {
         const val MAX_PARTICLES = 160
+        const val HD_WORLD_CAPACITY = 280
         const val KIND_TORCH_FLAME = 0
         const val KIND_EMBER = 1
         const val KIND_EXCALIBUR_SPARKLE = 2
@@ -815,8 +1073,19 @@ class ParticlePool(
         const val KIND_DUST = 6
         const val KIND_LAVA_SPARK = 7
         const val KIND_DOOR_POOF = 8
+        const val KIND_HD_HELL_EMBER = 9
+        const val KIND_HD_HEAVEN_DUST = 10
+        const val KIND_HD_EARTH_FIREFLY = 11
         const val BOT_AMBIENT_TICK_MS = 65f
 
         private const val AMBIENT_TICK_MS = 65f
+        private const val HD_AMBIENT_TICK_BALANCED_MS = 95f
+        private const val HD_AMBIENT_TICK_ULTRA_MS = 55f
+        private const val HD_AMBIENT_TICK_MAX_MS = 42f
+
+        fun isHdAmbientKind(particleKind: Int): Boolean =
+            particleKind == KIND_HD_HELL_EMBER ||
+                particleKind == KIND_HD_HEAVEN_DUST ||
+                particleKind == KIND_HD_EARTH_FIREFLY
     }
 }

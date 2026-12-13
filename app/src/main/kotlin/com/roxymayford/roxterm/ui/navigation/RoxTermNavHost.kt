@@ -199,7 +199,9 @@ fun RoxTermNavHost(
             dispatchers = deps.dispatchers,
             customPlayerNameFlow = deps.customPlayerName,
             onUpdateCustomPlayerName = deps::setCustomPlayerName,
-            homeDirectoryBrowser = deps.homeDirectoryBrowser
+            homeDirectoryBrowser = deps.homeDirectoryBrowser,
+            worldPreferencesDataStore = deps.worldPreferencesDataStore,
+            powerConstraintProvider = deps.devicePowerMonitor
         )
     }
 

@@ -1,0 +1,320 @@
+package com.roxymayford.roxterm.domain.model
+
+import androidx.compose.runtime.Immutable
+
+/**
+ * Tingkat kualitas HD Shader untuk dunia 2D *Seven Sins Realm* di Android.
+ *
+ * - [OFF]: hanya memakai pencahayaan standar (obor, atmosfer subuh/sore, oklusi badan).
+ * - [BALANCED]: 4 efek ringan 60 fps (color grading + vignette, selective bloom, god rays, 48 partikel ambien).
+ * - [ULTRA]: seluruh efek [BALANCED] ditambah 3 efek kaya (heat shimmer, dynamic 2D rim-light, atmospheric haze, 96 partikel).
+ * - [EXTREME]: seluruh 9 efek generasi berikutnya dengan **HDR Bloom 1-pass terpadu** + distorsi UV
+ *   dalam 1 pass `RenderEffect` tunggal agar tetap mengejar 50–60 fps di ponsel kelas menengah (112 partikel).
+ * - [MAX]: puncak visual — seluruh 9 efek generasi berikutnya lengkap dengan **HDR Bloom multi-pass Gaussian GPU**
+ *   (`Threshold -> Blur -> Plus`), distorsi UV terpadu, normal map per-pixel, bayangan 2D dinamis, cuaca dinamis,
+ *   pantulan planar Surga/lava, awan & asap volumetrik, DoF parallax jauh, serta CA + film grain (128 partikel).
+ */
+enum class HdShaderLevel(
+    val storageValue: String,
+    val displayLabel: String
+) {
+    OFF(storageValue = "off", displayLabel = "Off"),
+    BALANCED(storageValue = "balanced", displayLabel = "Balanced"),
+    ULTRA(storageValue = "ultra", displayLabel = "Ultra"),
+    EXTREME(storageValue = "extreme", displayLabel = "Extreme"),
+    MAX(storageValue = "max", displayLabel = "Max");
+
+    val isUltraOrHigher: Boolean
+        get() = this == ULTRA || this == EXTREME || this == MAX
+
+    val isExtremeOrMax: Boolean
+        get() = this == EXTREME || this == MAX
+
+    /** Memutar tingkat shader saat tombol toggle ditekan: Off -> Balanced -> Ultra -> Extreme -> Max -> Off. */
+    fun next(): HdShaderLevel = when (this) {
+        OFF -> BALANCED
+        BALANCED -> ULTRA
+        ULTRA -> EXTREME
+        EXTREME -> MAX
+        MAX -> OFF
+    }
+
+    /** Menurunkan kualitas shader sebanyak 1 tingkat untuk proteksi baterai/suhu. */
+    fun downgradeOneStep(): HdShaderLevel = when (this) {
+        MAX -> EXTREME
+        EXTREME -> ULTRA
+        ULTRA -> BALANCED
+        BALANCED -> OFF
+        OFF -> OFF
+    }
+
+    /** Membatasi tingkat shader agar tidak melebihi [maxLevel]. */
+    fun capBy(maxLevel: HdShaderLevel): HdShaderLevel =
+        if (this.ordinal <= maxLevel.ordinal) this else maxLevel
+
+    companion object {
+        val DEFAULT: HdShaderLevel = BALANCED
+
+        fun fromStorageValue(raw: String?): HdShaderLevel {
+            if (raw.isNullOrBlank()) return DEFAULT
+            return entries.firstOrNull {
+                it.storageValue.equals(raw.trim(), ignoreCase = true) ||
+                    it.name.equals(raw.trim(), ignoreCase = true)
+            } ?: DEFAULT
+        }
+    }
+}
+
+/**
+ * Empat musim dunia *Seven Sins Realm* yang berganti setiap **1 minggu waktu nyata (7 hari)**
+ * secara persisten lintas sesi aplikasi dan aktif di **semua tingkat grafik (`Off..Max`)**.
+ */
+enum class WorldSeason(
+    val storageValue: String,
+    val displayLabel: String
+) {
+    SPRING(storageValue = "spring", displayLabel = "Semi"),
+    SUMMER(storageValue = "summer", displayLabel = "Kemarau"),
+    AUTUMN(storageValue = "autumn", displayLabel = "Gugur"),
+    WINTER(storageValue = "winter", displayLabel = "Salju");
+
+    fun next(): WorldSeason = when (this) {
+        SPRING -> SUMMER
+        SUMMER -> AUTUMN
+        AUTUMN -> WINTER
+        WINTER -> SPRING
+    }
+
+    companion object {
+        val DEFAULT: WorldSeason = SPRING
+
+        fun fromStorageValue(raw: String?): WorldSeason {
+            if (raw.isNullOrBlank()) return DEFAULT
+            return entries.firstOrNull {
+                it.storageValue.equals(raw.trim(), ignoreCase = true) ||
+                    it.name.equals(raw.trim(), ignoreCase = true)
+            } ?: DEFAULT
+        }
+    }
+}
+
+/**
+ * Mode penentuan musim: [AUTO] mengikuti kalender persisten 1 minggu waktu nyata per musim,
+ * atau pengguna dapat mengunci musim tertentu untuk pratinjau langsung.
+ */
+enum class SeasonOverrideMode(
+    val storageValue: String,
+    val displayLabel: String,
+    val forcedSeason: WorldSeason?
+) {
+    AUTO(storageValue = "auto", displayLabel = "Auto", forcedSeason = null),
+    SPRING(storageValue = "spring", displayLabel = "Semi", forcedSeason = WorldSeason.SPRING),
+    SUMMER(storageValue = "summer", displayLabel = "Kemarau", forcedSeason = WorldSeason.SUMMER),
+    AUTUMN(storageValue = "autumn", displayLabel = "Gugur", forcedSeason = WorldSeason.AUTUMN),
+    WINTER(storageValue = "winter", displayLabel = "Salju", forcedSeason = WorldSeason.WINTER);
+
+    fun next(): SeasonOverrideMode = when (this) {
+        AUTO -> SPRING
+        SPRING -> SUMMER
+        SUMMER -> AUTUMN
+        AUTUMN -> WINTER
+        WINTER -> AUTO
+    }
+
+    companion object {
+        val DEFAULT: SeasonOverrideMode = AUTO
+
+        fun fromStorageValue(raw: String?): SeasonOverrideMode {
+            if (raw.isNullOrBlank()) return DEFAULT
+            return entries.firstOrNull {
+                it.storageValue.equals(raw.trim(), ignoreCase = true) ||
+                    it.name.equals(raw.trim(), ignoreCase = true)
+            } ?: DEFAULT
+        }
+    }
+}
+
+/**
+ * Snapshot hasil resolusi kalender musim 7 hari waktu nyata.
+ */
+@Immutable
+data class SeasonCalendarStatus(
+    val activeSeason: WorldSeason,
+    val remainingDays: Int,
+    val isAutoCalendar: Boolean
+)
+
+/**
+ * Kalender musim deterministik berdurasi **7 hari penuh waktu nyata** per musim (`604.800.000 ms`)
+ * berbasis timestamp jangkar persisten sehingga menutup/membuka HP tidak pernah mengubah musim tiba-tiba.
+ */
+object WorldSeasonCalendar {
+    const val ONE_DAY_MS: Long = 24L * 60L * 60L * 1_000L
+    const val SEASON_DURATION_MS: Long = 7L * ONE_DAY_MS
+
+    fun resolveStatus(
+        nowEpochMs: Long,
+        anchorEpochMs: Long,
+        overrideMode: SeasonOverrideMode
+    ): SeasonCalendarStatus {
+        val forced = overrideMode.forcedSeason
+        if (forced != null) {
+            return SeasonCalendarStatus(
+                activeSeason = forced,
+                remainingDays = 0,
+                isAutoCalendar = false
+            )
+        }
+        val effectiveAnchor = if (anchorEpochMs > 0L) anchorEpochMs else nowEpochMs
+        val elapsedMs = (nowEpochMs - effectiveAnchor).coerceAtLeast(0L)
+        val weekIndex = (elapsedMs / SEASON_DURATION_MS)
+        val seasonIdx = (weekIndex % WorldSeason.entries.size.toLong()).toInt()
+        val intoWeekMs = elapsedMs % SEASON_DURATION_MS
+        val remainingMs = SEASON_DURATION_MS - intoWeekMs
+        val remainingDays = ((remainingMs + ONE_DAY_MS - 1L) / ONE_DAY_MS).toInt().coerceIn(1, 7)
+        return SeasonCalendarStatus(
+            activeSeason = WorldSeason.entries[seasonIdx],
+            remainingDays = remainingDays,
+            isAutoCalendar = true
+        )
+    }
+}
+
+/**
+ * Mode kontrol cuaca dinamis pada tingkat HD Shader [HdShaderLevel.ULTRA] dan [HdShaderLevel.MAX].
+ */
+enum class WeatherOverrideMode(
+    val storageValue: String,
+    val displayLabel: String
+) {
+    AUTO(storageValue = "auto", displayLabel = "Auto"),
+    CLEAR(storageValue = "clear", displayLabel = "Cerah"),
+    RAIN(storageValue = "rain", displayLabel = "Hujan");
+
+    fun next(): WeatherOverrideMode = when (this) {
+        AUTO -> CLEAR
+        CLEAR -> RAIN
+        RAIN -> AUTO
+    }
+
+    companion object {
+        val DEFAULT: WeatherOverrideMode = AUTO
+
+        fun fromStorageValue(raw: String?): WeatherOverrideMode {
+            if (raw.isNullOrBlank()) return DEFAULT
+            return entries.firstOrNull {
+                it.storageValue.equals(raw.trim(), ignoreCase = true) ||
+                    it.name.equals(raw.trim(), ignoreCase = true)
+            } ?: DEFAULT
+        }
+    }
+}
+
+/**
+ * Alasan penurunan kualitas HD Shader otomatis oleh pemantau daya & suhu perangkat.
+ */
+enum class PowerDowngradeReason(val shortLabel: String) {
+    LOW_BATTERY("baterai <=15%"),
+    BATTERY_SAVER("hemat daya"),
+    THERMAL_SEVERE("suhu panas")
+}
+
+/**
+ * Snapshot fitur HD Shader aktif per frame, dihitung secara murni dari level efektif,
+ * versi Android (API 29-32 fallback Canvas vs API 33+ AGSL/RenderEffect), dan opsi aksesibilitas.
+ */
+@Immutable
+data class HdShaderFeatureFlags(
+    val requestedLevel: HdShaderLevel,
+    val effectiveLevel: HdShaderLevel,
+    val usesAgslBackend: Boolean,
+    val colorGradingAndVignette: Boolean,
+    val selectiveBloom: Boolean,
+    val godRays: Boolean,
+    val ambientParticles: Boolean,
+    val maxAmbientParticles: Int,
+    val atmosphericHaze: Boolean,
+    val heatShimmer: Boolean,
+    val dynamicRimLight: Boolean,
+    val trueUvDistortion: Boolean,
+    val hdrSinglePassBloom: Boolean,
+    val hdrMultiPassBloom: Boolean,
+    val normalMapPerPixelLighting: Boolean,
+    val dynamicCastShadows: Boolean,
+    val dynamicWeather: Boolean,
+    val planarReflections: Boolean,
+    val volumetricCloudsAndSmoke: Boolean,
+    val depthOfFieldBlur: Boolean,
+    val cinematicChromaticAndGrain: Boolean,
+    val allowPulsingEffects: Boolean,
+    val requiresAndroid13Note: Boolean
+) {
+    val isAnyHdEffectEnabled: Boolean
+        get() = effectiveLevel != HdShaderLevel.OFF
+
+    /** Aktif di mode `EXTREME` & `MAX` pada Android 13+ agar `OFF/BALANCED/ULTRA` tetap 1-Canvas nol overhead. */
+    val requiresMultiLayerRenderEffect: Boolean
+        get() = effectiveLevel.isExtremeOrMax && usesAgslBackend
+}
+
+/**
+ * Pemecah matriks fitur HD Shader yang deterministik agar mudah diverifikasi di unit test JVM.
+ */
+object HdShaderFeatureResolver {
+    const val AGSL_MIN_API_LEVEL = 33
+    const val MAX_AMBIENT_PARTICLES_OFF = 0
+    const val MAX_AMBIENT_PARTICLES_BALANCED = 48
+    const val MAX_AMBIENT_PARTICLES_ULTRA = 96
+    const val MAX_AMBIENT_PARTICLES_EXTREME = 112
+    const val MAX_AMBIENT_PARTICLES_MAX = 128
+
+    fun resolve(
+        requestedLevel: HdShaderLevel,
+        effectiveLevel: HdShaderLevel = requestedLevel,
+        apiLevel: Int,
+        reduceFlashing: Boolean,
+        cinematicPostFxEnabled: Boolean = true
+    ): HdShaderFeatureFlags {
+        val supportsAgsl = apiLevel >= AGSL_MIN_API_LEVEL
+        val balancedOrHigher = effectiveLevel != HdShaderLevel.OFF
+        val ultraOrHigher = effectiveLevel.isUltraOrHigher
+        val extremeOrMax = effectiveLevel.isExtremeOrMax
+        val isExtreme = effectiveLevel == HdShaderLevel.EXTREME
+        val isMax = effectiveLevel == HdShaderLevel.MAX
+
+        return HdShaderFeatureFlags(
+            requestedLevel = requestedLevel,
+            effectiveLevel = effectiveLevel,
+            usesAgslBackend = balancedOrHigher && supportsAgsl,
+            colorGradingAndVignette = balancedOrHigher,
+            selectiveBloom = balancedOrHigher,
+            godRays = balancedOrHigher,
+            ambientParticles = balancedOrHigher,
+            maxAmbientParticles = when (effectiveLevel) {
+                HdShaderLevel.OFF -> MAX_AMBIENT_PARTICLES_OFF
+                HdShaderLevel.BALANCED -> MAX_AMBIENT_PARTICLES_BALANCED
+                HdShaderLevel.ULTRA -> MAX_AMBIENT_PARTICLES_ULTRA
+                HdShaderLevel.EXTREME -> MAX_AMBIENT_PARTICLES_EXTREME
+                HdShaderLevel.MAX -> MAX_AMBIENT_PARTICLES_MAX
+            },
+            atmosphericHaze = ultraOrHigher,
+            // Pada EXTREME & MAX API 33+, heat shimmer overlay digantikan oleh trueUvDistortion (`RenderEffect`).
+            heatShimmer = effectiveLevel == HdShaderLevel.ULTRA && supportsAgsl,
+            dynamicRimLight = ultraOrHigher && supportsAgsl,
+            trueUvDistortion = extremeOrMax && supportsAgsl,
+            hdrSinglePassBloom = isExtreme && supportsAgsl,
+            hdrMultiPassBloom = isMax && supportsAgsl,
+            normalMapPerPixelLighting = extremeOrMax && supportsAgsl,
+            dynamicCastShadows = extremeOrMax,
+            // Cuaca dinamis (hujan, lantai basah, kabut subuh, petir Neraka) aktif di ULTRA, EXTREME & MAX;
+            // Balanced tetap ringan/standar tanpa hujan (badai salju musim dingin berjalan di semua level).
+            dynamicWeather = ultraOrHigher,
+            planarReflections = extremeOrMax,
+            volumetricCloudsAndSmoke = extremeOrMax,
+            depthOfFieldBlur = extremeOrMax && supportsAgsl,
+            cinematicChromaticAndGrain = extremeOrMax && supportsAgsl && cinematicPostFxEnabled && !reduceFlashing,
+            allowPulsingEffects = !reduceFlashing,
+            requiresAndroid13Note = requestedLevel.isUltraOrHigher && !supportsAgsl
+        )
+    }
+}

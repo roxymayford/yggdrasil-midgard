@@ -115,6 +115,7 @@ data class WorldSpriteBundle(
     val backgrounds: LoadedBackgroundAtlas? = null,
     val yggdrasil: LoadedCharacterAtlas? = null,
     val npcNest: LoadedCharacterAtlas? = null,
+    val npcNestShelter: LoadedCharacterAtlas? = null,
     val npcDining: LoadedCharacterAtlas? = null
 ) {
     /** Mengembalikan atlas karakter Butler Ratatoskr untuk papan To-Do & reminder. */
@@ -125,6 +126,10 @@ data class WorldSpriteBundle(
     val erebusAtlas: LoadedCharacterAtlas?
         get() = characters["erebus_npc"]
 
+    /** Mengembalikan atlas Hearth Bot (bot penghangat musim dingin yang menyala saat snowstorm). */
+    val hearthBotAtlas: LoadedCharacterAtlas?
+        get() = characters["hearth_bot"]
+
     /** Mengembalikan atlas hewan NPC (`bat_bot`, `cat_bot`, `dog_bot`, `dragon_bot`, `wild_dragon`). */
     fun ambientAnimalAtlas(spriteId: String): LoadedCharacterAtlas? = characters[spriteId]
 
@@ -132,9 +137,13 @@ data class WorldSpriteBundle(
     val yggdrasilAtlas: LoadedCharacterAtlas?
         get() = yggdrasil
 
-    /** Mengembalikan atlas prop Sarang NPC (`192×72`) tempat seluruh hewan NPC tidur malam (23:00–06:00). */
+    /** Mengembalikan atlas prop Sarang NPC (`192×72`) tempat seluruh hewan NPC tidur malam & berteduh badai salju. */
     val npcNestAtlas: LoadedCharacterAtlas?
         get() = npcNest
+
+    /** Mengembalikan atlas prop gubuk atap & dinding kayu Sarang NPC (`240×120`). */
+    val npcNestShelterAtlas: LoadedCharacterAtlas?
+        get() = npcNestShelter
 
     /** Mengembalikan atlas prop Tempat Makan NPC (`160×64`) untuk sarapan pagi (06:00–06:30). */
     val npcDiningAtlas: LoadedCharacterAtlas?
@@ -177,6 +186,7 @@ class SpriteAtlasLoader(
         val pride = loadCharacterOrFallback(appContext, "pride_bot", sloth)
         val butler = loadCharacterOrFallback(appContext, "butler_npc", commander)
         val erebus = loadCharacterInternal(appContext, "erebus_npc")
+        val hearthBot = loadCharacterInternal(appContext, "hearth_bot")
         val batBot = loadCharacterInternal(appContext, "bat_bot")
         val catBot = loadCharacterInternal(appContext, "cat_bot")
         val dogBot = loadCharacterInternal(appContext, "dog_bot")
@@ -195,6 +205,7 @@ class SpriteAtlasLoader(
             "pride_bot" to pride,
             "butler_npc" to butler,
             "erebus_npc" to erebus,
+            "hearth_bot" to hearthBot,
             "bat_bot" to batBot,
             "cat_bot" to catBot,
             "dog_bot" to dogBot,
@@ -222,6 +233,7 @@ class SpriteAtlasLoader(
             backgrounds = loadBackgroundsInternal(appContext),
             yggdrasil = loadPropAtlasInternal(appContext, "yggdrasil"),
             npcNest = loadPropAtlasInternal(appContext, "npc_nest"),
+            npcNestShelter = loadPropAtlasInternal(appContext, "npc_nest_shelter"),
             npcDining = loadPropAtlasInternal(appContext, "npc_dining")
         )
     }

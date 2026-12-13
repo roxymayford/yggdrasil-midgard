@@ -624,4 +624,57 @@ class SpriteAtlasTest {
             assertEquals(4, atlas.animations.getValue("run").frames.size)
         }
     }
+
+    @Test
+    fun `parses hearth_bot and npc_nest_shelter winter sanctuary assets with valid clips and images`() {
+        val hearthFile = listOf(
+            File("src/main/assets/characters/hearth_bot/hearth_bot.json"),
+            File("app/src/main/assets/characters/hearth_bot/hearth_bot.json")
+        ).firstOrNull { it.isFile }
+        val resolvedHearth = requireNotNull(hearthFile) {
+            "hearth_bot.json harus tersedia di assets/characters/hearth_bot"
+        }
+        val hearthAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedHearth.readText(Charsets.UTF_8),
+            expectedId = "hearth_bot"
+        )
+        assertEquals("hearth_bot", hearthAtlas.id)
+        assertEquals("sheet.png", hearthAtlas.image)
+        assertTrue(File(resolvedHearth.parentFile, hearthAtlas.image).isFile)
+        assertTrue(File(resolvedHearth.parentFile, "icon.png").isFile)
+        assertEquals(48, hearthAtlas.frameWidth)
+        assertEquals(48, hearthAtlas.frameHeight)
+        assertEquals(8, hearthAtlas.columns)
+        assertEquals(24, hearthAtlas.anchor.x)
+        assertEquals(46, hearthAtlas.anchor.y)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7), hearthAtlas.animations.getValue("idle").frames)
+        assertEquals(listOf(8, 9, 10, 11, 12, 13, 14, 15), hearthAtlas.animations.getValue("warming").frames)
+        assertEquals(0, hearthAtlas.wearables.size)
+
+        val shelterFile = listOf(
+            File("src/main/assets/props/npc_nest_shelter/npc_nest_shelter.json"),
+            File("app/src/main/assets/props/npc_nest_shelter/npc_nest_shelter.json")
+        ).firstOrNull { it.isFile }
+        val resolvedShelter = requireNotNull(shelterFile) {
+            "npc_nest_shelter.json harus tersedia di assets/props/npc_nest_shelter"
+        }
+        val shelterAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedShelter.readText(Charsets.UTF_8),
+            expectedId = "npc_nest_shelter"
+        )
+        assertEquals("npc_nest_shelter", shelterAtlas.id)
+        assertEquals("sheet.png", shelterAtlas.image)
+        assertTrue(File(resolvedShelter.parentFile, shelterAtlas.image).isFile)
+        assertTrue(File(resolvedShelter.parentFile, "icon.png").isFile)
+        assertEquals(240, shelterAtlas.frameWidth)
+        assertEquals(120, shelterAtlas.frameHeight)
+        assertEquals(4, shelterAtlas.columns)
+        assertEquals(120, shelterAtlas.anchor.x)
+        assertEquals(116, shelterAtlas.anchor.y)
+        assertEquals(listOf(0, 1, 2, 3), shelterAtlas.animations.getValue("back_normal").frames)
+        assertEquals(listOf(4, 5, 6, 7), shelterAtlas.animations.getValue("back_snow").frames)
+        assertEquals(listOf(8, 9, 10, 11), shelterAtlas.animations.getValue("roof_normal").frames)
+        assertEquals(listOf(12, 13, 14, 15), shelterAtlas.animations.getValue("roof_snow").frames)
+        assertEquals(0, shelterAtlas.wearables.size)
+    }
 }

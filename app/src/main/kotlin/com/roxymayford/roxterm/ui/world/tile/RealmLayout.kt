@@ -2,6 +2,7 @@ package com.roxymayford.roxterm.ui.world.tile
 
 import androidx.compose.runtime.Immutable
 import com.roxymayford.roxterm.domain.model.CharacterSkin
+import kotlin.math.abs
 
 /**
  * Definisi satu bilik agen (platform datar, pintu portal terminal, papan penanda, dan posisi Bot)
@@ -34,6 +35,38 @@ data class TorchAnchor(
 )
 
 /**
+ * Geometri kolisi atap sirap kayu & dinding samping gubuk Sarang NPC (`npc_nest_shelter`, `240×120`, anchor `(120, 116)`)
+ * sehingga kepingan salju dan hembusan badai salju berhenti tepat di atap kayu dan dinding samping.
+ */
+@Immutable
+data class NestShelterBounds(
+    val centerX: Float,
+    val floorY: Float,
+    val roofLeftX: Float = centerX - 118f,
+    val roofRightX: Float = centerX + 118f,
+    val roofPeakY: Float = floorY - 108f,
+    val roofEavesY: Float = floorY - 82f,
+    val leftWallX: Float = centerX - 108f,
+    val rightWallX: Float = centerX + 108f
+) {
+    /** Mengembalikan koordinat Y permukaan atas atap kayu miring pada posisi dunia [worldX]. */
+    fun roofSurfaceYAt(worldX: Float): Float {
+        val halfSpan = ((roofRightX - roofLeftX) * 0.5f).coerceAtLeast(1f)
+        val frac = (abs(worldX - centerX) / halfSpan).coerceIn(0f, 1f)
+        return roofPeakY + frac * (roofEavesY - roofPeakY)
+    }
+
+    /** Bernilai `true` apabila titik dunia `(worldX, worldY)` berada di dalam area terlindung gubuk kayu. */
+    fun isInsideShelter(worldX: Float, worldY: Float): Boolean {
+        if (worldX < leftWallX || worldX > rightWallX) return false
+        return worldY >= roofSurfaceYAt(worldX) && worldY <= floorY + 2f
+    }
+
+    /** Bernilai `true` apabila posisi horizontal [worldX] berada di bawah bentangan atap kayu. */
+    fun isUnderRoofSpan(worldX: Float): Boolean = worldX in roofLeftX..roofRightX
+}
+
+/**
  * Paket tata letak lengkap dunia *Seven Sins Realm* hasil pembangkitan deterministik [RealmLayout.build].
  */
 @Immutable
@@ -57,7 +90,10 @@ data class RealmWorld(
     val nestX: Float = spawnX - RealmLayout.TILE_SIZE * 11f,
     val nestY: Float = spawnY,
     val diningX: Float = spawnX - RealmLayout.TILE_SIZE * 18f,
-    val diningY: Float = spawnY
+    val diningY: Float = spawnY,
+    val hearthBotX: Float = nestX + 86f,
+    val hearthBotY: Float = nestY,
+    val nestShelter: NestShelterBounds = NestShelterBounds(centerX = nestX, floorY = nestY)
 )
 
 /**
@@ -346,7 +382,10 @@ object RealmLayout {
             nestX = nestX,
             nestY = spawnY,
             diningX = diningX,
-            diningY = spawnY
+            diningY = spawnY,
+            hearthBotX = nestX + 86f,
+            hearthBotY = spawnY,
+            nestShelter = NestShelterBounds(centerX = nestX, floorY = spawnY)
         )
     }
 
