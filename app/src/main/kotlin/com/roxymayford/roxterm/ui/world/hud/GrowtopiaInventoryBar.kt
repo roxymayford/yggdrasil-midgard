@@ -94,7 +94,7 @@ enum class InventoryBarMode {
 
     companion object {
         fun fromStoredName(raw: String?): InventoryBarMode =
-            entries.firstOrNull { it.name == raw } ?: HOTBAR
+            entries.firstOrNull { it.name == raw } ?: HIDDEN
     }
 }
 

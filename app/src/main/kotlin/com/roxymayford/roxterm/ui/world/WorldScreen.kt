@@ -85,7 +85,6 @@ import com.roxymayford.roxterm.ui.world.hud.GrowtopiaHeaderPopupMenu
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaInventoryBar
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaTopHudBar
 import com.roxymayford.roxterm.ui.world.hud.InventoryBarMode
-import com.roxymayford.roxterm.ui.world.hud.PlayerNameDialog
 import com.roxymayford.roxterm.ui.world.hud.QuickReplyOverlayBar
 import com.roxymayford.roxterm.ui.world.hud.RealmZoneTransitionBanner
 import com.roxymayford.roxterm.ui.world.hud.WorldHostKeyDialogs
@@ -819,7 +818,7 @@ fun WorldRoute(
     viewModel: WorldViewModel,
     onOpenTerminal: (String) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSandbox: () -> Unit,
+    onOpenSettingsHub: () -> Unit = {},
     hapticFeedback: (WorldFeedbackCue) -> Unit = {},
     worldSfxSink: WorldSfxSink = WorldSfxSink.None,
     onOpenSingleUpload: (preferredAgent: String?, availableAgents: List<String>, statuses: Map<String, AgentStatus>) -> Unit = { _, _, _ -> },
@@ -1010,17 +1009,10 @@ fun WorldRoute(
         onResetHostKeyPin = viewModel::onResetHostKeyPin,
         onDismissHostKeyDialogs = viewModel::onDismissHostKeyDialogs,
         onDismissBanner = viewModel::onDismissBanner,
-        onToggleReduceFlashing = viewModel::onToggleReduceFlashing,
-        onToggleReduceCameraShake = viewModel::onToggleReduceCameraShake,
-        onCycleHdShaderLevel = viewModel::onCycleHdShaderLevel,
-        onCycleWeatherOverrideMode = viewModel::onCycleWeatherOverrideMode,
-        onToggleCinematicPostFx = viewModel::onToggleCinematicPostFx,
-        onCycleSeasonOverrideMode = viewModel::onCycleSeasonOverrideMode,
         onMaxLowFpsWarning = viewModel::onMaxLowFpsWarning,
-        onUpdateCustomPlayerName = viewModel::updateCustomPlayerName,
         onControlHaptic = { latestHaptic(WorldFeedbackCue.CONTROL_TICK) },
         onOpenSettings = onOpenSettings,
-        onOpenSandbox = onOpenSandbox,
+        onOpenSettingsHub = onOpenSettingsHub,
         onRefreshProjectDirectories = viewModel::onRefreshProjectDirectories,
         onRespawnToHome = {
             viewModel.simulationState.respawnToSpawn(worldLayout)
@@ -1106,17 +1098,10 @@ fun WorldScreen(
     onResetHostKeyPin: (host: String, port: Int) -> Unit,
     onDismissHostKeyDialogs: () -> Unit,
     onDismissBanner: () -> Unit,
-    onToggleReduceFlashing: () -> Unit,
-    onToggleReduceCameraShake: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenSandbox: () -> Unit,
+    onOpenSettingsHub: () -> Unit = {},
     modifier: Modifier = Modifier,
-    onCycleHdShaderLevel: () -> Unit = {},
-    onCycleWeatherOverrideMode: () -> Unit = {},
-    onToggleCinematicPostFx: () -> Unit = {},
-    onCycleSeasonOverrideMode: () -> Unit = {},
     onMaxLowFpsWarning: (Int) -> Unit = {},
-    onUpdateCustomPlayerName: (String) -> Unit = {},
     onControlHaptic: () -> Unit = {},
     onDeleteAgent: (String) -> Unit = onRemoveMissingSession,
     onRefreshProjectDirectories: () -> Unit = {},
@@ -1148,11 +1133,40 @@ fun WorldScreen(
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    var isHeaderHidden by rememberSaveable { mutableStateOf(DEFAULT_WORLD_HEADER_HIDDEN) }
+    var isHeaderHidden by rememberSaveable { mutableStateOf(uiState.worldHeaderHiddenByDefault) }
+    var previousHeaderDefault by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(uiState.worldHeaderHiddenByDefault) {
+        val prev = previousHeaderDefault
+        previousHeaderDefault = uiState.worldHeaderHiddenByDefault
+        if (prev != null && prev != uiState.worldHeaderHiddenByDefault) {
+            isHeaderHidden = uiState.worldHeaderHiddenByDefault
+        }
+    }
+
     var isHeaderMenuOpen by rememberSaveable { mutableStateOf(false) }
-    var inventoryModeName by rememberSaveable { mutableStateOf(InventoryBarMode.HOTBAR.name) }
+
+    var inventoryModeName by rememberSaveable {
+        mutableStateOf(
+            if (uiState.worldInventoryHiddenByDefault) {
+                InventoryBarMode.HIDDEN.name
+            } else {
+                InventoryBarMode.HOTBAR.name
+            }
+        )
+    }
+    var previousInventoryDefault by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(uiState.worldInventoryHiddenByDefault) {
+        val prev = previousInventoryDefault
+        previousInventoryDefault = uiState.worldInventoryHiddenByDefault
+        if (prev != null && prev != uiState.worldInventoryHiddenByDefault) {
+            inventoryModeName = if (uiState.worldInventoryHiddenByDefault) {
+                InventoryBarMode.HIDDEN.name
+            } else {
+                InventoryBarMode.HOTBAR.name
+            }
+        }
+    }
     val inventoryMode = InventoryBarMode.fromStoredName(inventoryModeName)
-    var showPlayerNameDialog by rememberSaveable { mutableStateOf(false) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val effectiveRespawnToHome: () -> Unit = onRespawnToHome ?: {
@@ -1644,7 +1658,6 @@ fun WorldScreen(
             uiState = uiState,
             isLandscape = isLandscape,
             isHeaderHidden = isHeaderHidden,
-            onToggleHeaderHidden = { isHeaderHidden = !isHeaderHidden },
             onDismiss = { isHeaderMenuOpen = false },
             onRetryNow = {
                 isHeaderMenuOpen = false
@@ -1662,17 +1675,13 @@ fun WorldScreen(
                 isHeaderMenuOpen = false
                 onOpenRosterSheet()
             },
-            onOpenSandbox = {
+            onOpenSettingsHub = {
                 isHeaderMenuOpen = false
-                onOpenSandbox()
+                onOpenSettingsHub()
             },
             onOpenSettings = {
                 isHeaderMenuOpen = false
                 onOpenSettings()
-            },
-            onOpenPlayerName = {
-                isHeaderMenuOpen = false
-                showPlayerNameDialog = true
             },
             onRespawnToHome = {
                 isHeaderMenuOpen = false
@@ -1704,20 +1713,7 @@ fun WorldScreen(
             onOpenHomeDirectory = {
                 isHeaderMenuOpen = false
                 onOpenHomeDirectory()
-            },
-            onCycleHdShaderLevel = onCycleHdShaderLevel,
-            onCycleWeatherOverrideMode = onCycleWeatherOverrideMode,
-            onToggleCinematicPostFx = onToggleCinematicPostFx,
-            onCycleSeasonOverrideMode = onCycleSeasonOverrideMode
-        )
-    }
-
-    if (showPlayerNameDialog) {
-        PlayerNameDialog(
-            currentCustomName = uiState.customPlayerName,
-            effectiveDisplayName = uiState.playerDisplayName,
-            onSaveCustomName = onUpdateCustomPlayerName,
-            onDismiss = { showPlayerNameDialog = false }
+            }
         )
     }
 
@@ -1777,22 +1773,6 @@ fun WorldScreen(
     if (uiState.showRosterSheet) {
         AgentRosterDialog(
             entries = uiState.allRosterEntries,
-            reduceFlashing = uiState.reduceFlashing,
-            reduceCameraShake = uiState.reduceCameraShake,
-            onToggleReduceFlashing = onToggleReduceFlashing,
-            onToggleReduceCameraShake = onToggleReduceCameraShake,
-            hdShaderLevel = uiState.hdShaderLevel,
-            effectiveHdShaderLevel = uiState.effectiveHdShaderLevel,
-            powerDowngradeReason = uiState.powerDowngradeReason,
-            onCycleHdShaderLevel = onCycleHdShaderLevel,
-            weatherOverrideMode = uiState.weatherOverrideMode,
-            cinematicPostFxEnabled = uiState.cinematicPostFxEnabled,
-            onCycleWeatherOverrideMode = onCycleWeatherOverrideMode,
-            onToggleCinematicPostFx = onToggleCinematicPostFx,
-            seasonOverrideMode = uiState.seasonOverrideMode,
-            activeSeason = uiState.activeSeason,
-            seasonRemainingDays = uiState.seasonRemainingDays,
-            onCycleSeasonOverrideMode = onCycleSeasonOverrideMode,
             onDismiss = onDismissRosterSheet,
             onOpenTerminal = onOpenTerminalConfirmed,
             onCreateNewClicked = { onOpenCreateSessionDialog("") },

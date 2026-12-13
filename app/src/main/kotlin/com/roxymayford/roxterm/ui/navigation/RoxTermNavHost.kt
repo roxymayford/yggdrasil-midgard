@@ -61,14 +61,11 @@ import com.roxymayford.roxterm.audio.LocalRoxSfx
 import com.roxymayford.roxterm.audio.RoxSoundController
 import com.roxymayford.roxterm.audio.SfxId
 import com.roxymayford.roxterm.core.common.SafeLogger
-import com.roxymayford.roxterm.core.common.SshResult
 import com.roxymayford.roxterm.data.export.ExportIntentLaunchResult
 import com.roxymayford.roxterm.data.export.ExportShareHelper
 import com.roxymayford.roxterm.domain.model.AgentStatus
 import com.roxymayford.roxterm.domain.model.ConnectionState
-import com.roxymayford.roxterm.domain.model.ExportPreferencesState
 import com.roxymayford.roxterm.domain.model.TunnelStatus
-import com.roxymayford.roxterm.domain.model.UploadPreferencesState
 import com.roxymayford.roxterm.midgard.ui.MidgardHomeRoute
 import com.roxymayford.roxterm.midgard.ui.NotebookRoute
 import com.roxymayford.roxterm.service.ButlerReminderNotificationHelper
@@ -87,6 +84,9 @@ import com.roxymayford.roxterm.ui.home.HomeDirectoryViewModel
 import com.roxymayford.roxterm.ui.sandbox.SpriteSandboxScreen
 import com.roxymayford.roxterm.ui.settings.ConnectionSettingsRoute
 import com.roxymayford.roxterm.ui.settings.Stage1ViewModel
+import com.roxymayford.roxterm.ui.settings.hub.SettingsHubRoute
+import com.roxymayford.roxterm.ui.settings.hub.SettingsHubViewModel
+import com.roxymayford.roxterm.ui.settings.hub.SettingsTab
 import com.roxymayford.roxterm.ui.terminal.TerminalRoute
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
 import com.roxymayford.roxterm.ui.theme.GrowtopiaEmeraldDeep
@@ -145,16 +145,12 @@ fun RoxTermNavHost(
 
     val reducedMotion by deps.reducedMotionEnabled.collectAsStateWithLifecycle()
     val hapticsEnabled by deps.hapticsController.hapticsEnabled.collectAsStateWithLifecycle()
-    val sfxEnabled by deps.soundController.sfxEnabled.collectAsStateWithLifecycle()
-    val sfxVolumePercent by deps.soundController.sfxVolumePercent.collectAsStateWithLifecycle()
-    val wakeLockEnabled by deps.powerLockController.isWakeLockEnabled.collectAsStateWithLifecycle()
     val isIgnoringBatteryOptimizations by deps.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
     val batteryOptPromptShown by deps.batteryOptPromptShown.collectAsStateWithLifecycle()
     val midgardMiuiGuideShown by deps.midgardMiuiGuideShown.collectAsStateWithLifecycle()
     val midgardMemoryStatus by deps.midgardMemoryStatus.collectAsStateWithLifecycle()
     val midgardKernelStatus by deps.midgardKernelClient.status.collectAsStateWithLifecycle()
     val connectionState by deps.connectionStateMachine.state.collectAsStateWithLifecycle()
-    val customPlayerName by deps.customPlayerName.collectAsStateWithLifecycle()
     val hapticFeedback = LocalHapticFeedback.current
 
     val worldSfxSink = remember(deps) {
@@ -288,6 +284,36 @@ fun RoxTermNavHost(
         )
     }
 
+    val sharedSettingsHubFactory = remember(deps) {
+        SettingsHubViewModel.provideFactory(
+            worldPreferencesDataStore = deps.worldPreferencesDataStore,
+            uploadPreferencesDataStore = deps.uploadPreferencesDataStore,
+            exportPreferencesDataStore = deps.exportPreferencesDataStore,
+            powerConstraintFlow = deps.devicePowerMonitor.constraintFlow,
+            hapticsEnabledFlow = deps.hapticsController.hapticsEnabled,
+            sfxEnabledFlow = deps.soundController.sfxEnabled,
+            sfxVolumePercentFlow = deps.soundController.sfxVolumePercent,
+            reducedMotionEnabledFlow = deps.reducedMotionEnabled,
+            wakeLockEnabledFlow = deps.powerLockController.isWakeLockEnabled,
+            isIgnoringBatteryOptimizationsFlow = deps.isIgnoringBatteryOptimizations,
+            customPlayerNameFlow = deps.customPlayerName,
+            connectionStateFlow = deps.connectionStateMachine.state,
+            configuredHostLabelProvider = {
+                deps.vaultRepository.loadDefaultProfile()?.let { "${it.username}@${it.host}:${it.port}" }
+            },
+            onSetHaptics = deps.hapticsController::setHapticsEnabled,
+            onSetSfx = deps.soundController::setSfxEnabled,
+            onSetSfxVolume = deps.soundController::setSfxVolume,
+            onSetReducedMotion = deps::setReducedMotionEnabled,
+            onSetWakeLock = deps.powerLockController::setWakeLockEnabled,
+            onSetCustomPlayerName = deps::setCustomPlayerName,
+            onScheduleUploadWork = { deps.uploadManager.schedulePendingWork() },
+            onScheduleDownloadWork = { deps.downloadManager.schedulePendingWork() },
+            resolveHomeRealPath = deps.outboxBrowser::resolveHomeRealPath,
+            dispatchers = deps.dispatchers
+        )
+    }
+
     val context = LocalContext.current
     val navScope = rememberCoroutineScope()
     val singleUploadViewModel: SingleUploadViewModel = viewModel(factory = sharedSingleUploadFactory)
@@ -305,13 +331,8 @@ fun RoxTermNavHost(
     val outboxState by outboxViewModel.uiState.collectAsStateWithLifecycle()
     val homeDirectoryViewModel: HomeDirectoryViewModel = viewModel(factory = sharedHomeDirFactory)
     val homeDirectoryState by homeDirectoryViewModel.uiState.collectAsStateWithLifecycle()
-    val uploadPreferences by deps.uploadPreferencesDataStore.preferencesFlow
-        .collectAsStateWithLifecycle(initialValue = UploadPreferencesState())
-    val exportPreferences by deps.exportPreferencesDataStore.preferencesFlow
-        .collectAsStateWithLifecycle(initialValue = ExportPreferencesState())
     val isRatatoskrBubbleHidden by deps.rosterDataStore.ratatoskrBubbleHiddenFlow
         .collectAsStateWithLifecycle(initialValue = false)
-    var exportAllowlistFeedback by remember { mutableStateOf<String?>(null) }
     val pendingShareBatch by deps.pendingShareBatch.collectAsStateWithLifecycle()
     val currentBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = currentBackStack?.destination?.route
@@ -429,6 +450,12 @@ fun RoxTermNavHost(
 
     val openYggdrasilRoute: () -> Unit = {
         navController.navigate(RoxRoutes.YGGDRASIL) {
+            launchSingleTop = true
+        }
+    }
+
+    val openSettingsHubRoute: () -> Unit = {
+        navController.navigate(RoxRoutes.SETTINGS_HUB) {
             launchSingleTop = true
         }
     }
@@ -650,11 +677,7 @@ fun RoxTermNavHost(
                             launchSingleTop = true
                         }
                     },
-                    onOpenSandbox = {
-                        navController.navigate(RoxRoutes.SANDBOX) {
-                            launchSingleTop = true
-                        }
-                    },
+                    onOpenSettingsHub = openSettingsHubRoute,
                     hapticFeedback = { cue ->
                         dispatchWorldFeedbackCue(
                             hapticFeedback = hapticFeedback,
@@ -804,6 +827,7 @@ fun RoxTermNavHost(
                             launchSingleTop = true
                         }
                     },
+                    onOpenSettingsHub = openSettingsHubRoute,
                     onBackToGate = {
                         allowGateAutoEnter = false
                         val poppedToGate = navController.popBackStack(RoxRoutes.GATE, inclusive = false)
@@ -813,106 +837,22 @@ fun RoxTermNavHost(
                             }
                         }
                     },
-                    hapticsEnabled = hapticsEnabled,
-                    sfxEnabled = sfxEnabled,
-                    sfxVolumePercent = sfxVolumePercent,
-                    wakeLockEnabled = wakeLockEnabled,
-                    isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
                     reducedMotionEnabled = reducedMotion,
-                    onToggleHaptics = deps.hapticsController::setHapticsEnabled,
-                    onToggleSfx = deps.soundController::setSfxEnabled,
-                    onSfxVolumeChanged = deps.soundController::setSfxVolume,
-                    onToggleWakeLock = deps.powerLockController::setWakeLockEnabled,
-                    onRequestIgnoreBatteryOptimizations = onRequestIgnoreBatteryOptimizations,
-                    onToggleReducedMotion = deps::setReducedMotionEnabled,
-                    customPlayerName = customPlayerName,
-                    onCustomPlayerNameChanged = deps::setCustomPlayerName,
-                    spriteAtlasLoader = deps.spriteAtlasLoader,
-                    uploadPreferences = uploadPreferences,
-                    onUpdateUploadDefaults = { preset, autoEnter, networkPolicy ->
-                        navScope.launch {
-                            deps.uploadPreferencesDataStore.updateGlobalDefaults(
-                                defaultPreset = preset,
-                                defaultAutoEnter = autoEnter,
-                                networkPolicy = networkPolicy
-                            )
-                            if (networkPolicy != null) {
-                                deps.uploadManager.schedulePendingWork()
-                            }
+                    spriteAtlasLoader = deps.spriteAtlasLoader
+                )
+            }
+
+            composable(route = RoxRoutes.SETTINGS_HUB) {
+                val settingsHubViewModel: SettingsHubViewModel = viewModel(factory = sharedSettingsHubFactory)
+                SettingsHubRoute(
+                    viewModel = settingsHubViewModel,
+                    onNavigateBack = { navController.popBackStack() },
+                    onOpenSandbox = {
+                        navController.navigate(RoxRoutes.SANDBOX) {
+                            launchSingleTop = true
                         }
                     },
-                    onToggleUploadResizeImages1568 = { enabled ->
-                        navScope.launch {
-                            deps.uploadPreferencesDataStore.updateGlobalDefaults(
-                                resizeImages1568 = enabled
-                            )
-                        }
-                    },
-                    onToggleUploadStripExifAndGps = { enabled ->
-                        navScope.launch {
-                            deps.uploadPreferencesDataStore.updateGlobalDefaults(
-                                stripExifAndGps = enabled
-                            )
-                        }
-                    },
-                    exportPreferences = exportPreferences,
-                    exportAllowlistFeedback = exportAllowlistFeedback,
-                    onToggleExportShowHidden = { enabled ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.updatePreferences(showHiddenFiles = enabled)
-                        }
-                    },
-                    onToggleExportAutoRefresh = { enabled ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.updatePreferences(autoRefreshEnabled = enabled)
-                        }
-                    },
-                    onToggleExportWarnSensitive = { enabled ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.updatePreferences(warnSensitiveAndRisky = enabled)
-                        }
-                    },
-                    onToggleExportVerifySha256 = { enabled ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.updatePreferences(verifySha256 = enabled)
-                        }
-                    },
-                    onToggleExportSavePerAgent = { enabled ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.updatePreferences(savePerAgentSubfolder = enabled)
-                        }
-                    },
-                    onSelectExportNetworkPolicy = { policy ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.updatePreferences(networkPolicy = policy)
-                            deps.downloadManager.schedulePendingWork()
-                        }
-                    },
-                    onAddExportAllowlistRoot = { rawInput ->
-                        navScope.launch {
-                            when (val homeRes = deps.outboxBrowser.resolveHomeRealPath()) {
-                                is SshResult.Failure -> {
-                                    exportAllowlistFeedback = "Hubungkan SSH dahulu untuk memvalidasi \$HOME."
-                                }
-                                is SshResult.Success -> {
-                                    deps.exportPreferencesDataStore
-                                        .addAllowedProjectRoot(rawInput, homeRes.data)
-                                        .onSuccess { added ->
-                                            exportAllowlistFeedback = "Allowlist ditambahkan: $added"
-                                        }
-                                        .onFailure { err ->
-                                            exportAllowlistFeedback = err.message ?: "Path allowlist ditolak."
-                                        }
-                                }
-                            }
-                        }
-                    },
-                    onRemoveExportAllowlistRoot = { path ->
-                        navScope.launch {
-                            deps.exportPreferencesDataStore.removeAllowedProjectRoot(path)
-                            exportAllowlistFeedback = "Allowlist dihapus: $path"
-                        }
-                    }
+                    onRequestIgnoreBatteryOptimizations = onRequestIgnoreBatteryOptimizations
                 )
             }
 
@@ -1048,8 +988,9 @@ fun RoxTermNavHost(
                 onDismissErrorOrBanner = outboxViewModel::clearBanner,
                 onOpenSettings = {
                     outboxViewModel.dismissDialog()
-                    navController.navigate(RoxRoutes.SETTINGS) {
-                        launchSingleTop = true
+                    navScope.launch {
+                        deps.worldPreferencesDataStore.setSettingsLastTab(SettingsTab.FILE.storageName)
+                        openSettingsHubRoute()
                     }
                 },
                 onDismiss = outboxViewModel::dismissDialog,

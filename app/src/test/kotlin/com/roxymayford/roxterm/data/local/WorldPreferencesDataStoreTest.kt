@@ -52,6 +52,9 @@ class WorldPreferencesDataStoreTest {
         assertEquals(WeatherOverrideMode.AUTO, initial.weatherOverrideMode)
         assertEquals(SeasonOverrideMode.AUTO, initial.seasonOverrideMode)
         assertEquals(0L, initial.seasonAnchorEpochMs)
+        assertTrue(initial.worldHeaderHiddenByDefault)
+        assertTrue(initial.worldInventoryHiddenByDefault)
+        assertEquals("GRAFIK", initial.settingsLastTab)
 
         // Jangkar 7-hari musim hanya ditulis sekali dan tidak tertimpa saat aplikasi dibuka ulang.
         val firstAnchor = store.ensureSeasonAnchorInitialized(1_750_000_000_000L)
@@ -82,9 +85,15 @@ class WorldPreferencesDataStoreTest {
 
         store.setHdShaderLevel(HdShaderLevel.OFF)
         store.setWeatherOverrideMode(WeatherOverrideMode.CLEAR)
+        store.setWorldHeaderHiddenByDefault(false)
+        store.setWorldInventoryHiddenByDefault(false)
+        store.setSettingsLastTab("FILE")
         val afterReset = store.preferencesFlow.first()
         assertEquals(HdShaderLevel.OFF, afterReset.hdShaderLevel)
         assertEquals(WeatherOverrideMode.CLEAR, afterReset.weatherOverrideMode)
+        assertFalse(afterReset.worldHeaderHiddenByDefault)
+        assertFalse(afterReset.worldInventoryHiddenByDefault)
+        assertEquals("FILE", afterReset.settingsLastTab)
 
         // Persistensi kotak Inventory Growtopia (pancingan, item terpegang, & stok ikan).
         assertFalse(afterReset.inventoryState.hasFishingRod)

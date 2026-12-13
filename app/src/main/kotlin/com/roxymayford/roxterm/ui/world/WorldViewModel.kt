@@ -184,6 +184,8 @@ data class WorldUiState(
     val isNearYggdrasil: Boolean = false,
     val isNearErebus: Boolean = false,
     val inventoryState: WorldInventoryState = WorldInventoryState(),
+    val worldHeaderHiddenByDefault: Boolean = true,
+    val worldInventoryHiddenByDefault: Boolean = true,
     val isNearFishingRack: Boolean = false,
     val isNearDining: Boolean = false,
     val isNearLakeShore: Boolean = false,
@@ -698,7 +700,9 @@ class WorldViewModel(
                             snapshot.inventoryState
                         } else {
                             state.inventoryState
-                        }
+                        },
+                        worldHeaderHiddenByDefault = snapshot.worldHeaderHiddenByDefault,
+                        worldInventoryHiddenByDefault = snapshot.worldInventoryHiddenByDefault
                     )
                 }
             }
@@ -2095,112 +2099,6 @@ class WorldViewModel(
      */
     fun onDismissRosterSheet() {
         _uiState.update { it.copy(showRosterSheet = false) }
-    }
-
-    /**
-     * Menukar posisi kontrol gerak dan tombol aksi untuk kenyamanan pengguna tangan kiri atau kanan.
-     */
-    fun onToggleLeftHandedDpad() {
-        val nextValue = !_uiState.value.leftHandedDpad
-        _uiState.update { it.copy(leftHandedDpad = nextValue) }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setLeftHandedDpad(nextValue)
-        }
-    }
-
-    /**
-     * Mengaktifkan/menonaktifkan mode pengurangan kedipan visual aksesibilitas.
-     */
-    fun onToggleReduceFlashing() {
-        val nextValue = !_uiState.value.reduceFlashing
-        _uiState.update { it.copy(reduceFlashing = nextValue) }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setReduceFlashing(nextValue)
-        }
-    }
-
-    /**
-     * Mengaktifkan/menonaktifkan getaran trauma kamera saat kejadian error atau interaksi kuat.
-     */
-    fun onToggleReduceCameraShake() {
-        val nextValue = !_uiState.value.reduceCameraShake
-        _uiState.update { it.copy(reduceCameraShake = nextValue) }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setReduceCameraShake(nextValue)
-        }
-    }
-
-    /**
-     * Memutar tingkat HD Shader: Off -> Balanced -> Ultra -> Extreme -> Max -> Off dan menyimpannya ke DataStore.
-     */
-    fun onCycleHdShaderLevel() {
-        val nextRequested = _uiState.value.hdShaderLevel.next()
-        val constraint = latestPowerConstraint
-        val effective = PowerShaderPolicy.resolveEffectiveLevel(nextRequested, constraint)
-        val activeReason = if (effective != nextRequested) constraint.reason else null
-        _uiState.update {
-            it.copy(
-                hdShaderLevel = nextRequested,
-                effectiveHdShaderLevel = effective,
-                powerDowngradeReason = activeReason
-            )
-        }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setHdShaderLevel(nextRequested)
-        }
-    }
-
-    /**
-     * Mengaktifkan/menonaktifkan chromatic aberration & film grain sinematik pada mode `EXTREME` & `MAX`.
-     */
-    fun onToggleCinematicPostFx() {
-        val nextValue = !_uiState.value.cinematicPostFxEnabled
-        _uiState.update { it.copy(cinematicPostFxEnabled = nextValue) }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setCinematicPostFxEnabled(nextValue)
-        }
-    }
-
-    /**
-     * Memutar kontrol cuaca dinamis (`ULTRA`/`EXTREME`/`MAX` serta badai salju musim dingin): Auto -> Cerah -> Hujan/Badai -> Auto.
-     */
-    fun onCycleWeatherOverrideMode() {
-        val nextMode = _uiState.value.weatherOverrideMode.next()
-        _uiState.update { it.copy(weatherOverrideMode = nextMode) }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setWeatherOverrideMode(nextMode)
-        }
-    }
-
-    /**
-     * Memutar pilihan musim: Auto (1 minggu realtime) -> Semi -> Kemarau -> Gugur -> Salju -> Auto.
-     */
-    fun onCycleSeasonOverrideMode() {
-        val nextMode = _uiState.value.seasonOverrideMode.next()
-        val nowMs = System.currentTimeMillis()
-        val anchor = if (persistedSeasonAnchorEpochMs > 0L) persistedSeasonAnchorEpochMs else nowMs
-        val status = WorldSeasonCalendar.resolveStatus(
-            nowEpochMs = nowMs,
-            anchorEpochMs = anchor,
-            overrideMode = nextMode
-        )
-        _uiState.update {
-            it.copy(
-                seasonOverrideMode = nextMode,
-                activeSeason = status.activeSeason,
-                seasonRemainingDays = status.remainingDays
-            )
-        }
-        val prefsStore = worldPreferencesDataStore ?: return
-        viewModelScope.launch(dispatchers.io) {
-            prefsStore.setSeasonOverrideMode(nextMode)
-        }
     }
 
     /**

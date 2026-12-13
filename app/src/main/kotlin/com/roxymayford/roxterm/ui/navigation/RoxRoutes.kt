@@ -18,6 +18,7 @@ object RoxRoutes {
     const val TERMINAL_ARG_SESSION = "sessionName"
     const val TERMINAL_PATTERN = "terminal/{$TERMINAL_ARG_SESSION}"
     const val SETTINGS = "settings"
+    const val SETTINGS_HUB = "settings_hub"
     const val SANDBOX = "sandbox"
     const val BROWSER = "browser"
     const val YGGDRASIL = "yggdrasil"

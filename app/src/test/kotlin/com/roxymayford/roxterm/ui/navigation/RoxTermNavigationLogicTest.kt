@@ -48,6 +48,7 @@ class RoxTermNavigationLogicTest {
         assertEquals(RoxRoutes.GATE, RoxRoutes.resolveStartDestination(hasConfiguredSshProfile = true))
         assertEquals(RoxRoutes.GATE, RoxRoutes.resolveStartDestination(hasConfiguredSshProfile = false))
         assertEquals("gate", RoxRoutes.GATE)
+        assertEquals("settings_hub", RoxRoutes.SETTINGS_HUB)
         assertEquals("midgard_home", RoxRoutes.MIDGARD_HOME)
         assertEquals("midgard_notebook/nb_1", RoxRoutes.midgardNotebookRoute("nb_1"))
         assertEquals("nb_1", RoxRoutes.parseMidgardNotebookId("nb_1"))

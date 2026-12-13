@@ -5,14 +5,12 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,10 +31,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -59,7 +53,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -78,27 +71,18 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.roxymayford.roxterm.BuildConfig
-import com.roxymayford.roxterm.audio.LocalRoxSfx
-import com.roxymayford.roxterm.audio.PanelSfxEffect
-import com.roxymayford.roxterm.audio.SfxId
-import com.roxymayford.roxterm.audio.rememberPanelSfxHandle
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.AgentSession
 import com.roxymayford.roxterm.domain.model.AgentStatus
-import com.roxymayford.roxterm.domain.model.AgentUploadPreset
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
-import com.roxymayford.roxterm.domain.model.DownloadNetworkPolicy
-import com.roxymayford.roxterm.domain.model.ExportPreferencesState
 import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
 import com.roxymayford.roxterm.domain.model.HostKeyPin
 import com.roxymayford.roxterm.domain.model.PaletteVariant
 import com.roxymayford.roxterm.domain.model.ProjectDirectory
 import com.roxymayford.roxterm.domain.model.ProjectDirectoryResolver
 import com.roxymayford.roxterm.domain.model.SshKeyIdentity
-import com.roxymayford.roxterm.domain.model.UploadNetworkPolicy
-import com.roxymayford.roxterm.domain.model.UploadPreferencesState
 import com.roxymayford.roxterm.ui.theme.GrowtopiaAmberAction
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
 import com.roxymayford.roxterm.ui.theme.GrowtopiaCrimson
@@ -128,14 +112,12 @@ import com.roxymayford.roxterm.ui.theme.RoxStatusWorking
 import com.roxymayford.roxterm.ui.theme.RoxTermTheme
 import com.roxymayford.roxterm.ui.theme.RoxTextPrimary
 import com.roxymayford.roxterm.ui.theme.RoxTextSecondary
-import com.roxymayford.roxterm.ui.world.PlayerNamePolicy
 import com.roxymayford.roxterm.ui.world.WorldMovementMath
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaFramePanel
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaOutlinedPixelText
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaStatusShapeIcon
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaWoodButton
 import com.roxymayford.roxterm.ui.world.hud.HudShapeKind
-import com.roxymayford.roxterm.ui.world.hud.PlayerNameDialog
 import com.roxymayford.roxterm.ui.world.hud.ProjectDirectoryPickerSection
 import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
@@ -168,36 +150,10 @@ fun ConnectionSettingsRoute(
     viewModel: Stage1ViewModel,
     onEnterWorld: () -> Unit = {},
     onOpenSandbox: () -> Unit = {},
+    onOpenSettingsHub: () -> Unit = {},
     onBackToGate: () -> Unit = {},
-    hapticsEnabled: Boolean = true,
-    sfxEnabled: Boolean = true,
-    sfxVolumePercent: Int = 80,
-    wakeLockEnabled: Boolean = false,
-    isIgnoringBatteryOptimizations: Boolean = true,
     reducedMotionEnabled: Boolean = false,
-    onToggleHaptics: (Boolean) -> Unit = {},
-    onToggleSfx: (Boolean) -> Unit = {},
-    onSfxVolumeChanged: (Int) -> Unit = {},
-    onToggleWakeLock: (Boolean) -> Unit = {},
-    onRequestIgnoreBatteryOptimizations: () -> Unit = {},
-    onToggleReducedMotion: (Boolean) -> Unit = {},
-    customPlayerName: String = "",
-    onCustomPlayerNameChanged: (String) -> Unit = {},
-    spriteAtlasLoader: SpriteAtlasLoader? = null,
-    uploadPreferences: UploadPreferencesState = UploadPreferencesState(),
-    onUpdateUploadDefaults: (AgentUploadPreset?, Boolean?, UploadNetworkPolicy?) -> Unit = { _, _, _ -> },
-    onToggleUploadResizeImages1568: (Boolean) -> Unit = {},
-    onToggleUploadStripExifAndGps: (Boolean) -> Unit = {},
-    exportPreferences: ExportPreferencesState = ExportPreferencesState(),
-    exportAllowlistFeedback: String? = null,
-    onToggleExportShowHidden: (Boolean) -> Unit = {},
-    onToggleExportAutoRefresh: (Boolean) -> Unit = {},
-    onToggleExportWarnSensitive: (Boolean) -> Unit = {},
-    onToggleExportVerifySha256: (Boolean) -> Unit = {},
-    onToggleExportSavePerAgent: (Boolean) -> Unit = {},
-    onSelectExportNetworkPolicy: (DownloadNetworkPolicy) -> Unit = {},
-    onAddExportAllowlistRoot: (String) -> Unit = {},
-    onRemoveExportAllowlistRoot: (String) -> Unit = {}
+    spriteAtlasLoader: SpriteAtlasLoader? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -226,11 +182,6 @@ fun ConnectionSettingsRoute(
     ConnectionSettingsScreen(
         uiState = uiState,
         spriteBundle = spriteBundle,
-        hapticsEnabled = hapticsEnabled,
-        sfxEnabled = sfxEnabled,
-        sfxVolumePercent = sfxVolumePercent,
-        wakeLockEnabled = wakeLockEnabled,
-        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
         reducedMotionEnabled = reducedMotionEnabled,
         onHostChanged = viewModel::onHostChanged,
         onPortChanged = viewModel::onPortChanged,
@@ -246,15 +197,8 @@ fun ConnectionSettingsRoute(
         onDisconnectClicked = viewModel::onDisconnectClicked,
         onEnterWorld = onEnterWorld,
         onOpenSandbox = onOpenSandbox,
+        onOpenSettingsHub = onOpenSettingsHub,
         onBackToGate = onBackToGate,
-        onToggleHaptics = onToggleHaptics,
-        onToggleSfx = onToggleSfx,
-        onSfxVolumeChanged = onSfxVolumeChanged,
-        onToggleWakeLock = onToggleWakeLock,
-        onRequestIgnoreBatteryOptimizations = onRequestIgnoreBatteryOptimizations,
-        onToggleReducedMotion = onToggleReducedMotion,
-        customPlayerName = customPlayerName,
-        onCustomPlayerNameChanged = onCustomPlayerNameChanged,
         onTrustHostKey = viewModel::onTrustPendingHostKeyAndConnect,
         onDismissHostKeyDialog = viewModel::onDismissHostKeyDialog,
         onResetHostKeyPin = viewModel::onResetHostKeyPinAndDisconnect,
@@ -265,21 +209,7 @@ fun ConnectionSettingsRoute(
         onCaptureSession = viewModel::onCaptureSession,
         onKillSession = viewModel::onKillSession,
         onDismissCapturePreview = viewModel::onDismissCapturePreview,
-        onDismissBanner = viewModel::onClearMessages,
-        uploadPreferences = uploadPreferences,
-        onUpdateUploadDefaults = onUpdateUploadDefaults,
-        onToggleUploadResizeImages1568 = onToggleUploadResizeImages1568,
-        onToggleUploadStripExifAndGps = onToggleUploadStripExifAndGps,
-        exportPreferences = exportPreferences,
-        exportAllowlistFeedback = exportAllowlistFeedback,
-        onToggleExportShowHidden = onToggleExportShowHidden,
-        onToggleExportAutoRefresh = onToggleExportAutoRefresh,
-        onToggleExportWarnSensitive = onToggleExportWarnSensitive,
-        onToggleExportVerifySha256 = onToggleExportVerifySha256,
-        onToggleExportSavePerAgent = onToggleExportSavePerAgent,
-        onSelectExportNetworkPolicy = onSelectExportNetworkPolicy,
-        onAddExportAllowlistRoot = onAddExportAllowlistRoot,
-        onRemoveExportAllowlistRoot = onRemoveExportAllowlistRoot
+        onDismissBanner = viewModel::onClearMessages
     )
 }
 
@@ -311,42 +241,14 @@ fun ConnectionSettingsScreen(
     onDismissBanner: () -> Unit,
     modifier: Modifier = Modifier,
     spriteBundle: WorldSpriteBundle? = null,
-    hapticsEnabled: Boolean = true,
-    sfxEnabled: Boolean = true,
-    sfxVolumePercent: Int = 80,
-    wakeLockEnabled: Boolean = false,
-    isIgnoringBatteryOptimizations: Boolean = true,
     reducedMotionEnabled: Boolean = false,
     onEnterWorld: () -> Unit = {},
     onOpenSandbox: () -> Unit = {},
+    onOpenSettingsHub: () -> Unit = {},
     onBackToGate: () -> Unit = {},
-    onToggleHaptics: (Boolean) -> Unit = {},
-    onToggleSfx: (Boolean) -> Unit = {},
-    onSfxVolumeChanged: (Int) -> Unit = {},
-    onToggleWakeLock: (Boolean) -> Unit = {},
-    onRequestIgnoreBatteryOptimizations: () -> Unit = {},
-    onToggleReducedMotion: (Boolean) -> Unit = {},
-    customPlayerName: String = "",
-    onCustomPlayerNameChanged: (String) -> Unit = {},
-    onRefreshProjectDirectories: () -> Unit = {},
-    uploadPreferences: UploadPreferencesState = UploadPreferencesState(),
-    onUpdateUploadDefaults: (AgentUploadPreset?, Boolean?, UploadNetworkPolicy?) -> Unit = { _, _, _ -> },
-    onToggleUploadResizeImages1568: (Boolean) -> Unit = {},
-    onToggleUploadStripExifAndGps: (Boolean) -> Unit = {},
-    exportPreferences: ExportPreferencesState = ExportPreferencesState(),
-    exportAllowlistFeedback: String? = null,
-    onToggleExportShowHidden: (Boolean) -> Unit = {},
-    onToggleExportAutoRefresh: (Boolean) -> Unit = {},
-    onToggleExportWarnSensitive: (Boolean) -> Unit = {},
-    onToggleExportVerifySha256: (Boolean) -> Unit = {},
-    onToggleExportSavePerAgent: (Boolean) -> Unit = {},
-    onSelectExportNetworkPolicy: (DownloadNetworkPolicy) -> Unit = {},
-    onAddExportAllowlistRoot: (String) -> Unit = {},
-    onRemoveExportAllowlistRoot: (String) -> Unit = {}
+    onRefreshProjectDirectories: () -> Unit = {}
 ) {
     var showImportDialog by remember { mutableStateOf(false) }
-    var showPreferencesDialog by remember { mutableStateOf(false) }
-    var showPlayerNameDialog by remember { mutableStateOf(false) }
     var showTmuxManagerDialog by remember { mutableStateOf(false) }
     var showNewSessionDialog by remember { mutableStateOf(false) }
     var quickCommandTarget by remember { mutableStateOf<String?>(null) }
@@ -423,7 +325,7 @@ fun ConnectionSettingsScreen(
                             connectionState = uiState.connectionState,
                             isBusy = uiState.isBusy,
                             onDisconnectClicked = onDisconnectClicked,
-                            onOpenOptions = { showPreferencesDialog = true }
+                            onOpenOptions = onOpenSettingsHub
                         )
 
                         if (uiState.errorMessage != null || uiState.infoMessage != null) {
@@ -630,73 +532,6 @@ fun ConnectionSettingsScreen(
                 onImportPrivateKey(pem, pass)
             },
             onDismiss = { showImportDialog = false }
-        )
-    }
-
-    val effectivePlayerDisplayName = remember(
-        customPlayerName,
-        uiState.connectionState,
-        uiState.usernameInput,
-        uiState.hostInput
-    ) {
-        val draftHostLabel = uiState.usernameInput.trim()
-            .takeIf { it.isNotEmpty() && uiState.hostInput.isNotBlank() }
-            ?.let { "$it@${uiState.hostInput.trim()}:22" }
-        PlayerNamePolicy.resolveDisplayName(
-            customName = customPlayerName,
-            connectionState = uiState.connectionState,
-            configuredHostLabel = draftHostLabel
-        )
-    }
-
-    if (showPreferencesDialog) {
-        LoginPreferencesDialog(
-            hapticsEnabled = hapticsEnabled,
-            sfxEnabled = sfxEnabled,
-            sfxVolumePercent = sfxVolumePercent,
-            wakeLockEnabled = wakeLockEnabled,
-            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-            reducedMotionEnabled = reducedMotionEnabled,
-            customPlayerName = customPlayerName,
-            effectivePlayerDisplayName = effectivePlayerDisplayName,
-            onToggleHaptics = onToggleHaptics,
-            onToggleSfx = onToggleSfx,
-            onSfxVolumeChanged = onSfxVolumeChanged,
-            onToggleWakeLock = onToggleWakeLock,
-            onRequestIgnoreBatteryOptimizations = onRequestIgnoreBatteryOptimizations,
-            onToggleReducedMotion = onToggleReducedMotion,
-            onEditPlayerName = {
-                showPreferencesDialog = false
-                showPlayerNameDialog = true
-            },
-            onOpenSandbox = {
-                showPreferencesDialog = false
-                onOpenSandbox()
-            },
-            uploadPreferences = uploadPreferences,
-            onUpdateUploadDefaults = onUpdateUploadDefaults,
-            onToggleUploadResizeImages1568 = onToggleUploadResizeImages1568,
-            onToggleUploadStripExifAndGps = onToggleUploadStripExifAndGps,
-            exportPreferences = exportPreferences,
-            exportAllowlistFeedback = exportAllowlistFeedback,
-            onToggleExportShowHidden = onToggleExportShowHidden,
-            onToggleExportAutoRefresh = onToggleExportAutoRefresh,
-            onToggleExportWarnSensitive = onToggleExportWarnSensitive,
-            onToggleExportVerifySha256 = onToggleExportVerifySha256,
-            onToggleExportSavePerAgent = onToggleExportSavePerAgent,
-            onSelectExportNetworkPolicy = onSelectExportNetworkPolicy,
-            onAddExportAllowlistRoot = onAddExportAllowlistRoot,
-            onRemoveExportAllowlistRoot = onRemoveExportAllowlistRoot,
-            onDismiss = { showPreferencesDialog = false }
-        )
-    }
-
-    if (showPlayerNameDialog) {
-        PlayerNameDialog(
-            currentCustomName = customPlayerName,
-            effectiveDisplayName = effectivePlayerDisplayName,
-            onSaveCustomName = onCustomPlayerNameChanged,
-            onDismiss = { showPlayerNameDialog = false }
         )
     }
 
@@ -1208,7 +1043,7 @@ private fun LoginNoticeBanner(
 }
 
 @Composable
-private fun GrowtopiaPixelInputField(
+internal fun GrowtopiaPixelInputField(
     label: String,
     value: String,
     placeholder: String,
@@ -1405,620 +1240,6 @@ private fun SshKeyCompactStrip(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun LoginPreferencesDialog(
-    hapticsEnabled: Boolean,
-    sfxEnabled: Boolean,
-    sfxVolumePercent: Int,
-    wakeLockEnabled: Boolean,
-    isIgnoringBatteryOptimizations: Boolean,
-    reducedMotionEnabled: Boolean,
-    customPlayerName: String,
-    effectivePlayerDisplayName: String,
-    onToggleHaptics: (Boolean) -> Unit,
-    onToggleSfx: (Boolean) -> Unit,
-    onSfxVolumeChanged: (Int) -> Unit,
-    onToggleWakeLock: (Boolean) -> Unit,
-    onRequestIgnoreBatteryOptimizations: () -> Unit,
-    onToggleReducedMotion: (Boolean) -> Unit,
-    onEditPlayerName: () -> Unit,
-    onOpenSandbox: () -> Unit,
-    uploadPreferences: UploadPreferencesState,
-    onUpdateUploadDefaults: (AgentUploadPreset?, Boolean?, UploadNetworkPolicy?) -> Unit,
-    onToggleUploadResizeImages1568: (Boolean) -> Unit,
-    onToggleUploadStripExifAndGps: (Boolean) -> Unit,
-    exportPreferences: ExportPreferencesState,
-    exportAllowlistFeedback: String?,
-    onToggleExportShowHidden: (Boolean) -> Unit,
-    onToggleExportAutoRefresh: (Boolean) -> Unit,
-    onToggleExportWarnSensitive: (Boolean) -> Unit,
-    onToggleExportVerifySha256: (Boolean) -> Unit,
-    onToggleExportSavePerAgent: (Boolean) -> Unit,
-    onSelectExportNetworkPolicy: (DownloadNetworkPolicy) -> Unit,
-    onAddExportAllowlistRoot: (String) -> Unit,
-    onRemoveExportAllowlistRoot: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    var allowlistDraftInput by remember { mutableStateOf("") }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        val panelSfx = rememberPanelSfxHandle()
-        val playSfx = LocalRoxSfx.current
-        GrowtopiaFramePanel(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .widthIn(max = 440.dp)
-                .heightIn(max = 620.dp),
-            containerColor = GrowtopiaPanelBg,
-            bevelColor = GrowtopiaWoodDark,
-            highlightColor = GrowtopiaGoldBorder,
-            borderColor = GrowtopiaOutline,
-            rivetColor = GrowtopiaGoldBorder,
-            contentPadding = PaddingValues(14.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                GrowtopiaOutlinedPixelText(
-                    text = "OPSI PERSISTENCE, UX & UPLOAD",
-                    color = GrowtopiaGoldTrim,
-                    fontSize = 15.sp
-                )
-                GrowtopiaPreferenceToggleRow(
-                    title = "WakeLock CPU (Layar Mati)",
-                    subtitle = "Cegah CPU tidur saat SSH aktif (toggle juga ada di notifikasi; WifiLock selalu aktif)",
-                    checked = wakeLockEnabled,
-                    onCheckedChange = onToggleWakeLock
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(GrowtopiaSlotBg)
-                        .border(1.dp, GrowtopiaPanelHighlight)
-                        .clickable(role = Role.Button) {
-                            playSfx(SfxId.INTERACT)
-                            onRequestIgnoreBatteryOptimizations()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Optimasi Baterai (Mode Termux)",
-                            color = GrowtopiaBubbleWhite,
-                            fontFamily = RoxPixelDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (isIgnoringBatteryOptimizations) {
-                                "Unrestricted • SSH & tunnel tetap hidup di background"
-                            } else {
-                                "Restricted • Ketuk agar Android tidak mematikan app"
-                            },
-                            color = if (isIgnoringBatteryOptimizations) RoxStatusWorking else GrowtopiaGoldTrim,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    GrowtopiaOutlinedPixelText(
-                        text = if (isIgnoringBatteryOptimizations) "OK" else "Atur",
-                        color = if (isIgnoringBatteryOptimizations) GrowtopiaEmeraldOnline else GrowtopiaGoldTrim,
-                        fontSize = 12.sp
-                    )
-                }
-                GrowtopiaPreferenceToggleRow(
-                    title = "Umpan Balik Haptik",
-                    subtitle = "Getar proximity, tombol ekstra terminal & alert agen",
-                    checked = hapticsEnabled,
-                    onCheckedChange = onToggleHaptics
-                )
-                GrowtopiaPreferenceToggleRow(
-                    title = "Efek Suara",
-                    subtitle = "SFX gerakan, interaksi, alert agen & koneksi",
-                    checked = sfxEnabled,
-                    onCheckedChange = onToggleSfx
-                )
-                GrowtopiaPreferenceSliderRow(
-                    title = "Volume Efek Suara",
-                    subtitle = if (sfxEnabled) {
-                        "Level $sfxVolumePercent% (mengikuti volume media perangkat)"
-                    } else {
-                        "Nonaktif (aktifkan Efek Suara di atas)"
-                    },
-                    valuePercent = sfxVolumePercent,
-                    enabled = sfxEnabled,
-                    onValueChange = onSfxVolumeChanged,
-                    onValueChangeFinished = { playSfx(SfxId.INTERACT) }
-                )
-                GrowtopiaPreferenceToggleRow(
-                    title = "Kurangi Animasi",
-                    subtitle = "Nonaktifkan transisi & animasi latar login",
-                    checked = reducedMotionEnabled,
-                    onCheckedChange = onToggleReducedMotion
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .background(GrowtopiaSlotBg)
-                        .border(1.dp, GrowtopiaPanelHighlight)
-                        .clickable(role = Role.Button) {
-                            panelSfx.suppressNextClose = true
-                            onEditPlayerName()
-                        }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Nama Player",
-                            color = GrowtopiaBubbleWhite,
-                            fontFamily = RoxPixelDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (customPlayerName.isBlank()) {
-                                "Otomatis ($effectivePlayerDisplayName)"
-                            } else {
-                                "Kustom: $customPlayerName"
-                            },
-                            color = RoxTextSecondary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    GrowtopiaOutlinedPixelText(
-                        text = "Ubah",
-                        color = GrowtopiaGoldTrim,
-                        fontSize = 12.sp
-                    )
-                }
-
-                GrowtopiaPreferenceToggleRow(
-                    title = "Default Auto-Enter Upload",
-                    subtitle = "Kirim Enter otomatis setelah path masuk (tetap ditahan jika agen SIBUK)",
-                    checked = uploadPreferences.defaultAutoEnter,
-                    onCheckedChange = { enabled -> onUpdateUploadDefaults(null, enabled, null) }
-                )
-
-                GrowtopiaPreferenceToggleRow(
-                    title = "Perkecil Foto (1568 px)",
-                    subtitle = "Default mati; konversi foto ke JPEG sisi terpanjang maks 1568 px",
-                    checked = uploadPreferences.resizeImages1568,
-                    onCheckedChange = onToggleUploadResizeImages1568
-                )
-
-                GrowtopiaPreferenceToggleRow(
-                    title = "Hapus EXIF & GPS Foto",
-                    subtitle = "Default aktif; putar orientasi ke piksel lalu hapus tag kamera & lokasi",
-                    checked = uploadPreferences.stripExifAndGps,
-                    onCheckedChange = onToggleUploadStripExifAndGps
-                )
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(GrowtopiaSlotBg)
-                        .border(1.dp, GrowtopiaPanelHighlight)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Preset Default Chat Upload",
-                        color = GrowtopiaBubbleWhite,
-                        fontFamily = RoxPixelDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val presets = listOf(AgentUploadPreset.PLAIN_PATH, AgentUploadPreset.AT_PATH)
-                        for (preset in presets) {
-                            val selected = uploadPreferences.defaultPreset == preset
-                            GrowtopiaWoodButton(
-                                onClick = { onUpdateUploadDefaults(preset, null, null) },
-                                containerColor = if (selected) GrowtopiaTealDark else GrowtopiaPanelBg,
-                                topHighlightColor = if (selected) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                                bottomShadowColor = GrowtopiaOutline,
-                                rivetColor = if (selected) GrowtopiaEmeraldOnline else null,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                accessibilityLabel = "Set default template ${preset.label}"
-                            ) {
-                                GrowtopiaOutlinedPixelText(
-                                    text = if (preset == AgentUploadPreset.AT_PATH) "@{path}" else "{path}",
-                                    color = if (selected) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
-                    }
-
-                    Text(
-                        text = "Jaringan Upload Latar Belakang",
-                        color = GrowtopiaBubbleWhite,
-                        fontFamily = RoxPixelDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        for (policy in UploadNetworkPolicy.entries) {
-                            val selected = uploadPreferences.networkPolicy == policy
-                            GrowtopiaWoodButton(
-                                onClick = { onUpdateUploadDefaults(null, null, policy) },
-                                containerColor = if (selected) GrowtopiaTealDark else GrowtopiaPanelBg,
-                                topHighlightColor = if (selected) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                                bottomShadowColor = GrowtopiaOutline,
-                                rivetColor = if (selected) GrowtopiaEmeraldOnline else null,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
-                                accessibilityLabel = "Atur jaringan upload ${policy.label}"
-                            ) {
-                                GrowtopiaOutlinedPixelText(
-                                    text = when (policy) {
-                                        UploadNetworkPolicy.ALLOW_CELLULAR -> "Semua"
-                                        UploadNetworkPolicy.WIFI_ONLY_LARGE -> "WiFi >20M"
-                                        UploadNetworkPolicy.WIFI_ONLY_ALL -> "Hanya WiFi"
-                                    },
-                                    color = if (selected) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(GrowtopiaSlotBg)
-                        .border(1.dp, GrowtopiaPanelHighlight)
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "Outbox & Export (Read-Only Allowlist)",
-                        color = GrowtopiaGoldTrim,
-                        fontFamily = RoxPixelDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                    GrowtopiaPreferenceToggleRow(
-                        title = "Tampilkan File Tersembunyi",
-                        subtitle = "Default mati; menyembunyikan dotfile & folder build berat",
-                        checked = exportPreferences.showHiddenFiles,
-                        onCheckedChange = onToggleExportShowHidden
-                    )
-                    GrowtopiaPreferenceToggleRow(
-                        title = "Segarkan Otomatis Outbox (30 dtk)",
-                        subtitle = "Cek mtime lstat saat Outbox terbuka di layar",
-                        checked = exportPreferences.autoRefreshEnabled,
-                        onCheckedChange = onToggleExportAutoRefresh
-                    )
-                    GrowtopiaPreferenceToggleRow(
-                        title = "Peringatan File Sensitif & Berisiko",
-                        subtitle = "Konfirmasi eksplisit sebelum buka .env/key/.apk/.sh",
-                        checked = exportPreferences.warnSensitiveAndRisky,
-                        onCheckedChange = onToggleExportWarnSensitive
-                    )
-                    GrowtopiaPreferenceToggleRow(
-                        title = "Verifikasi SHA-256 Unduhan",
-                        subtitle = "Cocokkan hash server sesudah unduh (timeout 30–300 dtk)",
-                        checked = exportPreferences.verifySha256,
-                        onCheckedChange = onToggleExportVerifySha256
-                    )
-                    GrowtopiaPreferenceToggleRow(
-                        title = "Simpan per Subfolder Agent",
-                        subtitle = "Aktif = Download/roxterm/<agent>/; mati = datar",
-                        checked = exportPreferences.savePerAgentSubfolder,
-                        onCheckedChange = onToggleExportSavePerAgent
-                    )
-                    Text(
-                        text = "Jaringan Unduhan Outbox",
-                        color = GrowtopiaBubbleWhite,
-                        fontFamily = RoxPixelDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 12.sp
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        for (policy in DownloadNetworkPolicy.entries) {
-                            val selected = exportPreferences.networkPolicy == policy
-                            GrowtopiaWoodButton(
-                                onClick = { onSelectExportNetworkPolicy(policy) },
-                                containerColor = if (selected) GrowtopiaTealDark else GrowtopiaPanelBg,
-                                topHighlightColor = if (selected) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                                bottomShadowColor = GrowtopiaOutline,
-                                rivetColor = if (selected) GrowtopiaEmeraldOnline else null,
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),
-                                accessibilityLabel = "Kebijakan jaringan unduhan ${policy.label}"
-                            ) {
-                                GrowtopiaOutlinedPixelText(
-                                    text = when (policy) {
-                                        DownloadNetworkPolicy.CONFIRM_CELLULAR_OVER_100MB -> "Tanya>100M"
-                                        DownloadNetworkPolicy.WIFI_ONLY_OVER_100MB -> "WiFi>100M"
-                                        DownloadNetworkPolicy.WIFI_ONLY_ALL -> "Hanya WiFi"
-                                        DownloadNetworkPolicy.ALLOW_ALL -> "Semua"
-                                    },
-                                    color = if (selected) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                                    fontSize = 9.sp
-                                )
-                            }
-                        }
-                    }
-                    GrowtopiaPixelInputField(
-                        label = "Tambah Folder Proyek Allowlist (di bawah \$HOME)",
-                        value = allowlistDraftInput,
-                        placeholder = "~/RoxTerm",
-                        onValueChange = { allowlistDraftInput = it },
-                        imeAction = ImeAction.Done,
-                        onImeAction = {
-                            if (allowlistDraftInput.isNotBlank()) {
-                                onAddExportAllowlistRoot(allowlistDraftInput)
-                                allowlistDraftInput = ""
-                            }
-                        }
-                    )
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            if (allowlistDraftInput.isNotBlank()) {
-                                onAddExportAllowlistRoot(allowlistDraftInput)
-                                allowlistDraftInput = ""
-                            }
-                        },
-                        enabled = allowlistDraftInput.isNotBlank(),
-                        containerColor = GrowtopiaTealDark,
-                        topHighlightColor = GrowtopiaTealTrim,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = null,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Tambahkan folder proyek ke allowlist Outbox"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "+ Tambah Allowlist Read-Only",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 11.sp
-                        )
-                    }
-                    if (!exportAllowlistFeedback.isNullOrBlank()) {
-                        Text(
-                            text = exportAllowlistFeedback,
-                            color = GrowtopiaGoldTrim,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 10.sp
-                        )
-                    }
-                    for (root in exportPreferences.allowedProjectRoots) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(GrowtopiaPanelBg)
-                                .border(1.dp, GrowtopiaPanelHighlight)
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "$root [RO]",
-                                color = RoxTextPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 10.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            GrowtopiaWoodButton(
-                                onClick = { onRemoveExportAllowlistRoot(root) },
-                                containerColor = GrowtopiaCrimsonDark,
-                                topHighlightColor = GrowtopiaCrimson,
-                                bottomShadowColor = GrowtopiaOutline,
-                                rivetColor = null,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                accessibilityLabel = "Hapus allowlist $root"
-                            ) {
-                                GrowtopiaOutlinedPixelText(
-                                    text = "Hapus",
-                                    color = GrowtopiaBubbleWhite,
-                                    fontSize = 10.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenSandbox()
-                        },
-                        containerColor = GrowtopiaSapphire,
-                        topHighlightColor = GrowtopiaSapphireLight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = null,
-                        modifier = Modifier.weight(1f),
-                        accessibilityLabel = "Buka sandbox animasi sprite"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Sprite Sandbox",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
-                    }
-                    GrowtopiaWoodButton(
-                        onClick = onDismiss,
-                        containerColor = GrowtopiaWoodMid,
-                        topHighlightColor = GrowtopiaWoodLight,
-                        bottomShadowColor = GrowtopiaWoodDark,
-                        rivetColor = GrowtopiaGoldBorder,
-                        modifier = Modifier.weight(1f),
-                        accessibilityLabel = "Tutup opsi"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Tutup",
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GrowtopiaPreferenceToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val playSfx = LocalRoxSfx.current
-    val handleToggle: (Boolean) -> Unit = { next ->
-        onCheckedChange(next)
-        playSfx(if (next) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
-    }
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 48.dp)
-            .background(GrowtopiaSlotBg)
-            .border(1.dp, GrowtopiaPanelHighlight)
-            .clickable(role = Role.Switch) { handleToggle(!checked) }
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                color = GrowtopiaBubbleWhite,
-                fontFamily = RoxPixelDisplayFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                color = RoxTextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-            checked = checked,
-            onCheckedChange = handleToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = GrowtopiaBubbleWhite,
-                checkedTrackColor = RoxStatusWorking
-            )
-        )
-    }
-}
-
-@Composable
-private fun GrowtopiaPreferenceSliderRow(
-    title: String,
-    subtitle: String,
-    valuePercent: Int,
-    enabled: Boolean,
-    onValueChange: (Int) -> Unit,
-    onValueChangeFinished: () -> Unit
-) {
-    val clamped = valuePercent.coerceIn(0, 100)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(GrowtopiaSlotBg)
-            .border(1.dp, GrowtopiaPanelHighlight)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                color = if (enabled) GrowtopiaBubbleWhite else RoxTextSecondary,
-                fontFamily = RoxPixelDisplayFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            GrowtopiaOutlinedPixelText(
-                text = "$clamped%",
-                color = if (enabled) GrowtopiaGoldTrim else RoxTextSecondary,
-                fontSize = 12.sp
-            )
-        }
-        Text(
-            text = subtitle,
-            color = RoxTextSecondary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Slider(
-            value = clamped.toFloat(),
-            onValueChange = { raw -> onValueChange(raw.roundToInt()) },
-            valueRange = 0f..100f,
-            enabled = enabled,
-            onValueChangeFinished = onValueChangeFinished,
-            colors = SliderDefaults.colors(
-                thumbColor = GrowtopiaGoldTrim,
-                activeTrackColor = RoxStatusWorking,
-                inactiveTrackColor = GrowtopiaPanelBevel,
-                disabledThumbColor = RoxTextSecondary,
-                disabledActiveTrackColor = GrowtopiaPanelHighlight,
-                disabledInactiveTrackColor = GrowtopiaPanelBg
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
     }
 }
 

@@ -1,6 +1,5 @@
 package com.roxymayford.roxterm.ui.world.hud
 
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,18 +67,12 @@ import com.roxymayford.roxterm.audio.rememberPanelSfxHandle
 import com.roxymayford.roxterm.domain.model.AgentRosterEntry
 import com.roxymayford.roxterm.domain.model.BotAppearanceRandomizer
 import com.roxymayford.roxterm.domain.model.CharacterSkin
-import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
-import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
 import com.roxymayford.roxterm.domain.model.HostKeyPin
 import com.roxymayford.roxterm.domain.model.PaletteVariant
-import com.roxymayford.roxterm.domain.model.PowerDowngradeReason
 import com.roxymayford.roxterm.domain.model.ProjectDirectory
 import com.roxymayford.roxterm.domain.model.ProjectDirectoryResolver
 import com.roxymayford.roxterm.domain.model.ProjectEnvironmentTag
-import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
-import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
-import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.home.CreateHomeFolderDialog
 import com.roxymayford.roxterm.ui.theme.GrowtopiaAmberAction
 import com.roxymayford.roxterm.ui.theme.GrowtopiaArcanaPurple
@@ -1246,15 +1239,11 @@ private fun ProjectEnvironmentPill(
 
 /**
  * Dialog Ransel / Grid Inventaris Growtopia (`2–3` kolom) untuk menelusuri seluruh agen,
- * memutar skin/palet, mengatur visibilitas di aula, menghidupkan sesi hilang, dan opsi aksesibilitas.
+ * memutar skin/palet, mengatur visibilitas di aula, dan menghidupkan atau menghapus sesi.
  */
 @Composable
 fun AgentRosterDialog(
     entries: List<AgentRosterEntry>,
-    reduceFlashing: Boolean,
-    reduceCameraShake: Boolean,
-    onToggleReduceFlashing: () -> Unit,
-    onToggleReduceCameraShake: () -> Unit,
     onDismiss: () -> Unit,
     onOpenTerminal: (String) -> Unit,
     onCreateNewClicked: () -> Unit,
@@ -1262,19 +1251,7 @@ fun AgentRosterDialog(
     onRemoveEntry: (String) -> Unit,
     onChangeAppearance: (sessionName: String, skin: CharacterSkin?, variant: PaletteVariant?, visible: Boolean?) -> Unit,
     characterIcons: Map<CharacterSkin, ImageBitmap> = emptyMap(),
-    onDeleteAgent: (String) -> Unit = onRemoveEntry,
-    hdShaderLevel: HdShaderLevel = HdShaderLevel.DEFAULT,
-    effectiveHdShaderLevel: HdShaderLevel = hdShaderLevel,
-    powerDowngradeReason: PowerDowngradeReason? = null,
-    onCycleHdShaderLevel: () -> Unit = {},
-    weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
-    cinematicPostFxEnabled: Boolean = true,
-    onCycleWeatherOverrideMode: () -> Unit = {},
-    onToggleCinematicPostFx: () -> Unit = {},
-    seasonOverrideMode: SeasonOverrideMode = SeasonOverrideMode.DEFAULT,
-    activeSeason: WorldSeason = WorldSeason.DEFAULT,
-    seasonRemainingDays: Int = 7,
-    onCycleSeasonOverrideMode: () -> Unit = {}
+    onDeleteAgent: (String) -> Unit = onRemoveEntry
 ) {
     val configuration = LocalConfiguration.current
     val columnCount = GrowtopiaHudLogic.computeResponsiveRosterColumns(configuration.screenWidthDp)
@@ -1288,7 +1265,6 @@ fun AgentRosterDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val panelSfx = rememberPanelSfxHandle()
-        val playSfx = LocalRoxSfx.current
         GrowtopiaFramePanel(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1430,183 +1406,6 @@ fun AgentRosterDialog(
                             onDeleteAgent = { onDeleteAgent(selectedEntry.sessionName) }
                         )
                     }
-                }
-
-                HorizontalDivider(color = GrowtopiaWoodDark)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            playSfx(if (!reduceFlashing) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
-                            onToggleReduceFlashing()
-                        },
-                        containerColor = if (reduceFlashing) GrowtopiaWoodMid else GrowtopiaPanelBevel,
-                        topHighlightColor = if (reduceFlashing) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = if (reduceFlashing) GrowtopiaGoldBorder else null,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        accessibilityLabel = "Ubah mode pengurangan kedipan"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = if (reduceFlashing) "Kedipan: Redup" else "Kedipan: Penuh",
-                            color = if (reduceFlashing) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
-                    }
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            playSfx(if (!reduceCameraShake) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
-                            onToggleReduceCameraShake()
-                        },
-                        containerColor = if (reduceCameraShake) GrowtopiaWoodMid else GrowtopiaPanelBevel,
-                        topHighlightColor = if (reduceCameraShake) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = if (reduceCameraShake) GrowtopiaGoldBorder else null,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        accessibilityLabel = "Ubah mode getaran kamera"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = if (reduceCameraShake) "Getaran: Mati" else "Getaran: Aktif",
-                            color = if (reduceCameraShake) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
-                    }
-                    val shaderNext = hdShaderLevel.next()
-                    val isShaderActive = hdShaderLevel != HdShaderLevel.OFF
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            playSfx(if (shaderNext == HdShaderLevel.OFF) SfxId.TOGGLE_OFF else SfxId.TOGGLE_ON)
-                            onCycleHdShaderLevel()
-                        },
-                        containerColor = when (hdShaderLevel) {
-                            HdShaderLevel.OFF -> GrowtopiaPanelBevel
-                            HdShaderLevel.BALANCED -> GrowtopiaWoodMid
-                            HdShaderLevel.ULTRA -> GrowtopiaArcanaPurple
-                            HdShaderLevel.EXTREME -> GrowtopiaAmberAction
-                            HdShaderLevel.MAX -> GrowtopiaCrimsonDark
-                        },
-                        topHighlightColor = if (isShaderActive) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = if (isShaderActive) GrowtopiaGoldBorder else null,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        accessibilityLabel = "Ubah tingkat HD Shader, saat ini ${hdShaderLevel.displayLabel}"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Shader: ${hdShaderLevel.displayLabel}",
-                            color = if (isShaderActive) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
-                    }
-                    // Tombol Musim tersedia di semua tingkat grafik (Off/Balanced/Ultra/Max).
-                    val rosterSeasonText = if (seasonOverrideMode == SeasonOverrideMode.AUTO) {
-                        "Musim: ${activeSeason.displayLabel} (${seasonRemainingDays}h)"
-                    } else {
-                        "Musim: ${activeSeason.displayLabel}"
-                    }
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            playSfx(SfxId.TOGGLE_ON)
-                            onCycleSeasonOverrideMode()
-                        },
-                        containerColor = when (activeSeason) {
-                            WorldSeason.SPRING -> GrowtopiaEmeraldDeep
-                            WorldSeason.SUMMER -> GrowtopiaAmberAction
-                            WorldSeason.AUTUMN -> GrowtopiaWoodMid
-                            WorldSeason.WINTER -> GrowtopiaSapphire
-                        },
-                        topHighlightColor = GrowtopiaGoldBorder,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = GrowtopiaGoldBorder,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                        accessibilityLabel = "Ubah mode musim, saat ini $rosterSeasonText"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = rosterSeasonText,
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
-                    }
-                    if (hdShaderLevel.isUltraOrHigher || activeSeason == WorldSeason.WINTER) {
-                        val weatherLabel = if (
-                            activeSeason == WorldSeason.WINTER &&
-                            weatherOverrideMode == WeatherOverrideMode.RAIN
-                        ) {
-                            "Badai"
-                        } else {
-                            weatherOverrideMode.displayLabel
-                        }
-                        GrowtopiaWoodButton(
-                            onClick = {
-                                playSfx(SfxId.TOGGLE_ON)
-                                onCycleWeatherOverrideMode()
-                            },
-                            containerColor = GrowtopiaTealDark,
-                            topHighlightColor = GrowtopiaGoldBorder,
-                            bottomShadowColor = GrowtopiaPanelBg,
-                            rivetColor = GrowtopiaGoldBorder,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            accessibilityLabel = "Ubah mode cuaca, saat ini $weatherLabel"
-                        ) {
-                            GrowtopiaOutlinedPixelText(
-                                text = "Cuaca: $weatherLabel",
-                                color = GrowtopiaBubbleWhite,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                    if (hdShaderLevel.isExtremeOrMax) {
-                        val postFxEffective = cinematicPostFxEnabled && !reduceFlashing
-                        GrowtopiaWoodButton(
-                            onClick = {
-                                playSfx(if (!cinematicPostFxEnabled) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
-                                onToggleCinematicPostFx()
-                            },
-                            containerColor = if (postFxEffective) GrowtopiaWoodMid else GrowtopiaPanelBevel,
-                            topHighlightColor = if (postFxEffective) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                            bottomShadowColor = GrowtopiaPanelBg,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                            accessibilityLabel = "Ubah Post-FX sinematik"
-                        ) {
-                            GrowtopiaOutlinedPixelText(
-                                text = if (postFxEffective) "Post-FX: On" else "Post-FX: Off",
-                                color = if (postFxEffective) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-                val needsAndroid13Note = hdShaderLevel.isUltraOrHigher &&
-                    Build.VERSION.SDK_INT < HdShaderFeatureResolver.AGSL_MIN_API_LEVEL
-                val activeDowngradeReason = powerDowngradeReason?.takeIf {
-                    effectiveHdShaderLevel != hdShaderLevel
-                }
-                if (needsAndroid13Note || activeDowngradeReason != null) {
-                    val captionText = buildString {
-                        if (activeDowngradeReason != null) {
-                            append("Shader aktif: ${effectiveHdShaderLevel.displayLabel} (${activeDowngradeReason.shortLabel})")
-                        }
-                        if (needsAndroid13Note) {
-                            if (isNotEmpty()) append(" • ")
-                            append(
-                                if (hdShaderLevel.isExtremeOrMax) {
-                                    "Distorsi UV, HDR bloom & normal map butuh Android 13+"
-                                } else {
-                                    "Shimmer & rim-light butuh Android 13+"
-                                }
-                            )
-                        }
-                    }
-                    Text(
-                        text = captionText,
-                        color = GrowtopiaGoldTrim,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
                 }
 
                 Row(

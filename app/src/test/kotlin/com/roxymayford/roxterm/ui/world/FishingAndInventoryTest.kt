@@ -400,8 +400,8 @@ class FishingAndInventoryTest {
 
         assertEquals(InventoryBarMode.HIDDEN, InventoryBarMode.fromStoredName("HIDDEN"))
         assertEquals(InventoryBarMode.EXPANDED, InventoryBarMode.fromStoredName("EXPANDED"))
-        assertEquals(InventoryBarMode.HOTBAR, InventoryBarMode.fromStoredName("UNKNOWN"))
-        assertEquals(InventoryBarMode.HOTBAR, InventoryBarMode.fromStoredName(null))
+        assertEquals(InventoryBarMode.HIDDEN, InventoryBarMode.fromStoredName("UNKNOWN"))
+        assertEquals(InventoryBarMode.HIDDEN, InventoryBarMode.fromStoredName(null))
     }
 
     @Test

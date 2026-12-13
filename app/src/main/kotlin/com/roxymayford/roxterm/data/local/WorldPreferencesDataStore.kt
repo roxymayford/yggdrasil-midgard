@@ -42,7 +42,10 @@ data class WorldPreferencesSnapshot(
     val weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
     val seasonOverrideMode: SeasonOverrideMode = SeasonOverrideMode.DEFAULT,
     val seasonAnchorEpochMs: Long = 0L,
-    val inventoryState: WorldInventoryState = WorldInventoryState()
+    val inventoryState: WorldInventoryState = WorldInventoryState(),
+    val worldHeaderHiddenByDefault: Boolean = true,
+    val worldInventoryHiddenByDefault: Boolean = true,
+    val settingsLastTab: String = WorldPreferencesDataStore.DEFAULT_SETTINGS_TAB_NAME
 )
 
 /**
@@ -106,7 +109,10 @@ class WorldPreferencesDataStore private constructor(
                     hasFishingRod = hasRod,
                     equippedItemId = equippedId,
                     fishCounts = fishCounts
-                )
+                ),
+                worldHeaderHiddenByDefault = prefs[KEY_WORLD_HEADER_HIDDEN_DEFAULT] ?: true,
+                worldInventoryHiddenByDefault = prefs[KEY_WORLD_INVENTORY_HIDDEN_DEFAULT] ?: true,
+                settingsLastTab = prefs[KEY_SETTINGS_LAST_TAB] ?: DEFAULT_SETTINGS_TAB_NAME
             )
         }
 
@@ -186,11 +192,33 @@ class WorldPreferencesDataStore private constructor(
         }
     }
 
+    /** Menyimpan preferensi apakah header HUD dunia mulai tersembunyi secara default. */
+    suspend fun setWorldHeaderHiddenByDefault(hidden: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_WORLD_HEADER_HIDDEN_DEFAULT] = hidden
+        }
+    }
+
+    /** Menyimpan preferensi apakah kotak Inventory dunia mulai tersembunyi (tab panah ▲) secara default. */
+    suspend fun setWorldInventoryHiddenByDefault(hidden: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_WORLD_INVENTORY_HIDDEN_DEFAULT] = hidden
+        }
+    }
+
+    /** Menyimpan nama tab terakhir yang dibuka pengguna di layar Pengaturan Hub. */
+    suspend fun setSettingsLastTab(tabName: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SETTINGS_LAST_TAB] = tabName
+        }
+    }
+
     override fun close() {
         ownedScope?.cancel()
     }
 
     companion object {
+        const val DEFAULT_SETTINGS_TAB_NAME = "GRAFIK"
         private const val TAG = "WorldPrefsDataStore"
         private const val STORE_FILE_NAME = "roxterm_world_prefs.preferences_pb"
         private val KEY_HD_SHADER_LEVEL = stringPreferencesKey("hd_shader_level")
@@ -204,6 +232,9 @@ class WorldPreferencesDataStore private constructor(
         private val KEY_HAS_FISHING_ROD = booleanPreferencesKey("world_has_fishing_rod")
         private val KEY_EQUIPPED_ITEM_ID = stringPreferencesKey("world_equipped_item_id")
         private val KEY_FISH_INVENTORY = stringPreferencesKey("world_fish_inventory")
+        private val KEY_WORLD_HEADER_HIDDEN_DEFAULT = booleanPreferencesKey("world_header_hidden_default")
+        private val KEY_WORLD_INVENTORY_HIDDEN_DEFAULT = booleanPreferencesKey("world_inventory_hidden_default")
+        private val KEY_SETTINGS_LAST_TAB = stringPreferencesKey("settings_last_tab")
 
         private fun createDataStore(
             produceFile: () -> File,

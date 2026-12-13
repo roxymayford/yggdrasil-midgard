@@ -1,6 +1,5 @@
 package com.roxymayford.roxterm.ui.world.hud
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -60,22 +59,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.roxymayford.roxterm.audio.LocalRoxSfx
 import com.roxymayford.roxterm.audio.PanelSfxEffect
-import com.roxymayford.roxterm.audio.SfxId
 import com.roxymayford.roxterm.audio.rememberPanelSfxHandle
 import com.roxymayford.roxterm.domain.model.AgentStatus
 import com.roxymayford.roxterm.domain.model.ButlerSummary
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
-import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
-import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.PaletteVariant
-import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
-import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
-import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.theme.GrowtopiaAmberAction
-import com.roxymayford.roxterm.ui.theme.GrowtopiaArcanaPurple
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
 import com.roxymayford.roxterm.ui.theme.GrowtopiaCrimson
 import com.roxymayford.roxterm.ui.theme.GrowtopiaCrimsonDark
@@ -88,8 +79,6 @@ import com.roxymayford.roxterm.ui.theme.GrowtopiaOutline
 import com.roxymayford.roxterm.ui.theme.GrowtopiaPanelBevel
 import com.roxymayford.roxterm.ui.theme.GrowtopiaPanelBg
 import com.roxymayford.roxterm.ui.theme.GrowtopiaPanelHighlight
-import com.roxymayford.roxterm.ui.theme.GrowtopiaSapphire
-import com.roxymayford.roxterm.ui.theme.GrowtopiaSapphireLight
 import com.roxymayford.roxterm.ui.theme.GrowtopiaSlotBg
 import com.roxymayford.roxterm.ui.theme.GrowtopiaTealDark
 import com.roxymayford.roxterm.ui.theme.GrowtopiaTealTrim
@@ -816,23 +805,21 @@ private fun GrowtopiaMenuBurgerButton(
 }
 
 /**
- * Pop-up menu kerajaan Growtopia untuk akses cepat ke agen aktif, buat sesi baru,
- * ransel roster, sandbox, pengaturan SSH, serta sembunyi/tampilkan header HUD.
+ * Pop-up menu kerajaan Growtopia yang ringkas untuk akses cepat ke agen aktif, Home (White Door),
+ * pembuatan sesi baru, ransel roster, grid peralatan, halaman Pengaturan Hub, serta login SSH.
  */
 @Composable
 fun GrowtopiaHeaderPopupMenu(
     uiState: WorldUiState,
     isLandscape: Boolean,
     isHeaderHidden: Boolean,
-    onToggleHeaderHidden: () -> Unit,
     onDismiss: () -> Unit,
     onRetryNow: () -> Unit,
     onSelectAgentQuickly: (String) -> Unit,
     onOpenCreateSession: () -> Unit,
     onOpenRoster: () -> Unit,
-    onOpenSandbox: () -> Unit,
+    onOpenSettingsHub: () -> Unit = {},
     onOpenSettings: () -> Unit,
-    onOpenPlayerName: () -> Unit = {},
     onRespawnToHome: () -> Unit = {},
     onOpenSingleUpload: () -> Unit = {},
     activeUploadCount: Int = 0,
@@ -842,11 +829,7 @@ fun GrowtopiaHeaderPopupMenu(
     butlerSummary: ButlerSummary = ButlerSummary(),
     onOpenYggdrasil: () -> Unit = {},
     onOpenOutbox: () -> Unit = {},
-    onOpenHomeDirectory: () -> Unit = {},
-    onCycleHdShaderLevel: () -> Unit = {},
-    onCycleWeatherOverrideMode: () -> Unit = {},
-    onToggleCinematicPostFx: () -> Unit = {},
-    onCycleSeasonOverrideMode: () -> Unit = {}
+    onOpenHomeDirectory: () -> Unit = {}
 ) {
     val connectionBadge = remember(uiState.connectionState, uiState.hasConfiguredProfile) {
         GrowtopiaHudLogic.resolveConnectionBadge(
@@ -868,7 +851,6 @@ fun GrowtopiaHeaderPopupMenu(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         val panelSfx = rememberPanelSfxHandle()
-        val playSfx = LocalRoxSfx.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -884,7 +866,7 @@ fun GrowtopiaHeaderPopupMenu(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(top = popupTopPadding)
-                    .widthIn(min = 248.dp, max = 320.dp)
+                    .widthIn(min = 248.dp, max = 336.dp)
                     .heightIn(max = 520.dp)
                     .clickable(
                         interactionSource = panelInteraction,
@@ -1006,209 +988,49 @@ fun GrowtopiaHeaderPopupMenu(
 
                     HorizontalDivider(color = GrowtopiaWoodDark)
 
-                    // Pintasan 1-ketuk Grafik / HD Shader langsung di Menu Utama Atas.
-                    val shaderLevel = uiState.hdShaderLevel
-                    val effectiveShader = uiState.effectiveHdShaderLevel
-                    val shaderActive = shaderLevel != HdShaderLevel.OFF
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            val nextLevel = shaderLevel.next()
-                            playSfx(if (nextLevel == HdShaderLevel.OFF) SfxId.TOGGLE_OFF else SfxId.TOGGLE_ON)
-                            onCycleHdShaderLevel()
-                        },
-                        containerColor = when (shaderLevel) {
-                            HdShaderLevel.OFF -> GrowtopiaPanelBevel
-                            HdShaderLevel.BALANCED -> GrowtopiaWoodMid
-                            HdShaderLevel.ULTRA -> GrowtopiaArcanaPurple
-                            HdShaderLevel.EXTREME -> GrowtopiaAmberAction
-                            HdShaderLevel.MAX -> GrowtopiaCrimsonDark
-                        },
-                        topHighlightColor = if (shaderActive) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = if (shaderActive) GrowtopiaGoldTrim else null,
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Ubah grafik HD Shader, saat ini ${shaderLevel.displayLabel}"
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Grafik Shader: ${shaderLevel.displayLabel}",
-                            color = if (shaderActive) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    // Tombol Musim (berlaku di SEMUA tingkat grafik: Off/Balanced/Ultra/Max, siklus 1 minggu realtime).
-                    val seasonLabel = if (uiState.seasonOverrideMode == SeasonOverrideMode.AUTO) {
-                        "Musim: ${uiState.activeSeason.displayLabel} (Auto • ${uiState.seasonRemainingDays}h)"
-                    } else {
-                        "Musim: ${uiState.activeSeason.displayLabel} (Kunci)"
-                    }
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            playSfx(SfxId.TOGGLE_ON)
-                            onCycleSeasonOverrideMode()
-                        },
-                        containerColor = when (uiState.activeSeason) {
-                            WorldSeason.SPRING -> GrowtopiaEmeraldDeep
-                            WorldSeason.SUMMER -> GrowtopiaAmberAction
-                            WorldSeason.AUTUMN -> GrowtopiaWoodMid
-                            WorldSeason.WINTER -> GrowtopiaSapphire
-                        },
-                        topHighlightColor = GrowtopiaGoldBorder,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = GrowtopiaGoldTrim,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Ubah mode musim, saat ini $seasonLabel"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = seasonLabel,
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
-                    }
-
-                    // Cuaca aktif di ULTRA/EXTREME/MAX serta saat musim Salju (badai salju instan); Post-FX untuk EXTREME & MAX.
-                    val showWeatherButton = shaderLevel.isUltraOrHigher || uiState.activeSeason == WorldSeason.WINTER
-                    val showPostFxButton = shaderLevel.isExtremeOrMax
-                    if (showWeatherButton || showPostFxButton) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        GrowtopiaWoodButton(
+                            onClick = {
+                                panelSfx.suppressNextClose = true
+                                onRespawnToHome()
+                            },
+                            containerColor = GrowtopiaEmeraldDeep,
+                            topHighlightColor = GrowtopiaEmeraldOnline,
+                            bottomShadowColor = GrowtopiaTealDark,
+                            rivetColor = GrowtopiaGoldTrim,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                            accessibilityLabel = "Teleport pulang ke White Door di pusat Bumi"
                         ) {
-                            if (showWeatherButton) {
-                                val weatherLabel = if (
-                                    uiState.activeSeason == WorldSeason.WINTER &&
-                                    uiState.weatherOverrideMode == WeatherOverrideMode.RAIN
-                                ) {
-                                    "Badai"
-                                } else {
-                                    uiState.weatherOverrideMode.displayLabel
-                                }
-                                GrowtopiaWoodButton(
-                                    onClick = {
-                                        playSfx(SfxId.TOGGLE_ON)
-                                        onCycleWeatherOverrideMode()
-                                    },
-                                    containerColor = GrowtopiaTealDark,
-                                    topHighlightColor = GrowtopiaTealTrim,
-                                    bottomShadowColor = GrowtopiaPanelBg,
-                                    rivetColor = GrowtopiaGoldBorder,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1f),
-                                    accessibilityLabel = "Ubah cuaca dinamis, saat ini $weatherLabel"
-                                ) {
-                                    GrowtopiaOutlinedPixelText(
-                                        text = "Cuaca: $weatherLabel",
-                                        color = GrowtopiaBubbleWhite,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
-                            if (showPostFxButton) {
-                                val postFxActive = uiState.cinematicPostFxEnabled && !uiState.reduceFlashing
-                                GrowtopiaWoodButton(
-                                    onClick = {
-                                        playSfx(if (!uiState.cinematicPostFxEnabled) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
-                                        onToggleCinematicPostFx()
-                                    },
-                                    containerColor = if (postFxActive) GrowtopiaWoodMid else GrowtopiaPanelBevel,
-                                    topHighlightColor = if (postFxActive) GrowtopiaGoldBorder else GrowtopiaPanelHighlight,
-                                    bottomShadowColor = GrowtopiaPanelBg,
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1f),
-                                    accessibilityLabel = "Ubah efek sinematik grain dan chromatic aberration"
-                                ) {
-                                    GrowtopiaOutlinedPixelText(
-                                        text = if (postFxActive) "Post-FX: On" else "Post-FX: Off",
-                                        color = if (postFxActive) GrowtopiaGoldTrim else GrowtopiaBubbleWhite,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                            }
+                            GrowtopiaOutlinedPixelText(
+                                text = "Home",
+                                color = GrowtopiaBubbleWhite,
+                                fontSize = 12.sp
+                            )
                         }
-                    }
 
-                    val menuNeedsAndroid13Note = shaderLevel.isUltraOrHigher &&
-                        Build.VERSION.SDK_INT < HdShaderFeatureResolver.AGSL_MIN_API_LEVEL
-                    val menuDowngradeReason = uiState.powerDowngradeReason?.takeIf { effectiveShader != shaderLevel }
-                    if (menuNeedsAndroid13Note || menuDowngradeReason != null) {
-                        val note = buildString {
-                            if (menuDowngradeReason != null) {
-                                append("Aktif: ${effectiveShader.displayLabel} (${menuDowngradeReason.shortLabel})")
-                            }
-                            if (menuNeedsAndroid13Note) {
-                                if (isNotEmpty()) append(" • ")
-                                append(
-                                    if (shaderLevel.isExtremeOrMax) {
-                                        "Efek ${shaderLevel.displayLabel} GPU butuh Android 13+"
-                                    } else {
-                                        "Shimmer & rim-light butuh Android 13+"
-                                    }
-                                )
-                            }
+                        GrowtopiaWoodButton(
+                            onClick = {
+                                panelSfx.suppressNextClose = true
+                                onOpenCreateSession()
+                            },
+                            containerColor = GrowtopiaAmberAction,
+                            topHighlightColor = GrowtopiaGoldBorder,
+                            bottomShadowColor = GrowtopiaCrimsonDark,
+                            rivetColor = GrowtopiaGoldTrim,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                            accessibilityLabel = "Buat sesi agen baru"
+                        ) {
+                            GrowtopiaOutlinedPixelText(
+                                text = "+ Agen Baru",
+                                color = GrowtopiaBubbleWhite,
+                                fontSize = 12.sp
+                            )
                         }
-                        Text(
-                            text = note,
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                    }
-
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onRespawnToHome()
-                        },
-                        containerColor = GrowtopiaEmeraldDeep,
-                        topHighlightColor = GrowtopiaEmeraldOnline,
-                        bottomShadowColor = GrowtopiaTealDark,
-                        rivetColor = GrowtopiaGoldTrim,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Teleport pulang ke White Door di pusat Bumi"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Home (White Door)",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenHomeDirectory()
-                        },
-                        containerColor = GrowtopiaTealDark,
-                        topHighlightColor = GrowtopiaTealTrim,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Lihat dan buat direktori di folder Home server"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Direktori Home (~)",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenCreateSession()
-                        },
-                        containerColor = GrowtopiaAmberAction,
-                        topHighlightColor = GrowtopiaGoldBorder,
-                        bottomShadowColor = GrowtopiaCrimsonDark,
-                        rivetColor = GrowtopiaGoldTrim,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buat sesi agen baru"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "+ Agen Baru",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 13.sp
-                        )
                     }
 
                     GrowtopiaWoodButton(
@@ -1230,139 +1052,168 @@ fun GrowtopiaHeaderPopupMenu(
                         )
                     }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenSingleUpload()
-                        },
-                        containerColor = GrowtopiaWoodMid,
-                        topHighlightColor = GrowtopiaGoldBorder,
-                        bottomShadowColor = GrowtopiaWoodDark,
-                        rivetColor = if (activeUploadCount > 0) GrowtopiaEmeraldOnline else GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Unggah file ke inbox agent server"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = if (activeUploadCount > 0) {
-                                "Antrean & Riwayat ($activeUploadCount)"
-                            } else {
-                                "Antrean & Riwayat Upload"
-                            },
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 13.sp
-                        )
-                    }
+                    GrowtopiaOutlinedPixelText(
+                        text = "PERALATAN",
+                        color = GrowtopiaGoldBorder,
+                        fontSize = 11.sp
+                    )
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenOutbox()
-                        },
-                        containerColor = GrowtopiaTealDark,
-                        topHighlightColor = GrowtopiaTealTrim,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buka Outbox file hasil kerja agent"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Outbox File Agent",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 13.sp
-                        )
-                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GrowtopiaWoodButton(
+                                onClick = {
+                                    panelSfx.suppressNextClose = true
+                                    onOpenHomeDirectory()
+                                },
+                                containerColor = GrowtopiaTealDark,
+                                topHighlightColor = GrowtopiaTealTrim,
+                                bottomShadowColor = GrowtopiaPanelBg,
+                                rivetColor = GrowtopiaGoldBorder,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                                accessibilityLabel = "Lihat dan buat direktori di folder Home server"
+                            ) {
+                                GrowtopiaOutlinedPixelText(
+                                    text = "Direktori ~",
+                                    color = GrowtopiaBubbleWhite,
+                                    fontSize = 12.sp
+                                )
+                            }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenButler()
-                        },
-                        containerColor = if (butlerSummary.overdueCount > 0) {
-                            GrowtopiaCrimsonDark
-                        } else {
-                            GrowtopiaSlotBg
-                        },
-                        topHighlightColor = if (butlerSummary.overdueCount > 0) {
-                            GrowtopiaCrimson
-                        } else {
-                            GrowtopiaGoldBorder
-                        },
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = if (butlerSummary.overdueCount > 0) GrowtopiaGoldTrim else GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buka papan To-Do dan pengingat Ratatoskr"
-                    ) {
-                        val butlerLabel = when {
-                            butlerSummary.overdueCount > 0 -> "To-Do Ratatoskr (${butlerSummary.overdueCount} telat!)"
-                            butlerSummary.pendingCount > 0 -> "To-Do Ratatoskr (${butlerSummary.pendingCount})"
-                            else -> "To-Do Ratatoskr"
+                            GrowtopiaWoodButton(
+                                onClick = {
+                                    panelSfx.suppressNextClose = true
+                                    onOpenSingleUpload()
+                                },
+                                containerColor = GrowtopiaWoodMid,
+                                topHighlightColor = GrowtopiaGoldBorder,
+                                bottomShadowColor = GrowtopiaWoodDark,
+                                rivetColor = if (activeUploadCount > 0) GrowtopiaEmeraldOnline else GrowtopiaGoldBorder,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                                accessibilityLabel = "Unggah file ke inbox agent server"
+                            ) {
+                                GrowtopiaOutlinedPixelText(
+                                    text = if (activeUploadCount > 0) {
+                                        "Upload ($activeUploadCount)"
+                                    } else {
+                                        "Upload"
+                                    },
+                                    color = GrowtopiaGoldTrim,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
-                        GrowtopiaOutlinedPixelText(
-                            text = butlerLabel,
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 13.sp
-                        )
-                    }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenBrowser()
-                        },
-                        containerColor = GrowtopiaTealDark,
-                        topHighlightColor = GrowtopiaTealTrim,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = if (activeTunnelCount > 0) GrowtopiaEmeraldOnline else GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buka browser localhost lewat SSH tunnel"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = if (activeTunnelCount > 0) {
-                                "Browser Localhost ($activeTunnelCount)"
-                            } else {
-                                "Browser Localhost"
-                            },
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 13.sp
-                        )
-                    }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GrowtopiaWoodButton(
+                                onClick = {
+                                    panelSfx.suppressNextClose = true
+                                    onOpenOutbox()
+                                },
+                                containerColor = GrowtopiaTealDark,
+                                topHighlightColor = GrowtopiaTealTrim,
+                                bottomShadowColor = GrowtopiaPanelBg,
+                                rivetColor = GrowtopiaGoldBorder,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                                accessibilityLabel = "Buka Outbox file hasil kerja agent"
+                            ) {
+                                GrowtopiaOutlinedPixelText(
+                                    text = "Outbox",
+                                    color = GrowtopiaBubbleWhite,
+                                    fontSize = 12.sp
+                                )
+                            }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenYggdrasil()
-                        },
-                        containerColor = GrowtopiaEmeraldDeep,
-                        topHighlightColor = GrowtopiaEmeraldOnline,
-                        bottomShadowColor = GrowtopiaTealDark,
-                        rivetColor = GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buka Pohon Yggdrasil untuk visualisasi repo dan branch Git"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Pohon Yggdrasil (Git)",
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 13.sp
-                        )
-                    }
+                            GrowtopiaWoodButton(
+                                onClick = {
+                                    panelSfx.suppressNextClose = true
+                                    onOpenButler()
+                                },
+                                containerColor = if (butlerSummary.overdueCount > 0) {
+                                    GrowtopiaCrimsonDark
+                                } else {
+                                    GrowtopiaSlotBg
+                                },
+                                topHighlightColor = if (butlerSummary.overdueCount > 0) {
+                                    GrowtopiaCrimson
+                                } else {
+                                    GrowtopiaGoldBorder
+                                },
+                                bottomShadowColor = GrowtopiaPanelBg,
+                                rivetColor = if (butlerSummary.overdueCount > 0) GrowtopiaGoldTrim else GrowtopiaGoldBorder,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                                accessibilityLabel = "Buka papan To-Do dan pengingat Ratatoskr"
+                            ) {
+                                val butlerLabel = when {
+                                    butlerSummary.overdueCount > 0 -> "To-Do (${butlerSummary.overdueCount}!)"
+                                    butlerSummary.pendingCount > 0 -> "To-Do (${butlerSummary.pendingCount})"
+                                    else -> "To-Do"
+                                }
+                                GrowtopiaOutlinedPixelText(
+                                    text = butlerLabel,
+                                    color = GrowtopiaGoldTrim,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenSandbox()
-                        },
-                        containerColor = GrowtopiaSapphire,
-                        topHighlightColor = GrowtopiaSapphireLight,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = null,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Buka sandbox animasi karakter"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Sandbox Sprite",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 13.sp
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GrowtopiaWoodButton(
+                                onClick = {
+                                    panelSfx.suppressNextClose = true
+                                    onOpenBrowser()
+                                },
+                                containerColor = GrowtopiaTealDark,
+                                topHighlightColor = GrowtopiaTealTrim,
+                                bottomShadowColor = GrowtopiaPanelBg,
+                                rivetColor = if (activeTunnelCount > 0) GrowtopiaEmeraldOnline else GrowtopiaGoldBorder,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                                accessibilityLabel = "Buka browser localhost lewat SSH tunnel"
+                            ) {
+                                GrowtopiaOutlinedPixelText(
+                                    text = if (activeTunnelCount > 0) {
+                                        "Browser ($activeTunnelCount)"
+                                    } else {
+                                        "Browser"
+                                    },
+                                    color = GrowtopiaGoldTrim,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            GrowtopiaWoodButton(
+                                onClick = {
+                                    panelSfx.suppressNextClose = true
+                                    onOpenYggdrasil()
+                                },
+                                containerColor = GrowtopiaEmeraldDeep,
+                                topHighlightColor = GrowtopiaEmeraldOnline,
+                                bottomShadowColor = GrowtopiaTealDark,
+                                rivetColor = GrowtopiaGoldBorder,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f),
+                                accessibilityLabel = "Buka Pohon Yggdrasil untuk visualisasi repo dan branch Git"
+                            ) {
+                                GrowtopiaOutlinedPixelText(
+                                    text = "Git",
+                                    color = GrowtopiaGoldTrim,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
                     }
 
                     if (!isConnected && hasConfiguredProfile) {
@@ -1383,84 +1234,51 @@ fun GrowtopiaHeaderPopupMenu(
                         }
                     }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenPlayerName()
-                        },
-                        containerColor = GrowtopiaSlotBg,
-                        topHighlightColor = GrowtopiaArcanaPurple,
-                        bottomShadowColor = GrowtopiaOutline,
-                        rivetColor = GrowtopiaGoldBorder,
+                    HorizontalDivider(color = GrowtopiaWoodDark)
+
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Ubah nama tampilan player, saat ini ${uiState.playerDisplayName}"
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        GrowtopiaWoodButton(
+                            onClick = {
+                                panelSfx.suppressNextClose = true
+                                onOpenSettingsHub()
+                            },
+                            containerColor = GrowtopiaWoodMid,
+                            topHighlightColor = GrowtopiaGoldBorder,
+                            bottomShadowColor = GrowtopiaWoodDark,
+                            rivetColor = GrowtopiaGoldTrim,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                            accessibilityLabel = "Buka halaman Pengaturan bertab"
                         ) {
                             GrowtopiaOutlinedPixelText(
-                                text = "Nama Player",
-                                color = GrowtopiaBubbleWhite,
-                                fontSize = 13.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = uiState.playerDisplayName,
+                                text = "Pengaturan",
                                 color = GrowtopiaGoldTrim,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 124.dp)
+                                fontSize = 12.sp
                             )
                         }
-                    }
 
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            onOpenSettings()
-                        },
-                        containerColor = GrowtopiaWoodMid,
-                        topHighlightColor = GrowtopiaWoodLight,
-                        bottomShadowColor = GrowtopiaWoodDark,
-                        rivetColor = GrowtopiaGoldBorder,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = "Keluar ke halaman login dan pengaturan SSH"
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = "Login / Settings SSH",
-                            color = GrowtopiaGoldTrim,
-                            fontSize = 13.sp
-                        )
-                    }
-
-                    GrowtopiaWoodButton(
-                        onClick = {
-                            panelSfx.suppressNextClose = true
-                            playSfx(if (isHeaderHidden) SfxId.TOGGLE_ON else SfxId.TOGGLE_OFF)
-                            onDismiss()
-                            onToggleHeaderHidden()
-                        },
-                        containerColor = GrowtopiaWoodDark,
-                        topHighlightColor = GrowtopiaWoodMid,
-                        bottomShadowColor = GrowtopiaPanelBg,
-                        rivetColor = null,
-                        modifier = Modifier.fillMaxWidth(),
-                        accessibilityLabel = if (isHeaderHidden) {
-                            "Tampilkan kembali bilah header HUD"
-                        } else {
-                            "Sembunyikan bilah header HUD agar area dunia lebih luas"
+                        GrowtopiaWoodButton(
+                            onClick = {
+                                panelSfx.suppressNextClose = true
+                                onOpenSettings()
+                            },
+                            containerColor = GrowtopiaPanelBevel,
+                            topHighlightColor = GrowtopiaPanelHighlight,
+                            bottomShadowColor = GrowtopiaPanelBg,
+                            rivetColor = null,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f),
+                            accessibilityLabel = "Keluar ke halaman login SSH"
+                        ) {
+                            GrowtopiaOutlinedPixelText(
+                                text = "Login SSH",
+                                color = GrowtopiaBubbleWhite,
+                                fontSize = 12.sp
+                            )
                         }
-                    ) {
-                        GrowtopiaOutlinedPixelText(
-                            text = if (isHeaderHidden) "Tampilkan Header" else "Sembunyikan Header",
-                            color = GrowtopiaBubbleWhite,
-                            fontSize = 12.sp
-                        )
                     }
 
                     GrowtopiaWoodButton(
