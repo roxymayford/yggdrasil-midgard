@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import com.roxymayford.roxterm.core.common.SafeLogger
+import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.TorchAnchor
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
@@ -62,7 +63,9 @@ interface MaxRenderEffectBridge {
         ctx: HdFrameContext,
         worldX: Float,
         worldY: Float,
-        torches: List<TorchAnchor>
+        torches: List<TorchAnchor>,
+        entityZone: WorldZone = ctx.currentZone,
+        overheadShade: Float = 0f
     ): Boolean
 
     fun clearShaderCaches()
@@ -242,7 +245,9 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
         ctx: HdFrameContext,
         worldX: Float,
         worldY: Float,
-        torches: List<TorchAnchor>
+        torches: List<TorchAnchor>,
+        entityZone: WorldZone,
+        overheadShade: Float
     ): Boolean {
         val shader = normalLitShader ?: return false
         if (albedoBitmap.isRecycled || normalBitmap.isRecycled) return false
@@ -269,54 +274,67 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
         shader.setInputShader("iNormal", normalShader)
         shader.setFloatUniform("iFlipNormalX", if (flipX) -1f else 1f)
 
-        // Cahaya ambien & arah Matahari/Bulan berdasarkan zona & waktu (kontras chiaroscuro sinematik).
+        // Cahaya ambien & arah Matahari/Bulan berdasarkan zona aktual entitas + oklusi naungan atas!
+        // Saat karakter melangkah ke bawah platform bilik / kanopi Yggdrasil / dalam Gubuk kayu,
+        // `overheadShade` meredam sinar key light langsung sehingga karakter masuk ke area teduh seperti film!
         val sunCos = cos(ctx.sunAngleRad.toDouble()).toFloat()
         val sunSin = -sin(ctx.sunAngleRad.toDouble()).toFloat()
-        when (ctx.currentZone) {
+        val shadeAtten = (1f - overheadShade.coerceIn(0f, 0.72f) * 0.76f).coerceIn(0.32f, 1f)
+        val ambShadeAtten = (1f - overheadShade.coerceIn(0f, 0.72f) * 0.24f).coerceIn(0.72f, 1f)
+        when (entityZone) {
             WorldZone.HELL -> {
-                shader.setFloatUniform("iAmbientColor", 0.46f, 0.30f, 0.34f)
+                shader.setFloatUniform("iAmbientColor", 0.44f * ambShadeAtten, 0.28f * ambShadeAtten, 0.34f * ambShadeAtten)
                 // Selaras dengan celah cahaya langit Neraka di kiri atas (0.24 viewport).
-                shader.setFloatUniform("iSunDir", -0.55f, -0.68f, 0.48f)
-                shader.setFloatUniform("iSunColor", 0.64f, 0.32f, 0.22f)
+                shader.setFloatUniform("iSunDir", -0.60f, -0.66f, 0.44f)
+                shader.setFloatUniform("iSunColor", 0.66f * shadeAtten, 0.34f * shadeAtten, 0.22f * shadeAtten)
             }
             WorldZone.HEAVEN -> {
-                shader.setFloatUniform("iAmbientColor", 0.62f, 0.64f, 0.74f)
-                // Selaras dengan cahaya suci Surga di kanan atas (0.72 viewport).
-                shader.setFloatUniform("iSunDir", 0.52f, -0.72f, 0.46f)
-                shader.setFloatUniform("iSunColor", 0.60f, 0.56f, 0.44f)
+                shader.setFloatUniform("iAmbientColor", 0.56f * ambShadeAtten, 0.60f * ambShadeAtten, 0.72f * ambShadeAtten)
+                // Selaras 100% dengan sinar suci Surga dari kanan atas -> sisi kiri sprite berbayang rapi!
+                shader.setFloatUniform("iSunDir", 0.64f, -0.68f, 0.36f)
+                shader.setFloatUniform("iSunColor", 0.68f * shadeAtten, 0.64f * shadeAtten, 0.50f * shadeAtten)
             }
             WorldZone.EARTH -> {
                 val night = ctx.nightFactor
-                val amb = 0.58f - night * 0.24f
-                shader.setFloatUniform("iAmbientColor", amb * 0.90f, amb * 0.94f, amb * (1.04f + night * 0.18f))
-                shader.setFloatUniform("iSunDir", sunCos, sunSin.coerceAtMost(-0.22f), 0.52f)
+                val amb = (0.56f - night * 0.24f) * ambShadeAtten
+                shader.setFloatUniform("iAmbientColor", amb * 0.88f, amb * 0.94f, amb * (1.06f + night * 0.18f))
+                val keyX = if (ctx.sunElev > 0.04f) sunCos else -sunCos
+                val keyY = if (ctx.sunElev > 0.04f) sunSin.coerceAtMost(-0.24f) else (-0.42f)
+                shader.setFloatUniform("iSunDir", keyX, keyY, 0.46f)
                 when {
-                    ctx.sunsetFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.72f, 0.42f, 0.22f)
-                    ctx.dawnFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.66f, 0.48f, 0.38f)
-                    night > 0.35f -> shader.setFloatUniform("iSunColor", 0.32f, 0.42f, 0.64f)
-                    else -> shader.setFloatUniform("iSunColor", 0.62f, 0.60f, 0.50f)
+                    ctx.sunsetFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.74f * shadeAtten, 0.44f * shadeAtten, 0.22f * shadeAtten)
+                    ctx.dawnFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.68f * shadeAtten, 0.50f * shadeAtten, 0.38f * shadeAtten)
+                    night > 0.35f -> shader.setFloatUniform("iSunColor", 0.34f * shadeAtten, 0.44f * shadeAtten, 0.68f * shadeAtten)
+                    else -> shader.setFloatUniform("iSunColor", 0.66f * shadeAtten, 0.64f * shadeAtten, 0.52f * shadeAtten)
                 }
             }
         }
 
-        // Cari 2 obor terdekat dalam radius 240px dunia tanpa alokasi objek.
+        // Cari 2 obor AKTIF terdekat dalam radius 240px dunia (mengikuti intensitas siang/malam & zona).
         var t1Idx = -1
         var t1DistSq = 240f * 240f
+        var t1Intensity = 0f
         var t2Idx = -1
         var t2DistSq = 240f * 240f
+        var t2Intensity = 0f
         for (i in torches.indices) {
             val t = torches[i]
+            val tInt = CelestialOrbitMath.torchLightIntensity(t.zone, ctx.sunElev)
+            if (tInt <= 0.08f) continue
             val dx = t.x - worldX
             val dy = (t.y - 10f) - (worldY - 24f)
             val dSq = dx * dx + dy * dy
             if (dSq < t1DistSq) {
                 t2Idx = t1Idx
                 t2DistSq = t1DistSq
+                t2Intensity = t1Intensity
                 t1Idx = i
                 t1DistSq = dSq
+                t1Intensity = tInt
             } else if (dSq < t2DistSq) {
                 t2Idx = i
                 t2DistSq = dSq
+                t2Intensity = tInt
             }
         }
 
@@ -328,9 +346,10 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
             val sy = (t1.y - 10f - ctx.cameraOriginY) * scale
             shader.setFloatUniform("iLight1Pos", sx, sy, 28f * scale)
             if (t1.zone == WorldZone.HEAVEN) {
-                shader.setFloatUniform("iLight1Color", 0.72f, 0.68f, 0.50f)
+                // Lentera Surga hanya aksen hangat lembut agar tidak menghapus chiaroscuro sinar suci!
+                shader.setFloatUniform("iLight1Color", 0.24f, 0.22f, 0.16f)
             } else {
-                shader.setFloatUniform("iLight1Color", 0.85f, 0.48f, 0.20f)
+                shader.setFloatUniform("iLight1Color", 0.82f * t1Intensity, 0.46f * t1Intensity, 0.18f * t1Intensity)
             }
             shader.setFloatUniform("iLight1Radius", lightRadiusPx)
         } else {
@@ -345,9 +364,9 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
             val sy = (t2.y - 10f - ctx.cameraOriginY) * scale
             shader.setFloatUniform("iLight2Pos", sx, sy, 28f * scale)
             if (t2.zone == WorldZone.HEAVEN) {
-                shader.setFloatUniform("iLight2Color", 0.62f, 0.60f, 0.46f)
+                shader.setFloatUniform("iLight2Color", 0.18f, 0.16f, 0.12f)
             } else {
-                shader.setFloatUniform("iLight2Color", 0.72f, 0.40f, 0.16f)
+                shader.setFloatUniform("iLight2Color", 0.68f * t2Intensity, 0.38f * t2Intensity, 0.15f * t2Intensity)
             }
             shader.setFloatUniform("iLight2Radius", lightRadiusPx)
         } else {

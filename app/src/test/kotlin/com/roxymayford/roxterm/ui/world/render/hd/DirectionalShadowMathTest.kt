@@ -13,8 +13,9 @@ import org.junit.jupiter.api.Test
 
 /**
  * Pengujian unit fisika optik [DirectionalShadowMath]: memverifikasi bahwa bayangan selalu
- * memanjang berlawanan terhadap arah sumber cahaya (Matahari, Bulan, Obor, & Hearth Bot),
- * mendukung dual-light di EXTREME/MAX, dan memudar/bergeser halus saat melompat.
+ * memanjang berlawanan terhadap sumber cahaya, 100% konsisten di seluruh zona (Surga selalu ke kiri
+ * mengikuti sinar suci, Bumi siang paralel mengikuti Matahari), mulus tanpa lompatan arah antar-obor,
+ * menempel ketat pada lantai/platform saat *double jump*, serta menghitung oklusi naungan atas.
  */
 class DirectionalShadowMathTest {
 
@@ -95,7 +96,76 @@ class DirectionalShadowMathTest {
     }
 
     @Test
-    fun `local torch on left casts shadow right and torch on right casts shadow left`() {
+    fun `heaven shadows stay consistently to the left even right beside a decorative heaven lantern`() {
+        val out = CastShadowProjection()
+        val noonAngle = CelestialOrbitMath.sunAngleRad(12f * 3_600f)
+        val noonElev = sin(noonAngle.toDouble()).toFloat()
+
+        // Lentera Surga di sebelah KIRI sangat dekat (x = 970 vs caster 1000) TIDAK BOLEH membalikkan
+        // arah bayangan Surga ke kanan karena sinar suci langit Surga datang dari kanan atas!
+        val closeLeftLantern = listOf(TorchAnchor(x = 970f, y = 610f, isBrazier = false, zone = WorldZone.HEAVEN))
+        DirectionalShadowMath.solveProjection(
+            casterX = 1_000f,
+            casterGroundY = 640f,
+            casterHeightWorld = 54f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.HEAVEN,
+            sunAngleRad = noonAngle,
+            sunElev = noonElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = closeLeftLantern,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            allowDualShadow = true,
+            out = out
+        )
+        assertTrue(out.primaryActive)
+        assertTrue(
+            out.primaryCastOffsetX < -20f,
+            "Heaven shadows must remain strictly to the left matching sunbeams, got ${out.primaryCastOffsetX}"
+        )
+        assertFalse(
+            out.secondaryActive,
+            "Decorative Heaven lantern must not create conflicting opposite shadow in Heaven"
+        )
+    }
+
+    @Test
+    fun `earth daytime shadows stay strictly parallel to sun even next to a torch`() {
+        val out = CastShadowProjection()
+        val morningAngle = CelestialOrbitMath.sunAngleRad(8f * 3_600f)
+        val morningElev = sin(morningAngle.toDouble()).toFloat()
+
+        // Obor di sebelah kanan pada pagi cerah TIDAK BOLEH membalik bayangan Matahari pagi (wajib tetap ke kanan).
+        val rightTorch = listOf(TorchAnchor(x = 1_040f, y = 620f, isBrazier = true, zone = WorldZone.EARTH))
+        DirectionalShadowMath.solveProjection(
+            casterX = 1_000f,
+            casterGroundY = 640f,
+            casterHeightWorld = 54f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = morningAngle,
+            sunElev = morningElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = rightTorch,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            allowDualShadow = true,
+            out = out
+        )
+        assertTrue(out.primaryActive)
+        assertTrue(
+            out.primaryCastOffsetX > 15f,
+            "Earth daytime shadows must stay parallel opposite sun, got ${out.primaryCastOffsetX}"
+        )
+    }
+
+    @Test
+    fun `local torch on left casts shadow right and torch on right casts shadow left smoothly at night`() {
         val out = CastShadowProjection()
         val nightAngle = CelestialOrbitMath.sunAngleRad(23f * 3_600f)
         val nightElev = sin(nightAngle.toDouble()).toFloat()
@@ -141,10 +211,44 @@ class DirectionalShadowMathTest {
             out = out
         )
         assertTrue(out.primaryCastOffsetX < -15f, "Torch on right must cast shadow left, got ${out.primaryCastOffsetX}")
+
+        // Verifikasi kontinuitas berjalan di antara dua obor malam (tidak ada lonjakan mendadak > 10 px per 4 px gerak).
+        val pair = listOf(
+            TorchAnchor(x = 920f, y = 620f, isBrazier = false, zone = WorldZone.EARTH),
+            TorchAnchor(x = 1_080f, y = 620f, isBrazier = false, zone = WorldZone.EARTH)
+        )
+        var prevCast = Float.NaN
+        for (stepX in 940..1_060 step 4) {
+            DirectionalShadowMath.solveProjection(
+                casterX = stepX.toFloat(),
+                casterGroundY = 640f,
+                casterHeightWorld = 52f,
+                groundClearanceWorld = 0f,
+                zone = WorldZone.EARTH,
+                sunAngleRad = nightAngle,
+                sunElev = nightElev,
+                rainIntensity = 0f,
+                isWinterSnow = false,
+                torches = pair,
+                hearthLightActive = false,
+                hearthLightX = 0f,
+                hearthLightY = 0f,
+                allowDualShadow = false,
+                out = out
+            )
+            if (!prevCast.isNaN()) {
+                val delta = abs(out.primaryCastOffsetX - prevCast)
+                assertTrue(
+                    delta < 10f,
+                    "Shadow direction jumped discontinuously by $delta px at x=$stepX"
+                )
+            }
+            prevCast = out.primaryCastOffsetX
+        }
     }
 
     @Test
-    fun `dual shadow activates on EXTREME and MAX with opposing lights and jump height softens alpha`() {
+    fun `dual shadow activates on EXTREME and MAX with opposing hell torches and jump height softens alpha`() {
         val groundOut = CastShadowProjection()
         val airOut = CastShadowProjection()
         val nightAngle = CelestialOrbitMath.sunAngleRad(21f * 3_600f)
@@ -203,10 +307,8 @@ class DirectionalShadowMathTest {
     fun `double jump raycast keeps shadow pinned on real ground or booth platform and never lifts into sky`() {
         val world = RealmLayout.build(agentCount = 6)
         val groundY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
-        // Padang terbuka antara Yggdrasil & Sarang NPC (center - 8, 100% langit terbuka tanpa platform melayang).
         val openX = world.spawnX - 256f
 
-        // Lompatan rendah, tinggi, hingga double-jump ekstrem 260 px di udara -> bayangan WAJIB tetap di groundY!
         for (altitude in listOf(0f, 80f, 150f, 220f, 280f)) {
             val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
                 tileMap = world.tileMap,
@@ -222,7 +324,6 @@ class DirectionalShadowMathTest {
             )
         }
 
-        // Saat melompat di atas platform bilik melayang -> bayangan mendarat tepat di atas platform bilik!
         val elevatedBooth = world.booths.first { it.y < groundY - 24f }
         val receiverOverBooth = DirectionalShadowMath.raycastReceiverGroundY(
             tileMap = world.tileMap,
@@ -239,54 +340,50 @@ class DirectionalShadowMathTest {
     }
 
     @Test
-    fun `cinematic backdrop wall shadow projects opposite light source and magnifies near local torch`() {
-        val out = CastShadowProjection()
-        val nightAngle = CelestialOrbitMath.sunAngleRad(22f * 3_600f)
-        val nightElev = sin(nightAngle.toDouble()).toFloat()
+    fun `floating platform bounds clip booth shadows and overhead occlusion darkens shaded zones`() {
+        val world = RealmLayout.build(agentCount = 6)
+        val groundY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+        val heavenBooth = world.booths.first { it.zone == WorldZone.HEAVEN && it.y < groundY - 24f }
+        val bounds = FloatArray(2)
 
-        // Obor dekat di sebelah KIRI karakter -> bayangan dinding 2.5D mengarah ke KANAN (+) dan membesar (> 1.05x).
-        val closeLeftTorch = listOf(TorchAnchor(x = 965f, y = 620f, isBrazier = true, zone = WorldZone.EARTH))
-        DirectionalShadowMath.solveProjection(
-            casterX = 1_000f,
-            casterGroundY = 640f,
-            casterHeightWorld = 54f,
-            groundClearanceWorld = 0f,
-            zone = WorldZone.EARTH,
-            sunAngleRad = nightAngle,
-            sunElev = nightElev,
-            rainIntensity = 0f,
-            isWinterSnow = false,
-            torches = closeLeftTorch,
-            hearthLightActive = false,
-            hearthLightX = 0f,
-            hearthLightY = 0f,
-            allowDualShadow = true,
-            out = out
+        assertTrue(
+            DirectionalShadowMath.findFloatingPlatformBounds(world, heavenBooth.x, heavenBooth.y, bounds),
+            "Elevated booth platform must report horizontal clip bounds"
         )
-        assertTrue(out.wallActive)
-        assertTrue(out.wallOffsetX > 10f, "Left torch must project backdrop wall shadow to right, got ${out.wallOffsetX}")
-        assertTrue(out.wallScale > 1.06f, "Close torch should magnify wall shadow like cinema lighting, got ${out.wallScale}")
+        assertTrue(bounds[0] < heavenBooth.x && bounds[1] > heavenBooth.x)
+        assertFalse(
+            DirectionalShadowMath.findFloatingPlatformBounds(world, world.spawnX, groundY, bounds),
+            "Main ground floor must not be clipped as a floating booth platform"
+        )
 
-        // Obor dekat di sebelah KANAN karakter -> bayangan dinding 2.5D mengarah ke KIRI (-).
-        val closeRightTorch = listOf(TorchAnchor(x = 1_035f, y = 620f, isBrazier = true, zone = WorldZone.EARTH))
-        DirectionalShadowMath.solveProjection(
-            casterX = 1_000f,
-            casterGroundY = 640f,
-            casterHeightWorld = 54f,
-            groundClearanceWorld = 0f,
-            zone = WorldZone.EARTH,
-            sunAngleRad = nightAngle,
-            sunElev = nightElev,
-            rainIntensity = 0f,
-            isWinterSnow = false,
-            torches = closeRightTorch,
-            hearthLightActive = false,
-            hearthLightX = 0f,
-            hearthLightY = 0f,
-            allowDualShadow = true,
-            out = out
+        val noonAngle = CelestialOrbitMath.sunAngleRad(12f * 3_600f)
+        val noonElev = sin(noonAngle.toDouble()).toFloat()
+
+        // Berdiri di dalam Gubuk Kayu Sarang NPC harus menerima oklusi naungan atas (> 0.4).
+        val insideShelterShade = DirectionalShadowMath.computeOverheadOcclusion(
+            worldX = world.nestShelter.centerX,
+            feetWorldY = world.nestShelter.floorY,
+            world = world,
+            sunAngleRad = noonAngle,
+            sunElev = noonElev,
+            isSnowstormActive = false
         )
-        assertTrue(out.wallActive)
-        assertTrue(out.wallOffsetX < -10f, "Right torch must project backdrop wall shadow to left, got ${out.wallOffsetX}")
+        assertTrue(insideShelterShade > 0.40f, "Standing inside wooden shelter must receive shade, got $insideShelterShade")
+
+        // Berdiri tepat di bawah proyeksi bayangan platform bilik Surga (geser ke kiri sesuai sinar suci).
+        val dropH = groundY - heavenBooth.y
+        val projectedBoothX = heavenBooth.x + DirectionalShadowMath.HEAVEN_SUNBEAM_SLOPE_X * dropH * 0.68f
+        val underHeavenBoothShade = DirectionalShadowMath.computeOverheadOcclusion(
+            worldX = projectedBoothX,
+            feetWorldY = groundY,
+            world = world,
+            sunAngleRad = noonAngle,
+            sunElev = noonElev,
+            isSnowstormActive = false
+        )
+        assertTrue(
+            underHeavenBoothShade > 0.30f,
+            "Standing inside a floating Heaven booth's projected ground shadow must receive shade, got $underHeavenBoothShade"
+        )
     }
 }

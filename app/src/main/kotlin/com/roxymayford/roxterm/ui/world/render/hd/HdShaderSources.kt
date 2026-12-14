@@ -388,9 +388,9 @@ object HdShaderSources {
             float3 sunL = normalize(iSunDir);
             float rawSunDot = dot(n, sunL);
             float sunNdotL = clamp(rawSunDot, 0.0, 1.0);
-            float backShadow = smoothstep(0.10, -0.58, rawSunDot);
-            float3 coolShadowTint = mix(float3(1.0, 1.0, 1.0), float3(0.62, 0.66, 0.78), backShadow);
-            float3 lighting = iAmbientColor * coolShadowTint + iSunColor * (0.14 + 0.86 * sunNdotL);
+            float backShadow = smoothstep(0.14, -0.54, rawSunDot);
+            float3 coolShadowTint = mix(float3(1.0, 1.0, 1.0), float3(0.50, 0.54, 0.68), backShadow);
+            float3 lighting = iAmbientColor * coolShadowTint + iSunColor * (0.10 + 0.90 * sunNdotL);
 
             // Titik cahaya dinamis 1 (obor terdekat #1).
             if (iLight1Radius > 1.0) {
@@ -1239,11 +1239,11 @@ object HdShaderSources {
 
             // Oklusi kontak inti tepat di bawah kaki agar karakter terasa benar-benar menapak lantai.
             float contactDist = length(float2(rel.x / max(rx * 0.92, 1.0), rel.y / max(ry * 0.85, 1.0)));
-            float contactCore = (1.0 - smoothstep(0.35, 1.05, contactDist)) * 0.34;
+            float contactCore = (1.0 - smoothstep(0.32, 1.02, contactDist)) * 0.42;
 
             // Redaman alami di sepanjang proyeksi menjauh dari pangkal bayangan.
-            float lengthFalloff = mix(1.0, 0.46, smoothstep(0.10, 1.0, t));
-            float alpha = clamp((mask * lengthFalloff + contactCore) * iAlpha, 0.0, 0.72);
+            float lengthFalloff = mix(1.0, 0.52, smoothstep(0.08, 1.0, t));
+            float alpha = clamp((mask * lengthFalloff + contactCore) * iAlpha, 0.0, 0.76);
             if (alpha <= 0.004) {
                 return half4(0.0);
             }
@@ -1394,50 +1394,6 @@ object HdShaderSources {
             float blendToWater = clamp(waterAlpha / max(waterAlpha + soilAlpha * 0.55, 0.001), 0.0, 1.0);
             float3 outRgb = mix(wetSoilCol, clamp(waterBody, float3(0.0), float3(1.0)), blendToWater);
             return half4(outRgb * outA, outA);
-        }
-    """
-
-    /**
-     * Pass 18 (EXTREME & MAX, API 33+): Berkas Bayangan Volumetrik Diagonal (*Volumetric Shadow Shaft AGSL*).
-     * Menciptakan pita bayangan atmosfer miring bergaya film di belakang Pohon Yggdrasil, atap Gubuk kayu,
-     * blok World Lock, dan di bawah platform bilik melayang — selalu memanjang berlawanan arah cahaya.
-     */
-    const val VOLUMETRIC_SHADOW_SHAFT_AGSL: String = """
-        uniform float4 iTopSpan;
-        uniform float2 iCastShift;
-        uniform float iBottomY;
-        uniform float iAlpha;
-        uniform float iSoftness;
-        uniform float3 iShadowTint;
-
-        half4 main(float2 fragCoord) {
-            float topY = iTopSpan.z;
-            float spanH = max(iBottomY - topY, 1.0);
-            if (fragCoord.y < topY || fragCoord.y > iBottomY) {
-                return half4(0.0);
-            }
-            float t = clamp((fragCoord.y - topY) / spanH, 0.0, 1.0);
-
-            // Lebar dan pergeseran diagonal berkas bayangan sepanjang sinar dari atas (t=0) ke lantai (t=1).
-            float leftEdge = iTopSpan.x + iCastShift.x * t - t * (3.0 + iSoftness * 14.0);
-            float rightEdge = iTopSpan.y + iCastShift.x * t + t * (3.0 + iSoftness * 14.0);
-            float feather = max(4.0, (6.0 + t * 22.0) * (0.45 + iSoftness));
-
-            float inLeft = smoothstep(leftEdge - feather, leftEdge + feather * 0.65, fragCoord.x);
-            float inRight = 1.0 - smoothstep(rightEdge - feather * 0.65, rightEdge + feather, fragCoord.x);
-            float horizMask = inLeft * inRight;
-            if (horizMask <= 0.004) {
-                return half4(0.0);
-            }
-
-            // Lebih pekat tepat di bawah atap/platform (ambient occlusion), lalu melembut turun ke bawah.
-            float topFade = smoothstep(0.0, 0.08, t);
-            float bottomFade = mix(1.0, 0.42, smoothstep(0.15, 1.0, t));
-            float alpha = clamp(horizMask * topFade * bottomFade * iAlpha, 0.0, 0.56);
-            if (alpha <= 0.004) {
-                return half4(0.0);
-            }
-            return half4(iShadowTint * alpha, alpha);
         }
     """
 }

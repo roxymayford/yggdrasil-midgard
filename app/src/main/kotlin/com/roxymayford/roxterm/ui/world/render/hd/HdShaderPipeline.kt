@@ -308,6 +308,23 @@ class HdShaderPipeline(
         )
     }
 
+    /** Menggambar naungan atap kayu fisik secara ketat di dalam ruang interior Gubuk Sarang NPC. */
+    fun drawShelterInteriorShade(
+        drawScope: DrawScope,
+        world: RealmWorld,
+        isSnowstormActive: Boolean,
+        isWinterSnow: Boolean
+    ) {
+        if (!frameContext.features.dynamicCastShadows) return
+        directionalShadowRenderer.drawShelterInteriorShade(
+            drawScope = drawScope,
+            ctx = frameContext,
+            world = world,
+            isSnowstormActive = isSnowstormActive,
+            isWinterSnow = isWinterSnow
+        )
+    }
+
     /** Menggambar genangan air hujan berfisika riak, pantulan planar, & jejak sepatu basah (khusus `EXTREME` & `MAX`). */
     fun drawRainPuddles(
         drawScope: DrawScope,
@@ -350,7 +367,9 @@ class HdShaderPipeline(
         animElapsedMs: Long,
         torches: List<TorchAnchor>,
         squashScaleX: Float = 1f,
-        squashScaleY: Float = 1f
+        squashScaleY: Float = 1f,
+        world: RealmWorld? = null,
+        isSnowstormActive: Boolean = false
     ): Boolean {
         val ctx = frameContext
         if (!ctx.features.normalMapPerPixelLighting) return false
@@ -372,6 +391,19 @@ class HdShaderPipeline(
         val anchorOffsetY = atlas.anchor.y * scale * squashScaleY
         val dstLeft = anchorX - anchorOffsetX
         val dstTop = anchorY - anchorOffsetY
+        val entityZone = world?.zoneBounds?.zoneAtWorldX(worldX) ?: ctx.currentZone
+        val overheadShade = if (world != null && ctx.features.dynamicCastShadows && normalCacheKey != "yggdrasil") {
+            DirectionalShadowMath.computeOverheadOcclusion(
+                worldX = worldX,
+                feetWorldY = worldY,
+                world = world,
+                sunAngleRad = ctx.sunAngleRad,
+                sunElev = ctx.sunElev,
+                isSnowstormActive = isSnowstormActive
+            )
+        } else {
+            0f
+        }
 
         return maxBackend.drawNormalLitSprite(
             drawScope = drawScope,
@@ -389,7 +421,9 @@ class HdShaderPipeline(
             ctx = ctx,
             worldX = worldX,
             worldY = worldY,
-            torches = torches
+            torches = torches,
+            entityZone = entityZone,
+            overheadShade = overheadShade
         )
     }
 

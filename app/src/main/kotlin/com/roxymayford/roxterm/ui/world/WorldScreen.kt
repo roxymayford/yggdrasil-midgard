@@ -2560,7 +2560,9 @@ private fun WorldPlatformerViewport(
                         facingRight = true,
                         animName = yggClip,
                         animElapsedMs = simulation.elapsedMs,
-                        torches = worldLayout.torches
+                        torches = worldLayout.torches,
+                        world = worldLayout,
+                        isSnowstormActive = isSnowstormActiveNow
                     )
                 if (!drewNormalYgg) {
                     CharacterRenderer.drawYggdrasilTreeProp(
@@ -2800,7 +2802,9 @@ private fun WorldPlatformerViewport(
                             facingRight = simulation.playerPose.x >= node.pedestalX,
                             animName = botAnim,
                             animElapsedMs = simulation.elapsedMs,
-                            torches = worldLayout.torches
+                            torches = worldLayout.torches,
+                            world = worldLayout,
+                            isSnowstormActive = isSnowstormActiveNow
                         )
                         if (!drewNormalBot) {
                             CharacterRenderer.drawCharacter(
@@ -2849,7 +2853,9 @@ private fun WorldPlatformerViewport(
                             facingRight = simulation.playerPose.x >= worldLayout.butlerX,
                             animName = butlerAnim,
                             animElapsedMs = simulation.elapsedMs,
-                            torches = worldLayout.torches
+                            torches = worldLayout.torches,
+                            world = worldLayout,
+                            isSnowstormActive = isSnowstormActiveNow
                         )
                     if (!drewNormalButler) {
                         CharacterRenderer.drawCharacter(
@@ -2908,7 +2914,9 @@ private fun WorldPlatformerViewport(
                             facingRight = simulation.playerPose.x >= worldLayout.erebusX,
                             animName = erebusAnim,
                             animElapsedMs = simulation.elapsedMs,
-                            torches = worldLayout.torches
+                            torches = worldLayout.torches,
+                            world = worldLayout,
+                            isSnowstormActive = isSnowstormActiveNow
                         )
                     if (!drewNormalErebus) {
                         CharacterRenderer.drawCharacter(
@@ -2953,7 +2961,9 @@ private fun WorldPlatformerViewport(
                             facingRight = hearthFacingRight,
                             animName = hearthAnim,
                             animElapsedMs = simulation.elapsedMs,
-                            torches = worldLayout.torches
+                            torches = worldLayout.torches,
+                            world = worldLayout,
+                            isSnowstormActive = isSnowstormActiveNow
                         )
                     if (!drewNormalHearth) {
                         CharacterRenderer.drawCharacter(
@@ -3008,7 +3018,9 @@ private fun WorldPlatformerViewport(
                             animElapsedMs = simulation.playerPose.animElapsedMs,
                             torches = worldLayout.torches,
                             squashScaleX = squashX,
-                            squashScaleY = squashY
+                            squashScaleY = squashY,
+                            world = worldLayout,
+                            isSnowstormActive = isSnowstormActiveNow
                         )
                     if (!drewNormalDevil) {
                         CharacterRenderer.drawCharacter(
@@ -3136,11 +3148,19 @@ private fun WorldPlatformerViewport(
                 )
             }
 
-            // Gambar lapisan depan atap sirap kayu & tiang dinding samping gubuk Sarang NPC di depan karakter
-            // agar pemain & seluruh hewan NPC benar-benar berteduh di bawah atap kayu saat badai salju!
+            // Gambar naungan interior atap kayu fisik tepat di dalam gubuk + lapisan depan atap sirap kayu
+            // agar pemain & seluruh hewan NPC benar-benar berteduh di bawah naungan atap kayu!
             if (worldLayout.nestX + 136f >= effectiveCamX &&
                 worldLayout.nestX - 136f <= effectiveCamX + visibleWorldW
             ) {
+                if (hdShaderEnabled) {
+                    hdShaderPipeline.drawShelterInteriorShade(
+                        drawScope = this,
+                        world = worldLayout,
+                        isSnowstormActive = isSnowstormActiveNow,
+                        isWinterSnow = isWinterNow || hasDynamicSnow
+                    )
+                }
                 val shelterRoofAnim = if (isWinterNow || isSnowstormActiveNow) "roof_snow" else "roof_normal"
                 spriteBundle?.npcNestShelterAtlas?.let { shelterAtlas ->
                     CharacterRenderer.drawSanctuaryProp(
