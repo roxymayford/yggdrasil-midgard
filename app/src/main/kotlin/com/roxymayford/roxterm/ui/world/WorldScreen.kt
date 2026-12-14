@@ -2492,13 +2492,18 @@ private fun WorldPlatformerViewport(
             val sunAngleDraw = CelestialOrbitMath.sunAngleRad(currentDaySeconds)
             val sunElevDraw = sin(sunAngleDraw.toDouble()).toFloat()
 
-            // Genangan air hujan reflektif & berfisika riak (khusus EXTREME & MAX saat hujan di Bumi).
+            // Genangan air hujan reflektif, pantulan planar, mahkota cipratan, & jejak sepatu basah (khusus EXTREME & MAX).
             if (hdShaderEnabled) {
                 hdShaderPipeline.drawRainPuddles(
                     drawScope = this,
                     puddles = simulation.rainPuddleController,
                     weather = simulation.weatherController,
-                    world = worldLayout
+                    world = worldLayout,
+                    spriteBundle = spriteBundle,
+                    playerPose = simulation.playerPose,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    elapsedMs = simulation.elapsedMs
                 )
             }
 

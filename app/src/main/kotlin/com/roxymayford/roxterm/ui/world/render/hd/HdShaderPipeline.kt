@@ -308,12 +308,17 @@ class HdShaderPipeline(
         )
     }
 
-    /** Menggambar genangan air hujan berfisika riak & pantulan (khusus `EXTREME` & `MAX`). */
+    /** Menggambar genangan air hujan berfisika riak, pantulan planar, & jejak sepatu basah (khusus `EXTREME` & `MAX`). */
     fun drawRainPuddles(
         drawScope: DrawScope,
         puddles: RainPuddlePhysicsController,
         weather: WorldWeatherController,
-        world: RealmWorld
+        world: RealmWorld,
+        spriteBundle: WorldSpriteBundle?,
+        playerPose: WorldPlayerPose,
+        isHoldingDefaultSwords: Boolean,
+        animalNpcs: List<AmbientAnimalNpc>,
+        elapsedMs: Long
     ) {
         if (!frameContext.features.rainPuddles) return
         rainPuddleRenderer.drawPuddles(
@@ -321,7 +326,12 @@ class HdShaderPipeline(
             ctx = frameContext,
             puddles = puddles,
             weather = weather,
-            world = world
+            world = world,
+            spriteBundle = spriteBundle,
+            playerPose = playerPose,
+            isHoldingDefaultSwords = isHoldingDefaultSwords,
+            animalNpcs = animalNpcs,
+            elapsedMs = elapsedMs
         )
     }
 

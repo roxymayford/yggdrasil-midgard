@@ -1248,38 +1248,52 @@ object HdShaderSources {
     """
 
     /**
-     * Pass 17 (EXTREME & MAX, API 33+): Genangan Air Hujan Interaktif (*Rain Puddle AGSL*).
-     * Merender lensa genangan air tipis di permukaan tanah Bumi lengkap dengan tepi tanah basah gelap,
-     * pantulan warna langit/obor/kilat, serta hingga 3 gelombang riak konsentris berfisika dari tetes hujan & langkah kaki.
+     * Pass 17 (EXTREME & MAX, API 33+): Genangan Air Hujan Interaktif HD (*Refined Rain Puddle AGSL*).
+     * - Bentuk cekungan organik multi-lobus terkuantisasi piksel (*pixel-crisp organic shoreline*) dengan
+     *   cincin tanah lembap (*soilWetness*) yang membasah lebih dulu & mengering lebih lama dari cermin air.
+     * - Bibir cekungan recessed (garis bayangan dalam atas + meniskus kilau tepi) agar tampak menyatu ke tanah.
+     * - 4 gelombang riak interferensi (*wave-packet crest + trough*) yang merefraksi pantulan langit, obor,
+     *   kilat, serta riak kapiler angin secara real-time.
      */
     const val RAIN_PUDDLE_AGSL: String = """
         uniform float4 iRect;
         uniform float iTime;
         uniform float iWaterLevel;
+        uniform float iSoilWetness;
+        uniform float iSeed;
+        uniform float iPixelSize;
+        uniform float iWindPhase;
+        uniform float iWindStrength;
         uniform float iPulseScale;
         uniform float3 iSkyReflectCol;
+        uniform float3 iSkyHorizonCol;
         uniform float3 iTorchReflectCol;
         uniform float iTorchFactor;
         uniform float iLightningFlash;
         uniform float4 iRipple0;
         uniform float4 iRipple1;
         uniform float4 iRipple2;
+        uniform float4 iRipple3;
 
-        float evalPuddleRipple(float2 localPx, float4 rip) {
+        float evalWavePacket(float2 localPx, float4 rip, float px) {
             float strength = rip.w;
             if (strength <= 0.005) {
                 return 0.0;
             }
-            float2 d = float2(localPx.x - rip.x, (localPx.y - rip.y) * 3.1);
+            // Perspektif 2.5D: riak elips pipih secara vertikal.
+            float2 d = float2(localPx.x - rip.x, (localPx.y - rip.y) * 3.6);
             float dist = length(d);
             float ringR = rip.z;
-            float ringW = max(1.6, rip.z * 0.16);
-            float ring = exp(-pow((dist - ringR) / ringW, 2.0));
-            return ring * strength;
+            float delta = dist - ringR;
+            float bandW = max(px * 1.35, ringR * 0.14);
+            float env = exp(-(delta * delta) / max(bandW * bandW * 2.0, 0.25));
+            // Paket gelombang sinus: puncak terang (+) dan palung gelap (-) agar riak saling berinterferensi!
+            float wave = cos((delta / max(bandW * 0.65, 0.5)) * 3.14159);
+            return wave * env * strength;
         }
 
         half4 main(float2 fragCoord) {
-            if (iWaterLevel <= 0.01) {
+            if (iSoilWetness <= 0.01 && iWaterLevel <= 0.01) {
                 return half4(0.0);
             }
             float w = max(iRect.z - iRect.x, 1.0);
@@ -1288,48 +1302,93 @@ object HdShaderSources {
                 fragCoord.y < iRect.y || fragCoord.y > iRect.w) {
                 return half4(0.0);
             }
-            float2 uv = float2((fragCoord.x - iRect.x) / w, (fragCoord.y - iRect.y) / h);
+
+            // Kuantisasi ringan ke grid piksel dunia agar tepi genangan menyatu dengan pixel art.
+            float px = max(iPixelSize, 1.0);
+            float2 snappedLocal = floor((fragCoord - iRect.xy) / px) * px + px * 0.5;
+            float2 uv = float2(snappedLocal.x / w, snappedLocal.y / h);
             float2 centered = (uv - float2(0.5, 0.5)) * 2.0;
 
-            // Bentuk lensa genangan organik sedikit bergelombang di tepi horizontal.
-            float edgeWarp = 0.06 * sin(uv.x * 15.7 + iRect.x * 0.03);
-            float ellipDist = length(float2(centered.x, centered.y * 1.05)) + edgeWarp;
+            // Bentuk genangan organik multi-lobus unik per seed (bukan elips simetris kaku).
+            float lobe1 = 0.075 * sin(uv.x * 9.42 + iSeed * 1.7);
+            float lobe2 = 0.048 * cos(uv.x * 18.84 - iSeed * 2.9);
+            float lobe3 = 0.032 * sin(uv.x * 28.26 + uv.y * 5.0 + iSeed * 4.1);
+            float asymShift = 0.055 * sin(iSeed * 3.3) * centered.x;
+            float yShape = (centered.y - asymShift) * 1.08;
+            float organicDist = length(float2(centered.x, yShape)) + lobe1 + lobe2 + lobe3;
 
-            // Cincin tanah basah gelap di sekeliling genangan.
-            float wetRim = (1.0 - smoothstep(0.84, 1.08, ellipDist)) * smoothstep(0.66, 0.94, ellipDist);
-            float waterMask = 1.0 - smoothstep(0.76, 0.96, ellipDist);
-            if (waterMask <= 0.005 && wetRim <= 0.005) {
+            // 1. Cincin tanah basah/lembap (kapiler lebih lebar daripada cermin air dan mengering belakangan).
+            float soilRadius = mix(0.68, 1.02, clamp(sqrt(max(iSoilWetness, 0.0001)), 0.0, 1.0));
+            float soilMask = 1.0 - smoothstep(soilRadius - 0.16, soilRadius + 0.04, organicDist);
+
+            // 2. Cekungan cermin air membesar secara cekung (r ~ sqrt(waterLevel)) saat hujan turun.
+            float poolFill = clamp((iWaterLevel - 0.06) / 0.94, 0.0, 1.0);
+            float waterRadius = mix(0.28, 0.89, sqrt(max(poolFill, 0.0001)));
+            float waterMask = poolFill > 0.01
+                ? (1.0 - smoothstep(waterRadius - 0.08, waterRadius + 0.02, organicDist))
+                : 0.0;
+
+            if (soilMask <= 0.005 && waterMask <= 0.005) {
                 return half4(0.0);
             }
 
-            float2 localPx = float2(fragCoord.x - iRect.x, fragCoord.y - iRect.y);
-            float ripSum = clamp(
-                evalPuddleRipple(localPx, iRipple0) +
-                evalPuddleRipple(localPx, iRipple1) +
-                evalPuddleRipple(localPx, iRipple2),
-                0.0,
-                1.0
-            );
+            // Tanah basah di tepi & dasar genangan (gelap alami mengikuti tanah/rumput).
+            float3 wetSoilCol = float3(0.05, 0.07, 0.10);
+            float soilAlpha = soilMask * clamp(0.14 + iSoilWetness * 0.28, 0.0, 0.44);
+
+            if (waterMask <= 0.005) {
+                return half4(wetSoilCol * soilAlpha, soilAlpha);
+            }
+
+            // 3. Evaluasi 4 gelombang riak interferensi + riak kapiler angin.
+            float ripVal =
+                evalWavePacket(snappedLocal, iRipple0, px) +
+                evalWavePacket(snappedLocal, iRipple1, px) +
+                evalWavePacket(snappedLocal, iRipple2, px) +
+                evalWavePacket(snappedLocal, iRipple3, px);
+            float ripGradX =
+                evalWavePacket(snappedLocal + float2(px, 0.0), iRipple0, px) -
+                evalWavePacket(snappedLocal - float2(px, 0.0), iRipple0, px) +
+                evalWavePacket(snappedLocal + float2(px, 0.0), iRipple1, px) -
+                evalWavePacket(snappedLocal - float2(px, 0.0), iRipple1, px);
 
             float t = iTime * max(iPulseScale, 0.0);
-            float microShimmer = 0.5 + 0.5 * sin(uv.x * 22.0 + t * 4.2 + ripSum * 4.5);
+            float windShift = iWindPhase * (1.8 + iWindStrength * 2.2) * max(iPulseScale, 0.0);
+            float capillary = sin(uv.x * 26.0 - windShift + uv.y * 9.0) * 0.5 +
+                sin(uv.x * 43.0 + windShift * 0.7 - iSeed) * 0.5;
+            float waveTilt = clamp(ripVal * 0.65 + ripGradX * 0.45 + capillary * (0.08 + iWindStrength * 0.12), -1.0, 1.0);
 
-            // Warna dasar air reflektif: lebih jernih reflektif di tengah, sedikit lebih gelap di tepi.
-            float3 deepCol = iSkyReflectCol * 0.42;
-            float3 surfaceCol = mix(deepCol, iSkyReflectCol, clamp(0.52 + (1.0 - uv.y) * 0.34, 0.0, 1.0));
-            surfaceCol = mix(surfaceCol, iTorchReflectCol, clamp(iTorchFactor * (0.45 + 0.30 * microShimmer), 0.0, 0.72));
-            surfaceCol += float3(0.85, 0.95, 1.0) * (ripSum * 0.48 + iLightningFlash * 0.36);
+            // 4. Kedalaman semu & Fresnel: pinggir lebih transparan ke tanah gelap, tengah memantulkan langit & cakrawala.
+            float edgeDepth = clamp((waterRadius - organicDist) / max(waterRadius, 0.1), 0.0, 1.0);
+            float skyMix = clamp(0.32 + (1.0 - uv.y) * 0.48 + waveTilt * 0.22, 0.0, 1.0);
+            float3 reflectedSky = mix(iSkyReflectCol, iSkyHorizonCol, skyMix);
+            float3 waterBody = mix(wetSoilCol * 1.45, reflectedSky, clamp(0.42 + edgeDepth * 0.48, 0.0, 0.92));
 
-            // Kilau tepi specular tipis di garis atas genangan.
-            float specLine = (1.0 - smoothstep(0.0, 0.30, abs(uv.y - 0.32))) * (1.0 - abs(centered.x) * 0.75);
-            surfaceCol += float3(0.90, 0.97, 1.0) * specLine * (0.14 + 0.14 * microShimmer);
+            // 5. Garis bayangan bibir cekungan atas (recessed lip) + meniskus kilau tipis di tepi air.
+            float topRecess = (1.0 - smoothstep(0.0, 0.28, uv.y)) * (1.0 - smoothstep(0.0, 0.35, edgeDepth));
+            waterBody *= (1.0 - topRecess * 0.36);
 
-            float waterAlpha = waterMask * clamp(0.28 + iWaterLevel * 0.46 + ripSum * 0.16, 0.0, 0.80);
-            float rimAlpha = wetRim * clamp(0.18 + iWaterLevel * 0.24, 0.0, 0.44);
+            float meniscusRing = smoothstep(waterRadius - 0.16, waterRadius - 0.04, organicDist) *
+                (1.0 - smoothstep(waterRadius - 0.04, waterRadius + 0.02, organicDist));
+            float bottomGlint = smoothstep(0.45, 0.92, uv.y) * meniscusRing;
 
-            float3 rimCol = float3(0.06, 0.08, 0.12);
-            float outA = clamp(max(waterAlpha, rimAlpha), 0.0, 0.84);
-            float3 outRgb = mix(rimCol, clamp(surfaceCol, float3(0.0), float3(1.0)), clamp(waterMask / max(waterMask + wetRim, 0.001), 0.0, 1.0));
+            // 6. Pantulan obor bergoyang & kilatan petir pada cermin air.
+            float torchWave = 0.55 + 0.45 * sin(uv.x * 19.0 + t * 4.8 + waveTilt * 4.0);
+            waterBody = mix(
+                waterBody,
+                iTorchReflectCol,
+                clamp(iTorchFactor * (0.38 + 0.34 * torchWave) * edgeDepth, 0.0, 0.76)
+            );
+
+            // Puncak terang riak + palung gelap riak + kilau meniskus + petir.
+            float crestHighlight = clamp(max(ripVal, 0.0) * 0.52 + bottomGlint * 0.34 + max(waveTilt, 0.0) * 0.12, 0.0, 0.72);
+            float troughDarken = clamp(max(-ripVal, 0.0) * 0.26, 0.0, 0.28);
+            waterBody = waterBody * (1.0 - troughDarken) + float3(0.88, 0.96, 1.0) * (crestHighlight + iLightningFlash * 0.42);
+
+            float waterAlpha = waterMask * clamp(0.32 + poolFill * 0.48 + abs(ripVal) * 0.14, 0.0, 0.84);
+            float outA = clamp(max(soilAlpha, waterAlpha), 0.0, 0.86);
+            float blendToWater = clamp(waterAlpha / max(waterAlpha + soilAlpha * 0.55, 0.001), 0.0, 1.0);
+            float3 outRgb = mix(wetSoilCol, clamp(waterBody, float3(0.0), float3(1.0)), blendToWater);
             return half4(outRgb * outA, outA);
         }
     """

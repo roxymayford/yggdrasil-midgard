@@ -5,18 +5,21 @@ import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
 import kotlin.math.abs
 import kotlin.math.exp
+import kotlin.math.sqrt
 
 /**
- * Pengontrol fisika **Genangan Air Hujan (*Rain Puddles*)** bebas-alokasi di jalur 60 Hz,
+ * Pengontrol fisika **Genangan Air Hujan (*Refined Rain Puddles*)** bebas-alokasi di jalur 60 Hz,
  * aktif khusus saat hujan pada opsi grafik `EXTREME` dan `MAX`.
  *
- * Fitur fisika:
- * - Cekungan genangan deterministik hanya terbentuk di permukaan tanah terbuka zona Bumi
- *   (secara fisik menghindari kolam Danau dan ruang terlindung atap kayu Gubuk Sarang NPC).
- * - Akumulasi air perlahan naik mengikuti intensitas hujan dan tetesan hujan yang mendarat di cekungan,
- *   lalu menguap alami ketika hujan reda atau mengering/membeku saat musim Salju.
- * - Gelombang riak konsentris berfisika (`radius(t) = v * t`, redaman eksponensial `exp(-d * t)`)
- *   dipicu oleh tetesan hujan, langkah kaki pemain, pendaratan lompatan, dan langkah NPC roaming.
+ * Fitur fisika nyata:
+ * 1. **Cekungan Cekung 2-Fase (`soilWetness` + `waterLevel`):** tanah lembap membasah lebih dulu di
+ *    cekungan tanah terbuka Bumi (selalu menghindari Danau & ruang dalam Gubuk kayu), lalu cermin air
+ *    melebar secara cekung (`radius ∝ sqrt(waterLevel)`). Ketika hujan berhenti, air menguap menyusut
+ *    ke tengah sementara cincin tanah basah mengering lebih lambat.
+ * 2. **Gelombang Riak Interferensi + Mahkota Cipratan (*Crown Splashes*):** tetesan hujan, langkah kaki,
+ *    dan pendaratan memicu gelombang riak konsentris teredam eksponensial dan mahkota air mikro di titik jatuh.
+ * 3. **Jejak Sepatu Basah (*Trailing Wet Footprints*):** ketika pemain keluar dari genangan air,
+ *    sepatu basah meninggalkan jejak lembap tipis yang perlahan mengering di permukaan tanah.
  */
 class RainPuddlePhysicsController {
 
@@ -24,7 +27,9 @@ class RainPuddlePhysicsController {
     val puddleHalfWidth = FloatArray(MAX_PUDDLES)
     val puddleMaxDepthPx = FloatArray(MAX_PUDDLES)
     val puddleWaterLevel = FloatArray(MAX_PUDDLES)
+    val puddleSoilWetness = FloatArray(MAX_PUDDLES)
     val puddleFillRate = FloatArray(MAX_PUDDLES)
+    val puddleSeed = FloatArray(MAX_PUDDLES)
     var puddleCount: Int = 0
         private set
 
@@ -37,11 +42,31 @@ class RainPuddlePhysicsController {
     val rippleWaveSpeed = FloatArray(MAX_RIPPLES)
     val rippleInitialAmp = FloatArray(MAX_RIPPLES)
 
+    // Ring buffer mahkota cipratan mikro (raindrop crown) tepat di permukaan genangan.
+    val crownActive = BooleanArray(MAX_CROWNS)
+    val crownWorldX = FloatArray(MAX_CROWNS)
+    val crownAgeSec = FloatArray(MAX_CROWNS)
+    val crownMaxAgeSec = FloatArray(MAX_CROWNS)
+    val crownScale = FloatArray(MAX_CROWNS)
+
+    // Ring buffer jejak sepatu basah saat pemain baru melangkah keluar dari genangan air.
+    val wetPrintActive = BooleanArray(MAX_WET_PRINTS)
+    val wetPrintWorldX = FloatArray(MAX_WET_PRINTS)
+    val wetPrintAgeSec = FloatArray(MAX_WET_PRINTS)
+    val wetPrintMaxAgeSec = FloatArray(MAX_WET_PRINTS)
+    val wetPrintStrength = FloatArray(MAX_WET_PRINTS)
+
+    var playerWetBootsSec: Float = 0f
+        private set
+
     private var initializedWorldWidth: Int = -1
     private var initializedCenterTile: Int = -1
     private var rippleCursor: Int = 0
+    private var crownCursor: Int = 0
+    private var wetPrintCursor: Int = 0
     private var playerStepCooldownSec: Float = 0f
     private var npcStepCooldownSec: Float = 0f
+    private var lastWetPrintX: Float = Float.NaN
 
     /** Menginisialisasi cekungan genangan di permukaan terbuka zona Bumi bila peta berubah. */
     fun ensureInitialized(world: RealmWorld) {
@@ -53,24 +78,24 @@ class RainPuddlePhysicsController {
         initializedWorldWidth = width
         initializedCenterTile = center
         puddleCount = 0
-        clearRipples()
+        clearTransientEffects()
 
         val tileSize = RealmLayout.TILE_SIZE.toFloat()
         val earthMinX = (world.zoneBounds.hellEndTileX + 2) * tileSize
         val earthMaxX = (world.zoneBounds.heavenStartTileX - 2) * tileSize
-        val lakeLeft = world.lakeLeftWorldX - 18f
-        val lakeRight = world.lakeRightWorldX + 18f
+        val lakeLeft = world.lakeLeftWorldX - 20f
+        val lakeRight = world.lakeRightWorldX + 20f
         val shelterLeft = world.nestShelter.leftWallX - 8f
         val shelterRight = world.nestShelter.rightWallX + 8f
         val whiteDoorLeft = world.whiteDoorX - 24f
         val whiteDoorRight = world.whiteDoorX + 24f
 
-        // Sebar cekungan genangan alami dengan jarak organik sepanjang dataran Bumi.
-        var cursorX = earthMinX + 36f
+        // Sebar cekungan genangan organik dengan variasi lebar 42..92 px sepanjang dataran Bumi.
+        var cursorX = earthMinX + 34f
         var seed = 0x4F1BBCDC
         while (cursorX < earthMaxX - 36f && puddleCount < MAX_PUDDLES) {
             seed = nextSeed(seed)
-            val halfW = 16f + ((seed and 0xFF) / 255f) * 20f
+            val halfW = 21f + ((seed and 0xFF) / 255f) * 25f
             val left = cursorX - halfW
             val right = cursorX + halfW
 
@@ -81,34 +106,41 @@ class RainPuddlePhysicsController {
                 val idx = puddleCount
                 puddleCenterX[idx] = cursorX
                 puddleHalfWidth[idx] = halfW
-                puddleMaxDepthPx[idx] = 3.0f + (((seed ushr 8) and 0xFF) / 255f) * 2.2f
+                puddleMaxDepthPx[idx] = 2.6f + (((seed ushr 8) and 0xFF) / 255f) * 1.9f
                 puddleWaterLevel[idx] = 0f
-                puddleFillRate[idx] = 0.78f + (((seed ushr 16) and 0xFF) / 255f) * 0.44f
+                puddleSoilWetness[idx] = 0f
+                puddleFillRate[idx] = 0.80f + (((seed ushr 16) and 0xFF) / 255f) * 0.42f
+                puddleSeed[idx] = (((seed ushr 4) and 0x3FF) / 100f) + 0.5f
                 puddleCount = idx + 1
             }
 
             seed = nextSeed(seed)
-            cursorX += 84f + ((seed and 0xFF) / 255f) * 62f
+            cursorX += halfW + 64f + ((seed and 0xFF) / 255f) * 48f
         }
     }
 
     fun clear() {
         for (i in 0 until puddleCount) {
             puddleWaterLevel[i] = 0f
+            puddleSoilWetness[i] = 0f
         }
-        clearRipples()
+        clearTransientEffects()
+    }
+
+    private fun clearTransientEffects() {
+        for (i in 0 until MAX_RIPPLES) rippleActive[i] = false
+        for (i in 0 until MAX_CROWNS) crownActive[i] = false
+        for (i in 0 until MAX_WET_PRINTS) wetPrintActive[i] = false
+        rippleCursor = 0
+        crownCursor = 0
+        wetPrintCursor = 0
         playerStepCooldownSec = 0f
         npcStepCooldownSec = 0f
+        playerWetBootsSec = 0f
+        lastWetPrintX = Float.NaN
     }
 
-    private fun clearRipples() {
-        for (i in 0 until MAX_RIPPLES) {
-            rippleActive[i] = false
-        }
-        rippleCursor = 0
-    }
-
-    /** Memajukan akumulasi, penguapan, dan propagasi gelombang riak genangan satu langkah [dtSec]. */
+    /** Memajukan akumulasi cekung, penguapan, propagasi riak, mahkota cipratan, & jejak sepatu basah. */
     fun step(
         dtSec: Float,
         world: RealmWorld,
@@ -118,67 +150,110 @@ class RainPuddlePhysicsController {
     ) {
         if (dtSec <= 0f) return
         ensureInitialized(world)
+        val clampedDt = dtSec.coerceAtMost(0.1f)
 
         if (playerStepCooldownSec > 0f) {
-            playerStepCooldownSec = (playerStepCooldownSec - dtSec).coerceAtLeast(0f)
+            playerStepCooldownSec = (playerStepCooldownSec - clampedDt).coerceAtLeast(0f)
         }
         if (npcStepCooldownSec > 0f) {
-            npcStepCooldownSec = (npcStepCooldownSec - dtSec).coerceAtLeast(0f)
+            npcStepCooldownSec = (npcStepCooldownSec - clampedDt).coerceAtLeast(0f)
+        }
+        if (playerWetBootsSec > 0f) {
+            playerWetBootsSec = (playerWetBootsSec - clampedDt).coerceAtLeast(0f)
         }
 
         val canHoldLiquid = enabled && activeSeason != WorldSeason.WINTER
         val clampedRain = if (canHoldLiquid) rainIntensity.coerceIn(0f, 1f) else 0f
 
         for (i in 0 until puddleCount) {
-            val current = puddleWaterLevel[i]
-            val next = if (!canHoldLiquid) {
-                (current - FAST_CLEAR_RATE_PER_SEC * dtSec).coerceAtLeast(0f)
+            val curWater = puddleWaterLevel[i]
+            val curSoil = puddleSoilWetness[i]
+            if (!canHoldLiquid) {
+                puddleWaterLevel[i] = (curWater - FAST_CLEAR_RATE_PER_SEC * clampedDt).coerceAtLeast(0f)
+                puddleSoilWetness[i] = (curSoil - FAST_CLEAR_RATE_PER_SEC * 0.85f * clampedDt).coerceAtLeast(0f)
             } else if (clampedRain > 0.04f) {
-                // Genangan terisi cepat saat hujan deras, target penuh saat rainIntensity >= 0.45.
-                val targetLevel = ((clampedRain - 0.04f) / 0.50f).coerceIn(0.22f, 1f)
-                val rate = (FILL_RATE_PER_SEC * clampedRain * puddleFillRate[i])
-                if (current < targetLevel) {
-                    (current + rate * dtSec).coerceAtMost(targetLevel)
+                // Fase 1: tanah lembap membasah lebih cepat sebelum cermin air penuh.
+                val targetSoil = ((clampedRain - 0.02f) / 0.35f).coerceIn(0.32f, 1f)
+                val nextSoil = if (curSoil < targetSoil) {
+                    (curSoil + SOIL_WET_RATE_PER_SEC * clampedRain * puddleFillRate[i] * clampedDt)
+                        .coerceAtMost(targetSoil)
                 } else {
-                    (current - EVAPORATE_RATE_PER_SEC * 0.35f * dtSec).coerceAtLeast(targetLevel)
+                    curSoil
+                }
+                puddleSoilWetness[i] = nextSoil
+
+                // Fase 2: cermin air terisi setelah tanah mulai jenuh lembap.
+                val targetWater = ((clampedRain - 0.04f) / 0.48f).coerceIn(0.24f, 1f)
+                val poolRate = FILL_RATE_PER_SEC * clampedRain * puddleFillRate[i] * (0.45f + 0.55f * nextSoil)
+                puddleWaterLevel[i] = if (curWater < targetWater) {
+                    (curWater + poolRate * clampedDt).coerceAtMost(targetWater)
+                } else {
+                    (curWater - EVAPORATE_RATE_PER_SEC * 0.30f * clampedDt).coerceAtLeast(targetWater)
                 }
             } else {
-                // Menguap perlahan setelah hujan reda agar genangan tetap terasa hidup sejenak.
-                (current - EVAPORATE_RATE_PER_SEC * dtSec).coerceAtLeast(0f)
+                // Air menguap menyusut lebih dulu; cincin tanah lembap bertahan sedikit lebih lama!
+                val nextWater = (curWater - EVAPORATE_RATE_PER_SEC * clampedDt).coerceAtLeast(0f)
+                puddleWaterLevel[i] = nextWater
+                val soilFloor = (nextWater * 1.15f).coerceAtMost(1f)
+                val nextSoil = (curSoil - SOIL_DRY_RATE_PER_SEC * clampedDt).coerceAtLeast(soilFloor)
+                puddleSoilWetness[i] = nextSoil
             }
-            puddleWaterLevel[i] = next
         }
 
         // Perbarui propagasi & redaman eksponensial seluruh riak aktif.
         for (i in 0 until MAX_RIPPLES) {
             if (!rippleActive[i]) continue
-            val nextAge = rippleAgeSec[i] + dtSec
+            val nextAge = rippleAgeSec[i] + clampedDt
             val pIdx = ripplePuddleIdx[i]
-            if (nextAge >= rippleMaxAgeSec[i] || pIdx !in 0 until puddleCount || puddleWaterLevel[pIdx] <= 0.04f) {
+            if (nextAge >= rippleMaxAgeSec[i] || pIdx !in 0 until puddleCount || puddleWaterLevel[pIdx] <= 0.05f) {
                 rippleActive[i] = false
             } else {
                 rippleAgeSec[i] = nextAge
+            }
+        }
+
+        // Perbarui mahkota cipratan mikro tetes hujan di permukaan genangan.
+        for (i in 0 until MAX_CROWNS) {
+            if (!crownActive[i]) continue
+            val nextAge = crownAgeSec[i] + clampedDt
+            if (nextAge >= crownMaxAgeSec[i]) {
+                crownActive[i] = false
+            } else {
+                crownAgeSec[i] = nextAge
+            }
+        }
+
+        // Perbarui pengeringan jejak sepatu basah di tanah.
+        for (i in 0 until MAX_WET_PRINTS) {
+            if (!wetPrintActive[i]) continue
+            val nextAge = wetPrintAgeSec[i] + clampedDt
+            if (nextAge >= wetPrintMaxAgeSec[i]) {
+                wetPrintActive[i] = false
+            } else {
+                wetPrintAgeSec[i] = nextAge
             }
         }
     }
 
     /** Dipanggil saat tetesan hujan jatuh ke permukaan tanah Bumi di [worldX]. */
     fun onRaindropImpact(worldX: Float) {
-        val idx = findPuddleAt(worldX, minWaterLevel = 0.12f)
+        val idx = findPuddleAt(worldX, minWaterLevel = 0.10f)
         if (idx < 0) return
-        // Tetesan langsung menambah sedikit volume air lokal & memicu riak konsentris kecil.
-        puddleWaterLevel[idx] = (puddleWaterLevel[idx] + 0.012f).coerceAtMost(1f)
+        puddleWaterLevel[idx] = (puddleWaterLevel[idx] + 0.014f).coerceAtMost(1f)
+        puddleSoilWetness[idx] = (puddleSoilWetness[idx] + 0.020f).coerceAtMost(1f)
         spawnRipple(
             puddleIdx = idx,
             worldX = worldX,
-            waveSpeed = 24f,
-            maxAgeSec = 0.58f,
-            initialAmp = 0.58f
+            waveSpeed = 23f,
+            maxAgeSec = 0.62f,
+            initialAmp = 0.62f
         )
+        spawnCrown(worldX = worldX, scale = 0.85f)
     }
 
     /**
-     * Evaluasi interaksi langkah kaki di atas genangan; mengembalikan `true` bila cipratan air perlu dipancarkan.
+     * Evaluasi interaksi langkah kaki di atas genangan (dan jejak sepatu basah saat melangkah keluar).
+     * Mengembalikan `true` bila cipratan air genangan perlu dipancarkan.
      */
     fun onEntityFootstep(
         worldX: Float,
@@ -189,10 +264,24 @@ class RainPuddlePhysicsController {
     ): Boolean {
         if (abs(worldY - groundSurfaceWorldY) > 6f) return false
         if (moveSpeedAbs < 24f) return false
-        val idx = findPuddleAt(worldX, minWaterLevel = 0.18f)
-        if (idx < 0) return false
+        val idx = findPuddleAt(worldX, minWaterLevel = 0.16f)
+
+        if (idx < 0) {
+            // Bila pemain baru keluar dari genangan dengan sepatu masih basah, tinggalkan jejak lembap tipis!
+            if (isPlayer && playerWetBootsSec > 0.15f) {
+                val movedEnough = lastWetPrintX.isNaN() || abs(worldX - lastWetPrintX) >= WET_PRINT_SPACING_WORLD
+                if (movedEnough) {
+                    val strength = (playerWetBootsSec / MAX_WET_BOOTS_SEC).coerceIn(0.18f, 0.85f)
+                    spawnWetPrint(worldX = worldX, strength = strength)
+                    lastWetPrintX = worldX
+                }
+            }
+            return false
+        }
 
         if (isPlayer) {
+            playerWetBootsSec = MAX_WET_BOOTS_SEC
+            lastWetPrintX = worldX
             if (playerStepCooldownSec > 0f) return false
             playerStepCooldownSec = PLAYER_STEP_RIPPLE_COOLDOWN_SEC
         } else {
@@ -200,14 +289,15 @@ class RainPuddlePhysicsController {
             npcStepCooldownSec = NPC_STEP_RIPPLE_COOLDOWN_SEC
         }
 
-        val speedNorm = (moveSpeedAbs / 160f).coerceIn(0.35f, 1.15f)
+        val speedNorm = (moveSpeedAbs / 160f).coerceIn(0.35f, 1.18f)
         spawnRipple(
             puddleIdx = idx,
             worldX = worldX,
-            waveSpeed = if (isPlayer) 32f * speedNorm else 26f * speedNorm,
-            maxAgeSec = if (isPlayer) 0.72f else 0.56f,
-            initialAmp = if (isPlayer) (0.72f * speedNorm).coerceAtMost(1f) else 0.48f
+            waveSpeed = if (isPlayer) 34f * speedNorm else 26f * speedNorm,
+            maxAgeSec = if (isPlayer) 0.78f else 0.58f,
+            initialAmp = if (isPlayer) (0.76f * speedNorm).coerceAtMost(1f) else 0.50f
         )
+        spawnCrown(worldX = worldX, scale = if (isPlayer) 1.05f * speedNorm else 0.72f)
         return true
     }
 
@@ -221,17 +311,27 @@ class RainPuddlePhysicsController {
         impactSpeed: Float
     ): Float {
         if (abs(worldY - groundSurfaceWorldY) > 8f) return 0f
-        val idx = findPuddleAt(worldX, minWaterLevel = 0.14f)
+        val idx = findPuddleAt(worldX, minWaterLevel = 0.12f)
         if (idx < 0) return 0f
+        playerWetBootsSec = MAX_WET_BOOTS_SEC
+        lastWetPrintX = worldX
         val intensity = (impactSpeed / 360f).coerceIn(0.35f, 1f)
         spawnRipple(
             puddleIdx = idx,
             worldX = worldX,
-            waveSpeed = 36f + intensity * 16f,
-            maxAgeSec = 0.78f + intensity * 0.24f,
-            initialAmp = (0.75f + intensity * 0.25f).coerceAtMost(1f)
+            waveSpeed = 38f + intensity * 18f,
+            maxAgeSec = 0.84f + intensity * 0.24f,
+            initialAmp = (0.80f + intensity * 0.20f).coerceAtMost(1f)
         )
+        spawnCrown(worldX = worldX, scale = 1.25f + intensity * 0.65f)
         return intensity * puddleWaterLevel[idx]
+    }
+
+    /** Lebar setengah cermin air aktual mengikuti hukum cekungan cekung (`∝ sqrt(waterLevel)`). */
+    fun effectiveWaterHalfWidth(puddleIdx: Int): Float {
+        val level = puddleWaterLevel[puddleIdx].coerceIn(0f, 1f)
+        val fillFrac = ((level - 0.06f) / 0.94f).coerceIn(0f, 1f)
+        return puddleHalfWidth[puddleIdx] * (0.30f + 0.62f * sqrt(fillFrac.toDouble()).toFloat())
     }
 
     /** Mengembalikan indeks genangan yang mencakup [worldX] dengan tinggi air `>= minWaterLevel`, atau `-1`. */
@@ -239,8 +339,7 @@ class RainPuddlePhysicsController {
         for (i in 0 until puddleCount) {
             val level = puddleWaterLevel[i]
             if (level < minWaterLevel) continue
-            val effectiveHalfW = puddleHalfWidth[i] * (0.45f + 0.55f * level)
-            if (abs(worldX - puddleCenterX[i]) <= effectiveHalfW) {
+            if (abs(worldX - puddleCenterX[i]) <= effectiveWaterHalfWidth(i)) {
                 return i
             }
         }
@@ -256,13 +355,16 @@ class RainPuddlePhysicsController {
         val age = rippleAgeSec[rippleIdx]
         val maxAge = rippleMaxAgeSec[rippleIdx].coerceAtLeast(0.05f)
         val norm = (age / maxAge).coerceIn(0f, 1f)
-        val damp = exp((-norm * 2.6f).toDouble()).toFloat()
+        val damp = exp((-norm * 2.4f).toDouble()).toFloat()
         return (rippleInitialAmp[rippleIdx] * damp * (1f - norm)).coerceIn(0f, 1f)
     }
 
     fun hasVisiblePuddles(): Boolean {
         for (i in 0 until puddleCount) {
-            if (puddleWaterLevel[i] > 0.03f) return true
+            if (puddleWaterLevel[i] > 0.02f || puddleSoilWetness[i] > 0.03f) return true
+        }
+        for (i in 0 until MAX_WET_PRINTS) {
+            if (wetPrintActive[i]) return true
         }
         return false
     }
@@ -275,10 +377,26 @@ class RainPuddlePhysicsController {
         return count
     }
 
+    fun activeWetPrintCount(): Int {
+        var count = 0
+        for (i in 0 until MAX_WET_PRINTS) {
+            if (wetPrintActive[i]) count++
+        }
+        return count
+    }
+
     fun maxWaterLevel(): Float {
         var maxVal = 0f
         for (i in 0 until puddleCount) {
             if (puddleWaterLevel[i] > maxVal) maxVal = puddleWaterLevel[i]
+        }
+        return maxVal
+    }
+
+    fun maxSoilWetness(): Float {
+        var maxVal = 0f
+        for (i in 0 until puddleCount) {
+            if (puddleSoilWetness[i] > maxVal) maxVal = puddleSoilWetness[i]
         }
         return maxVal
     }
@@ -301,6 +419,26 @@ class RainPuddlePhysicsController {
         rippleInitialAmp[slot] = initialAmp.coerceIn(0.1f, 1f)
     }
 
+    private fun spawnCrown(worldX: Float, scale: Float) {
+        val slot = crownCursor
+        crownCursor = (crownCursor + 1) % MAX_CROWNS
+        crownActive[slot] = true
+        crownWorldX[slot] = worldX
+        crownAgeSec[slot] = 0f
+        crownMaxAgeSec[slot] = 0.22f
+        crownScale[slot] = scale.coerceIn(0.5f, 2.0f)
+    }
+
+    private fun spawnWetPrint(worldX: Float, strength: Float) {
+        val slot = wetPrintCursor
+        wetPrintCursor = (wetPrintCursor + 1) % MAX_WET_PRINTS
+        wetPrintActive[slot] = true
+        wetPrintWorldX[slot] = worldX
+        wetPrintAgeSec[slot] = 0f
+        wetPrintMaxAgeSec[slot] = WET_PRINT_LIFETIME_SEC
+        wetPrintStrength[slot] = strength
+    }
+
     private fun nextSeed(state: Int): Int {
         var s = state
         s = s xor (s shl 13)
@@ -310,12 +448,19 @@ class RainPuddlePhysicsController {
     }
 
     companion object {
-        const val MAX_PUDDLES = 16
-        const val MAX_RIPPLES = 32
-        private const val FILL_RATE_PER_SEC = 0.14f
-        private const val EVAPORATE_RATE_PER_SEC = 0.045f
+        const val MAX_PUDDLES = 20
+        const val MAX_RIPPLES = 40
+        const val MAX_CROWNS = 24
+        const val MAX_WET_PRINTS = 16
+        private const val SOIL_WET_RATE_PER_SEC = 0.24f
+        private const val SOIL_DRY_RATE_PER_SEC = 0.026f
+        private const val FILL_RATE_PER_SEC = 0.15f
+        private const val EVAPORATE_RATE_PER_SEC = 0.048f
         private const val FAST_CLEAR_RATE_PER_SEC = 0.45f
-        private const val PLAYER_STEP_RIPPLE_COOLDOWN_SEC = 0.16f
-        private const val NPC_STEP_RIPPLE_COOLDOWN_SEC = 0.28f
+        private const val PLAYER_STEP_RIPPLE_COOLDOWN_SEC = 0.15f
+        private const val NPC_STEP_RIPPLE_COOLDOWN_SEC = 0.26f
+        private const val MAX_WET_BOOTS_SEC = 3.2f
+        private const val WET_PRINT_SPACING_WORLD = 14f
+        private const val WET_PRINT_LIFETIME_SEC = 2.8f
     }
 }

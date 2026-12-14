@@ -115,4 +115,50 @@ class RainPuddlePhysicsTest {
         puddles.step(0.25f, world, enabled = true, rainIntensity = 0.9f, activeSeason = WorldSeason.AUTUMN)
         assertTrue(puddles.rippleCurrentStrength(0) < midStrength)
     }
+
+    @Test
+    fun `concave basin soil stays damp longer than standing water and stepping out leaves wet footprints`() {
+        val world = RealmLayout.build(agentCount = 4)
+        val puddles = RainPuddlePhysicsController()
+        val groundY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+
+        repeat(70) {
+            puddles.step(0.1f, world, enabled = true, rainIntensity = 0.85f, activeSeason = WorldSeason.SPRING)
+        }
+        val puddleX = puddles.puddleCenterX[0]
+
+        // Melangkah masuk ke genangan -> sepatu menjadi basah.
+        assertTrue(
+            puddles.onEntityFootstep(
+                worldX = puddleX,
+                worldY = groundY,
+                groundSurfaceWorldY = groundY,
+                moveSpeedAbs = 130f,
+                isPlayer = true
+            )
+        )
+        assertTrue(puddles.playerWetBootsSec > 2.5f)
+
+        // Melangkah keluar ke tanah kering (mis. dekat White Door yang selalu bebas genangan) -> jejak sepatu basah.
+        val drySpotX = world.whiteDoorX
+        assertFalse(
+            puddles.onEntityFootstep(
+                worldX = drySpotX,
+                worldY = groundY,
+                groundSurfaceWorldY = groundY,
+                moveSpeedAbs = 130f,
+                isPlayer = true
+            )
+        )
+        assertTrue(puddles.activeWetPrintCount() >= 1, "Stepping out of puddle should leave wet footprint")
+
+        // Hujan berhenti -> air menguap lebih cepat daripada cincin tanah lembap.
+        repeat(160) {
+            puddles.step(0.1f, world, enabled = true, rainIntensity = 0f, activeSeason = WorldSeason.SPRING)
+        }
+        assertTrue(
+            puddles.maxSoilWetness() >= puddles.maxWaterLevel(),
+            "Damp soil ring should linger at least as long as standing puddle water"
+        )
+    }
 }
