@@ -62,6 +62,7 @@ class HdShaderPipeline(
     val rainPuddleRenderer: RainPuddleRenderer = RainPuddleRenderer(apiLevel)
     val normalMapCache: ProceduralNormalMapCache = ProceduralNormalMapCache()
     val botStatusRenderer: BotStatusEffectsRenderer = BotStatusEffectsRenderer(apiLevel)
+    val demonSwordGlowRenderer: DemonSwordGlowRenderer = DemonSwordGlowRenderer(apiLevel)
     val frameContext: HdFrameContext = HdFrameContext()
     private val scratchDir = FloatArray(2)
 
@@ -76,6 +77,7 @@ class HdShaderPipeline(
         maxRenderEffectBackend?.clearShaderCaches()
         directionalShadowRenderer.clearCaches()
         botStatusRenderer.clearCaches()
+        demonSwordGlowRenderer.clearCaches()
     }
 
     /**
@@ -410,6 +412,49 @@ class HdShaderPipeline(
         )
     }
 
+    /**
+     * Menggambar pendaran bilah **Demon Sword** sejati (mengikuti piksel magma bilah, nol lingkaran bulat)
+     * setelah selubung malam agar bilah api Demon Sword menyala tajam menembus kegelapan malam.
+     */
+    fun drawDemonSwordGlow(
+        drawScope: DrawScope,
+        devilAtlas: LoadedCharacterAtlas?,
+        worldX: Float,
+        worldY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        facingRight: Boolean,
+        animName: String,
+        animElapsedMs: Long,
+        squashScaleX: Float,
+        squashScaleY: Float,
+        nightFactor: Float,
+        isHellZone: Boolean,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        if (devilAtlas == null) return
+        demonSwordGlowRenderer.drawDemonSwordGlow(
+            drawScope = drawScope,
+            devilAtlas = devilAtlas,
+            worldX = worldX,
+            worldY = worldY,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            worldScale = worldScale,
+            facingRight = facingRight,
+            animName = animName,
+            animElapsedMs = animElapsedMs,
+            squashScaleX = squashScaleX,
+            squashScaleY = squashScaleY,
+            nightFactor = nightFactor,
+            isHellZone = isHellZone,
+            elapsedMs = elapsedMs,
+            reduceFlashing = reduceFlashing
+        )
+    }
+
     /** Menggambar genangan air hujan berfisika riak, pantulan planar, & jejak sepatu basah (khusus `EXTREME` & `MAX`). */
     fun drawRainPuddles(
         drawScope: DrawScope,
@@ -706,29 +751,8 @@ class HdShaderPipeline(
             )
         }
 
-        // 4. Karakter Pemain Devil: Excalibur & Demon Sword hanya berpendar bila memegang pedang default.
-        val dirSign = if (playerFacingRight) 1f else -1f
-        if (isHoldingDefaultSwords) {
-            val excaliburSx = (playerWorldX + dirSign * 22f - camX) * scale
-            val excaliburSy = (playerWorldY - 24f - camY) * scale
-            ctx.addBloomEmitter(
-                screenX = excaliburSx,
-                screenY = excaliburSy,
-                radiusPx = 28f * scale,
-                alpha = 0.28f * bloomBoost,
-                kind = HdBloomKind.EXCALIBUR_GOLD
-            )
-
-            val demonSwordSx = (playerWorldX - dirSign * 20f - camX) * scale
-            val demonSwordSy = (playerWorldY - 22f - camY) * scale
-            ctx.addBloomEmitter(
-                screenX = demonSwordSx,
-                screenY = demonSwordSy,
-                radiusPx = 26f * scale,
-                alpha = 0.26f * bloomBoost,
-                kind = HdBloomKind.DEMON_CRIMSON
-            )
-        }
+        // 4. Karakter Pemain Devil: tidak memakai bola bloom bulat (pendaran pedang kini ditangani
+        //    secara presisi mengikuti kontur bilah Demon Sword melalui `DemonSwordGlowRenderer`).
 
         // 4b. Kilau pantulan air atau kristal es lembut di permukaan Danau Bumi (redup saat malam agar malam tetap gelap).
         if (world.lakeWidthTiles > 0) {
@@ -743,16 +767,6 @@ class HdShaderPipeline(
                 kind = if (isLakeFrozen) HdBloomKind.EYE_GLINT else HdBloomKind.PORTAL_ARCANA
             )
         }
-
-        val eyesSx = (playerWorldX + dirSign * 3f - camX) * scale
-        val eyesSy = (playerWorldY - 40f - camY) * scale
-        ctx.addBloomEmitter(
-            screenX = eyesSx,
-            screenY = eyesSy,
-            radiusPx = 12f * scale,
-            alpha = 0.20f * bloomBoost,
-            kind = HdBloomKind.EYE_GLINT
-        )
 
         // 5. Pendaran tungku hangat Hearth Bot saat badai salju aktif.
         if (isSnowstormActive) {
@@ -910,7 +924,7 @@ class HdShaderPipeline(
                     rimR = 0.42f
                     rimG = 0.56f
                     rimB = 0.84f
-                    baseIntensity = 0.16f
+                    baseIntensity = 0.08f
                 }
                 ctx.sunsetFactor > 0.12f -> {
                     rimR = 1.00f

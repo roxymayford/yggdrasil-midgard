@@ -3493,6 +3493,41 @@ private fun WorldPlatformerViewport(
                 )
             }
 
+            // Pendaran bilah Demon Sword sejati pasca-selubung malam (kontur piksel magma murni, nol bola cahaya bulat!).
+            if (uiState.inventoryState.isHoldingDefaultSwords) {
+                val devilSwordAtlas = spriteBundle?.characters?.get("devil")
+                if (devilSwordAtlas != null) {
+                    val groundRowY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+                    val devilSnowSinkY = if (simulation.playerPose.grounded &&
+                        !simulation.playerBody.inWater &&
+                        abs(simulation.playerPose.y - groundRowY) <= 5f
+                    ) {
+                        simulation.snowPhysicsController.computeFootSinkWorldPx(simulation.playerPose.x) * 0.55f
+                    } else {
+                        0f
+                    }
+                    val nightFactorSword = CelestialOrbitMath.earthNightFactor(sunElevDraw).coerceIn(0f, 1f)
+                    hdShaderPipeline.drawDemonSwordGlow(
+                        drawScope = this,
+                        devilAtlas = devilSwordAtlas,
+                        worldX = simulation.playerPose.x,
+                        worldY = simulation.playerPose.y + devilSnowSinkY,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale,
+                        facingRight = simulation.playerPose.facingRight,
+                        animName = simulation.playerPose.animName,
+                        animElapsedMs = simulation.playerPose.animElapsedMs,
+                        squashScaleX = simulation.computeSquashScaleX(),
+                        squashScaleY = simulation.computeSquashScaleY(),
+                        nightFactor = nightFactorSword,
+                        isHellZone = uiState.currentZone == WorldZone.HELL,
+                        elapsedMs = simulation.elapsedMs,
+                        reduceFlashing = uiState.reduceFlashing
+                    )
+                }
+            }
+
             // Pendaran api unggun hangat Hearth Bot & aura kehangatan Devil saat badai salju.
             if (simulation.seasonController.snowstormIntensity > 0.05f) {
                 ParallaxBackgroundRenderer.drawHearthWarmthGlow(

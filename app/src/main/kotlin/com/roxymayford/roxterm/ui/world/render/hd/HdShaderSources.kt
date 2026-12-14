@@ -1745,4 +1745,101 @@ object HdShaderSources {
             return half4(iShadowTint * outA, outA);
         }
     """
+
+    /**
+     * Pass 20 (API 33+): Pendaran Bilah Pedang Demon Sword Sejati (*Blade-Conformal Demon Sword Glow AGSL*).
+     * - Mengisolasi piksel inti magma & rune merah-jingga **secara ketat hanya pada bilah Demon Sword**
+     *   (tanpa menyentuh Excalibur, sayap malaikat, maupun wajah — 0 bola cahaya bulat!).
+     * - Menghasilkan inti bilah pijar yang tajam plus aura api tipis 2-cincin yang memeluk kontur gerigi bilah
+     *   dan tetap menyala dramatis menembus kegelapan malam.
+     */
+    const val DEMON_SWORD_GLOW_AGSL: String = """
+        uniform shader iSprite;
+        uniform float4 iSrcRect;
+        uniform float4 iDstRect;
+        uniform float4 iGlowParams;
+
+        float evalDemonSwordMask(float2 localTex) {
+            if (localTex.x < 12.0 || localTex.x > 60.0 || localTex.y < 89.0 || localTex.y > 119.0) {
+                return 0.0;
+            }
+            float2 clamped = clamp(localTex, float2(0.5, 0.5), max(iSrcRect.zw - float2(0.5, 0.5), float2(0.5, 0.5)));
+            half4 s = iSprite.eval(iSrcRect.xy + clamped);
+            float a = float(s.a);
+            if (a < 0.45) {
+                return 0.0;
+            }
+            float3 rgb = float3(s.rgb) / max(a, 0.001);
+            // Inti magma jingga-api (255,106,26) — ketat g <= 0.52 agar ujung emas sayap malaikat 100% dikecualikan.
+            float isLava = step(0.88, rgb.r) * step(0.28, rgb.g) * (1.0 - step(0.52, rgb.g)) * (1.0 - step(0.20, rgb.b));
+            // Rune & sisi crimson bilah Demon Sword (230,37,58 & 158,22,56).
+            float isCrimson = step(0.56, rgb.r) * (1.0 - step(0.20, rgb.g)) * (1.0 - step(0.28, rgb.b)) *
+                step(0.42, rgb.r - rgb.g) * 0.62;
+            // Gigi api terang (255,168,52) ketat di bawah y >= 96 (jauh di bawah tepi bawah sayap malaikat).
+            float isEmberLow = step(96.0, localTex.y) * step(0.92, rgb.r) *
+                step(0.52, rgb.g) * (1.0 - step(0.70, rgb.g)) * (1.0 - step(0.24, rgb.b)) * 0.92;
+            return max(isLava, max(isCrimson, isEmberLow));
+        }
+
+        half4 main(float2 fragCoord) {
+            float flipX = iGlowParams.x;
+            float t = iGlowParams.y;
+            float strength = iGlowParams.z;
+            float pulseScale = iGlowParams.w;
+            if (strength <= 0.01) {
+                return half4(0.0);
+            }
+
+            float2 dstSize = max(iDstRect.zw, float2(1.0, 1.0));
+            float2 uv = (fragCoord - iDstRect.xy) / dstSize;
+            if (flipX < 0.0) {
+                uv.x = 1.0 - uv.x;
+            }
+            float2 localTex = uv * iSrcRect.zw;
+            if (localTex.x < 4.0 || localTex.x > 68.0 || localTex.y < 80.0 || localTex.y > 125.0) {
+                return half4(0.0);
+            }
+
+            float core = evalDemonSwordMask(localTex);
+
+            // Cincin aura rapat 1 (radius 1.7 texel) — memeluk kontur bilah dengan pendaran jingga-api.
+            float h1 = (
+                evalDemonSwordMask(localTex + float2(1.70, 0.00)) +
+                evalDemonSwordMask(localTex + float2(-1.70, 0.00)) +
+                evalDemonSwordMask(localTex + float2(0.85, 1.47)) +
+                evalDemonSwordMask(localTex + float2(-0.85, 1.47)) +
+                evalDemonSwordMask(localTex + float2(0.85, -1.47)) +
+                evalDemonSwordMask(localTex + float2(-0.85, -1.47))
+            ) * (1.0 / 6.0);
+
+            // Cincin aura luar lembut 2 (radius 3.6 texel) — kabut hellfire merah-crimson tipis tanpa bentuk bola.
+            float h2 = (
+                evalDemonSwordMask(localTex + float2(3.60, 0.00)) +
+                evalDemonSwordMask(localTex + float2(-3.60, 0.00)) +
+                evalDemonSwordMask(localTex + float2(0.00, 3.60)) +
+                evalDemonSwordMask(localTex + float2(0.00, -3.60)) +
+                evalDemonSwordMask(localTex + float2(2.55, 2.55)) +
+                evalDemonSwordMask(localTex + float2(-2.55, 2.55)) +
+                evalDemonSwordMask(localTex + float2(2.55, -2.55)) +
+                evalDemonSwordMask(localTex + float2(-2.55, -2.55))
+            ) * (1.0 / 8.0);
+
+            if (core <= 0.005 && h1 <= 0.005 && h2 <= 0.005) {
+                return half4(0.0);
+            }
+
+            float wave = pulseScale > 0.5
+                ? (0.90 + 0.10 * sin(t * 4.2 + localTex.x * 0.22 - localTex.y * 0.18))
+                : 1.0;
+            float amp = strength * wave;
+
+            float3 coreCol = float3(1.00, 0.68, 0.24) * core * 1.08;
+            float3 innerCol = float3(1.00, 0.38, 0.06) * h1 * 0.88;
+            float3 outerCol = float3(0.95, 0.13, 0.18) * h2 * 0.56;
+
+            float3 rgb = clamp((coreCol + innerCol + outerCol) * amp, float3(0.0), float3(1.0));
+            float outA = clamp((core * 0.92 + h1 * 0.72 + h2 * 0.48) * amp, 0.0, 0.96);
+            return half4(rgb, outA);
+        }
+    """
 }
