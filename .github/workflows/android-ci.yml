@@ -15,6 +15,9 @@ on:
       - 'document/PLAN_DESKTOP.md'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 concurrency:
   group: android-ci-${{ github.ref }}
   cancel-in-progress: true
@@ -144,29 +147,47 @@ jobs:
             fi
           done
 
-      - name: Upload debug APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ygg-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          retention-days: 7
-
-      - name: Upload release APK artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ygg-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: ignore
-          retention-days: 7
-
       - name: Clean up temporary signing keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/ygg-signing.p12"
 
-      - name: Upload test and lint reports
-        if: always()
+      - name: Publish APK to rolling CI prerelease
+        if: success() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "${APK_PATH}" ]]; then
+            APK_PATH="$(ls app/build/outputs/apk/debug/*.apk | head -n 1 || true)"
+          fi
+          if [[ -z "${APK_PATH}" || ! -f "${APK_PATH}" ]]; then
+            echo "No APK found to publish."
+            exit 0
+          fi
+          SHORT_SHA="${GITHUB_SHA::7}"
+          NOTES="Rolling Android CI build from \`${GITHUB_REF_NAME}\` (\`${SHORT_SHA}\`) — run [#${GITHUB_RUN_NUMBER}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})."
+          if gh release view ci-android-latest >/dev/null 2>&1; then
+            gh release edit ci-android-latest \
+              --title "Android CI Latest (Rolling)" \
+              --notes "${NOTES}" \
+              --prerelease \
+              --latest=false \
+              --target "${GITHUB_SHA}"
+            gh release upload ci-android-latest "${APK_PATH}" --clobber
+          else
+            gh release create ci-android-latest "${APK_PATH}" \
+              --title "Android CI Latest (Rolling)" \
+              --notes "${NOTES}" \
+              --prerelease \
+              --latest=false \
+              --target "${GITHUB_SHA}"
+          fi
+
+      - name: Upload test and lint reports on failure
+        if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: ygg-reports
@@ -174,7 +195,7 @@ jobs:
             app/build/reports/tests/
             app/build/reports/lint-results-*.html
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
 
   sshd-integration:
     runs-on: ubuntu-latest
@@ -331,11 +352,12 @@ jobs:
           fi
           rm -rf "${HOME}/roxterm-outbox" "${HOME}/.local/lib/roxterm" "${HOME}/.cache/roxterm" "${SSHD_DIR}"
 
-      - name: Upload sshd integration test report
-        if: always()
+      - name: Upload sshd integration test report on failure
+        if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: roxterm-sshd-integration-reports
           path: app/build/reports/tests/
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 1
