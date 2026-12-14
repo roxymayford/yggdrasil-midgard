@@ -1,10 +1,12 @@
 package com.roxymayford.roxterm.ui.world.render.hd
 
 import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
+import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.TorchAnchor
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
 import kotlin.math.abs
 import kotlin.math.sin
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -195,5 +197,96 @@ class DirectionalShadowMathTest {
         assertTrue(airOut.primaryAlpha < groundOut.primaryAlpha)
         assertTrue(airOut.primarySoftness > groundOut.primarySoftness)
         assertTrue(airOut.primaryOriginShiftX > 0f)
+    }
+
+    @Test
+    fun `double jump raycast keeps shadow pinned on real ground or booth platform and never lifts into sky`() {
+        val world = RealmLayout.build(agentCount = 6)
+        val groundY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+        // Padang terbuka antara Yggdrasil & Sarang NPC (center - 8, 100% langit terbuka tanpa platform melayang).
+        val openX = world.spawnX - 256f
+
+        // Lompatan rendah, tinggi, hingga double-jump ekstrem 260 px di udara -> bayangan WAJIB tetap di groundY!
+        for (altitude in listOf(0f, 80f, 150f, 220f, 280f)) {
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = openX,
+                feetWorldY = groundY - altitude,
+                isWaterFrozen = false
+            )
+            assertEquals(
+                groundY,
+                receiverY,
+                0.01f,
+                "Shadow must stay pinned on ground at altitude=$altitude px, got $receiverY"
+            )
+        }
+
+        // Saat melompat di atas platform bilik melayang -> bayangan mendarat tepat di atas platform bilik!
+        val elevatedBooth = world.booths.first { it.y < groundY - 24f }
+        val receiverOverBooth = DirectionalShadowMath.raycastReceiverGroundY(
+            tileMap = world.tileMap,
+            worldX = elevatedBooth.x,
+            feetWorldY = elevatedBooth.y - 120f,
+            isWaterFrozen = false
+        )
+        assertEquals(
+            elevatedBooth.y,
+            receiverOverBooth,
+            0.01f,
+            "Shadow directly above an elevated booth platform should land on the booth surface"
+        )
+    }
+
+    @Test
+    fun `cinematic backdrop wall shadow projects opposite light source and magnifies near local torch`() {
+        val out = CastShadowProjection()
+        val nightAngle = CelestialOrbitMath.sunAngleRad(22f * 3_600f)
+        val nightElev = sin(nightAngle.toDouble()).toFloat()
+
+        // Obor dekat di sebelah KIRI karakter -> bayangan dinding 2.5D mengarah ke KANAN (+) dan membesar (> 1.05x).
+        val closeLeftTorch = listOf(TorchAnchor(x = 965f, y = 620f, isBrazier = true, zone = WorldZone.EARTH))
+        DirectionalShadowMath.solveProjection(
+            casterX = 1_000f,
+            casterGroundY = 640f,
+            casterHeightWorld = 54f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = nightAngle,
+            sunElev = nightElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = closeLeftTorch,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            allowDualShadow = true,
+            out = out
+        )
+        assertTrue(out.wallActive)
+        assertTrue(out.wallOffsetX > 10f, "Left torch must project backdrop wall shadow to right, got ${out.wallOffsetX}")
+        assertTrue(out.wallScale > 1.06f, "Close torch should magnify wall shadow like cinema lighting, got ${out.wallScale}")
+
+        // Obor dekat di sebelah KANAN karakter -> bayangan dinding 2.5D mengarah ke KIRI (-).
+        val closeRightTorch = listOf(TorchAnchor(x = 1_035f, y = 620f, isBrazier = true, zone = WorldZone.EARTH))
+        DirectionalShadowMath.solveProjection(
+            casterX = 1_000f,
+            casterGroundY = 640f,
+            casterHeightWorld = 54f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = nightAngle,
+            sunElev = nightElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = closeRightTorch,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            allowDualShadow = true,
+            out = out
+        )
+        assertTrue(out.wallActive)
+        assertTrue(out.wallOffsetX < -10f, "Right torch must project backdrop wall shadow to left, got ${out.wallOffsetX}")
     }
 }

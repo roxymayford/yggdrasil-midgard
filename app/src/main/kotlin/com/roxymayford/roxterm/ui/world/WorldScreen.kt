@@ -2393,6 +2393,59 @@ private fun WorldPlatformerViewport(
                 hdShaderLevel = uiState.effectiveHdShaderLevel
             )
 
+            val booths = worldLayout.booths
+            val nodes = uiState.agentNodes
+            val tileset = spriteBundle?.tileset
+            val sunAngleDraw = CelestialOrbitMath.sunAngleRad(currentDaySeconds)
+            val sunElevDraw = sin(sunAngleDraw.toDouble()).toFloat()
+
+            // Genangan air hujan reflektif, pantulan planar, mahkota cipratan, & jejak sepatu basah (khusus EXTREME & MAX).
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawRainPuddles(
+                    drawScope = this,
+                    puddles = simulation.rainPuddleController,
+                    weather = simulation.weatherController,
+                    world = worldLayout,
+                    spriteBundle = spriteBundle,
+                    playerPose = simulation.playerPose,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    elapsedMs = simulation.elapsedMs
+                )
+            }
+
+            // Lapisan belakang tumpukan salju deformabel (sebelum bayangan & karakter agar bayangan jatuh di atas salju!).
+            val hasDynamicSnow = simulation.snowPhysicsController.hasVisibleSnow()
+            if (hasDynamicSnow) {
+                SnowSurfaceRenderer.drawSnowBack(
+                    drawScope = this,
+                    snow = simulation.snowPhysicsController,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    sunAngleRad = sunAngleDraw,
+                    sunElev = sunElevDraw
+                )
+            }
+
+            // Bayangan sinematik 3-lapis (berkas volumetrik diagonal, bayangan dinding/backdrop 2.5D, & bayangan
+            // lantai/platform hasil raycast) digambar di belakang SELURUH prop (dermaga, pintu, pohon, gubuk, karakter)!
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawDynamicCastShadows(
+                    drawScope = this,
+                    world = worldLayout,
+                    spriteBundle = spriteBundle,
+                    playerPose = simulation.playerPose,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    agentNodes = nodes,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    snowmen = simulation.snowmanController.snowmen,
+                    isSnowstormActive = isSnowstormActiveNow,
+                    isWinterSnow = isWinterNow || hasDynamicSnow,
+                    elapsedMs = simulation.elapsedMs
+                )
+            }
+
             // Prop dermaga kayu + lentera di tepi kanan Danau Bumi (sisi kiri Tempat Makan).
             if (worldLayout.lakeDockX + 64f >= effectiveCamX &&
                 worldLayout.lakeDockX - 64f <= effectiveCamX + visibleWorldW
@@ -2412,10 +2465,6 @@ private fun WorldPlatformerViewport(
                     elapsedMs = simulation.elapsedMs
                 )
             }
-
-            val booths = worldLayout.booths
-            val nodes = uiState.agentNodes
-            val tileset = spriteBundle?.tileset
 
             // Gambar prop White Door di pusat Bumi (tepat di bawah blok solid Dirt Lock).
             if (worldLayout.whiteDoorX + 32f >= effectiveCamX &&
@@ -2487,54 +2536,6 @@ private fun WorldPlatformerViewport(
                         reduceFlashing = uiState.reduceFlashing
                     )
                 }
-            }
-
-            val sunAngleDraw = CelestialOrbitMath.sunAngleRad(currentDaySeconds)
-            val sunElevDraw = sin(sunAngleDraw.toDouble()).toFloat()
-
-            // Genangan air hujan reflektif, pantulan planar, mahkota cipratan, & jejak sepatu basah (khusus EXTREME & MAX).
-            if (hdShaderEnabled) {
-                hdShaderPipeline.drawRainPuddles(
-                    drawScope = this,
-                    puddles = simulation.rainPuddleController,
-                    weather = simulation.weatherController,
-                    world = worldLayout,
-                    spriteBundle = spriteBundle,
-                    playerPose = simulation.playerPose,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
-                    animalNpcs = simulation.animalNpcController.npcs,
-                    elapsedMs = simulation.elapsedMs
-                )
-            }
-
-            // Lapisan belakang tumpukan salju deformabel (sebelum bayangan & karakter agar bayangan jatuh di atas salju!).
-            val hasDynamicSnow = simulation.snowPhysicsController.hasVisibleSnow()
-            if (hasDynamicSnow) {
-                SnowSurfaceRenderer.drawSnowBack(
-                    drawScope = this,
-                    snow = simulation.snowPhysicsController,
-                    cameraOriginX = effectiveCamX,
-                    cameraOriginY = effectiveCamY,
-                    worldScale = worldScale,
-                    sunAngleRad = sunAngleDraw,
-                    sunElev = sunElevDraw
-                )
-            }
-
-            if (hdShaderEnabled) {
-                hdShaderPipeline.drawDynamicCastShadows(
-                    drawScope = this,
-                    world = worldLayout,
-                    spriteBundle = spriteBundle,
-                    playerPose = simulation.playerPose,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
-                    agentNodes = nodes,
-                    animalNpcs = simulation.animalNpcController.npcs,
-                    snowmen = simulation.snowmanController.snowmen,
-                    isSnowstormActive = isSnowstormActiveNow,
-                    isWinterSnow = isWinterNow || hasDynamicSnow,
-                    elapsedMs = simulation.elapsedMs
-                )
             }
 
             // Gambar Pohon Dunia Raksasa Yggdrasil di zona Bumi sisi kiri White Door (di belakang karakter).

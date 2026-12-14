@@ -194,7 +194,7 @@ class RainPuddleRenderer(
     private val rippleHighlightColor = Color(0xFFE6FAFF)
     private val crownSplashColor = Color(0xFFF2FCFF)
     private val torchReflectColor = Color(0xFFFFA844)
-    private val wetFootprintColor = Color(0xFF0A111D)
+    private val wetFootprintColor = Color(0xFF0C181E)
 
     fun drawPuddles(
         drawScope: DrawScope,
@@ -527,7 +527,7 @@ class RainPuddleRenderer(
             val sx = (puddles.wetPrintWorldX[i] - ctx.cameraOriginX) * scale
             if (sx < -16f || sx > viewportW + 16f) continue
             val life = (puddles.wetPrintAgeSec[i] / puddles.wetPrintMaxAgeSec[i]).coerceIn(0f, 1f)
-            val alpha = ((1f - life) * puddles.wetPrintStrength[i] * 0.42f).coerceIn(0f, 0.42f)
+            val alpha = ((1f - life) * puddles.wetPrintStrength[i] * 0.26f).coerceIn(0f, 0.26f)
             if (alpha <= 0.02f) continue
             drawScope.drawOval(
                 color = wetFootprintColor,

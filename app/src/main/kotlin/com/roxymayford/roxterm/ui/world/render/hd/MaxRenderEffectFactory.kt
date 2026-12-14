@@ -269,30 +269,32 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
         shader.setInputShader("iNormal", normalShader)
         shader.setFloatUniform("iFlipNormalX", if (flipX) -1f else 1f)
 
-        // Cahaya ambien & arah Matahari/Bulan berdasarkan zona & waktu.
+        // Cahaya ambien & arah Matahari/Bulan berdasarkan zona & waktu (kontras chiaroscuro sinematik).
         val sunCos = cos(ctx.sunAngleRad.toDouble()).toFloat()
         val sunSin = -sin(ctx.sunAngleRad.toDouble()).toFloat()
         when (ctx.currentZone) {
             WorldZone.HELL -> {
-                shader.setFloatUniform("iAmbientColor", 0.62f, 0.44f, 0.44f)
-                shader.setFloatUniform("iSunDir", 0.25f, -0.75f, 0.60f)
-                shader.setFloatUniform("iSunColor", 0.56f, 0.30f, 0.22f)
+                shader.setFloatUniform("iAmbientColor", 0.46f, 0.30f, 0.34f)
+                // Selaras dengan celah cahaya langit Neraka di kiri atas (0.24 viewport).
+                shader.setFloatUniform("iSunDir", -0.55f, -0.68f, 0.48f)
+                shader.setFloatUniform("iSunColor", 0.64f, 0.32f, 0.22f)
             }
             WorldZone.HEAVEN -> {
-                shader.setFloatUniform("iAmbientColor", 0.78f, 0.78f, 0.84f)
-                shader.setFloatUniform("iSunDir", 0.35f, -0.78f, 0.52f)
-                shader.setFloatUniform("iSunColor", 0.52f, 0.48f, 0.38f)
+                shader.setFloatUniform("iAmbientColor", 0.62f, 0.64f, 0.74f)
+                // Selaras dengan cahaya suci Surga di kanan atas (0.72 viewport).
+                shader.setFloatUniform("iSunDir", 0.52f, -0.72f, 0.46f)
+                shader.setFloatUniform("iSunColor", 0.60f, 0.56f, 0.44f)
             }
             WorldZone.EARTH -> {
                 val night = ctx.nightFactor
-                val amb = 0.74f - night * 0.28f
-                shader.setFloatUniform("iAmbientColor", amb * 0.94f, amb * 0.96f, amb * (1.0f + night * 0.14f))
-                shader.setFloatUniform("iSunDir", sunCos, sunSin.coerceAtMost(-0.22f), 0.55f)
+                val amb = 0.58f - night * 0.24f
+                shader.setFloatUniform("iAmbientColor", amb * 0.90f, amb * 0.94f, amb * (1.04f + night * 0.18f))
+                shader.setFloatUniform("iSunDir", sunCos, sunSin.coerceAtMost(-0.22f), 0.52f)
                 when {
-                    ctx.sunsetFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.62f, 0.38f, 0.20f)
-                    ctx.dawnFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.58f, 0.44f, 0.36f)
-                    night > 0.35f -> shader.setFloatUniform("iSunColor", 0.26f, 0.34f, 0.52f)
-                    else -> shader.setFloatUniform("iSunColor", 0.52f, 0.50f, 0.42f)
+                    ctx.sunsetFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.72f, 0.42f, 0.22f)
+                    ctx.dawnFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.66f, 0.48f, 0.38f)
+                    night > 0.35f -> shader.setFloatUniform("iSunColor", 0.32f, 0.42f, 0.64f)
+                    else -> shader.setFloatUniform("iSunColor", 0.62f, 0.60f, 0.50f)
                 }
             }
         }
