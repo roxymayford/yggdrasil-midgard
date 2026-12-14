@@ -7,6 +7,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import com.roxymayford.roxterm.domain.model.HdShaderFeatureFlags
 import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
+import com.roxymayford.roxterm.ui.world.AmbientAnimalNpc
+import com.roxymayford.roxterm.ui.world.SnowmanEntity
 import com.roxymayford.roxterm.ui.world.WorldAgentNode
 import com.roxymayford.roxterm.ui.world.WorldPlayerPose
 import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
@@ -56,6 +58,8 @@ class HdShaderPipeline(
         }
 
     val maxEffectsRenderer: MaxWorldEffectsRenderer = MaxWorldEffectsRenderer()
+    val directionalShadowRenderer: DirectionalShadowRenderer = DirectionalShadowRenderer(apiLevel)
+    val rainPuddleRenderer: RainPuddleRenderer = RainPuddleRenderer(apiLevel)
     val normalMapCache: ProceduralNormalMapCache = ProceduralNormalMapCache()
     val botStatusRenderer: BotStatusEffectsRenderer = BotStatusEffectsRenderer(apiLevel)
     val frameContext: HdFrameContext = HdFrameContext()
@@ -271,20 +275,53 @@ class HdShaderPipeline(
         )
     }
 
-    /** Menggambar bayangan proyeksi 2D dinamis berlawanan arah obor/matahari (khusus `MAX`). */
+    /**
+     * Menggambar bayangan proyeksi 2D dinamis berlawanan arah sumber cahaya (`ULTRA` -> `EXTREME` -> `MAX`).
+     */
     fun drawDynamicCastShadows(
         drawScope: DrawScope,
         world: RealmWorld,
+        spriteBundle: WorldSpriteBundle?,
         playerPose: WorldPlayerPose,
-        agentNodes: List<WorldAgentNode>
+        isHoldingDefaultSwords: Boolean,
+        agentNodes: List<WorldAgentNode>,
+        animalNpcs: List<AmbientAnimalNpc>,
+        snowmen: List<SnowmanEntity>,
+        isSnowstormActive: Boolean,
+        isWinterSnow: Boolean,
+        elapsedMs: Long
     ) {
         if (!frameContext.features.dynamicCastShadows) return
-        maxEffectsRenderer.drawDynamicCastShadows(
+        directionalShadowRenderer.drawAllShadows(
             drawScope = drawScope,
             ctx = frameContext,
             world = world,
+            spriteBundle = spriteBundle,
             playerPose = playerPose,
-            agentNodes = agentNodes
+            isHoldingDefaultSwords = isHoldingDefaultSwords,
+            agentNodes = agentNodes,
+            animalNpcs = animalNpcs,
+            snowmen = snowmen,
+            isSnowstormActive = isSnowstormActive,
+            isWinterSnow = isWinterSnow,
+            elapsedMs = elapsedMs
+        )
+    }
+
+    /** Menggambar genangan air hujan berfisika riak & pantulan (khusus `EXTREME` & `MAX`). */
+    fun drawRainPuddles(
+        drawScope: DrawScope,
+        puddles: RainPuddlePhysicsController,
+        weather: WorldWeatherController,
+        world: RealmWorld
+    ) {
+        if (!frameContext.features.rainPuddles) return
+        rainPuddleRenderer.drawPuddles(
+            drawScope = drawScope,
+            ctx = frameContext,
+            puddles = puddles,
+            weather = weather,
+            world = world
         )
     }
 

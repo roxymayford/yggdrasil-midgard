@@ -116,6 +116,8 @@ object PlatformerPhysics {
     private const val WATER_SURFACE_JUMP_MULT = 0.92f
     private const val ICE_DECEL_MULT = 0.34f
     private const val ICE_ACCEL_MULT = 0.72f
+    private const val SNOW_MAX_SPEED_DRAG = 0.14f
+    private const val SNOW_DECEL_BOOST = 0.25f
 
     /**
      * Memajukan simulasi [body] sebanyak satu langkah fisika (`dt` bawaan `1/60 s`).
@@ -129,7 +131,8 @@ object PlatformerPhysics {
         tileMap: TileMap,
         tuning: PlatformerTuning = PlatformerTuning(),
         dt: Float = tuning.fixedDt,
-        isWaterFrozen: Boolean = false
+        isWaterFrozen: Boolean = false,
+        snowDragFactor: Float = 0f
     ) {
         if (dt <= 0f) return
 
@@ -251,8 +254,18 @@ object PlatformerPhysics {
             }
         }
 
-        // Akselerasi horizontal (kontrol udara 0.65x akselerasi tanah, air 0.64x kecepatan, es meluncur halus).
-        val effectiveRunSpeed = if (nowInWater) tuning.runSpeed * WATER_RUN_SPEED_MULT else tuning.runSpeed
+        // Akselerasi horizontal (kontrol udara 0.65x akselerasi tanah, air 0.64x kecepatan, es meluncur halus,
+        // dan salju tebal lembut memberi hambatan halus maksimal 14% tanpa merusak jangkauan lompatan).
+        val clampedSnowDrag = if (body.grounded && !nowInWater && !body.onIce) {
+            snowDragFactor.coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val effectiveRunSpeed = when {
+            nowInWater -> tuning.runSpeed * WATER_RUN_SPEED_MULT
+            clampedSnowDrag > 0.01f -> tuning.runSpeed * (1f - clampedSnowDrag * SNOW_MAX_SPEED_DRAG)
+            else -> tuning.runSpeed
+        }
         val targetVx = when {
             input.left && !input.right -> -effectiveRunSpeed
             input.right && !input.left -> effectiveRunSpeed
@@ -274,7 +287,7 @@ object PlatformerPhysics {
             when {
                 nowInWater -> tuning.airDecel * 0.75f
                 body.onIce -> tuning.groundDecel * ICE_DECEL_MULT
-                body.grounded -> tuning.groundDecel
+                body.grounded -> tuning.groundDecel * (1f + clampedSnowDrag * SNOW_DECEL_BOOST)
                 else -> tuning.airDecel
             }
         }

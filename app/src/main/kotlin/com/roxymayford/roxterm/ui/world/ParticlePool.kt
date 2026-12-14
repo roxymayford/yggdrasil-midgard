@@ -1044,6 +1044,129 @@ class ParticlePool(
         }
     }
 
+    /** Memancarkan percikan air genangan hujan saat pemain/NPC melangkah atau mendarat di genangan (`EXTREME`/`MAX`). */
+    fun emitPuddleSplash(
+        originX: Float,
+        originY: Float,
+        moveVx: Float,
+        intensity: Float = 0.65f
+    ) {
+        val clamped = intensity.coerceIn(0.25f, 1f)
+        val count = (4 + (clamped * 6f).roundToInt()).coerceIn(4, 10)
+        val kickDir = when {
+            moveVx > 16f -> -1f
+            moveVx < -16f -> 1f
+            else -> 0f
+        }
+        for (i in 0 until count) {
+            val spread = if (kickDir != 0f) {
+                kickDir * (14f + nextUnitFloat() * 34f * clamped) + nextSignedFloat() * 14f
+            } else {
+                nextSignedFloat() * (22f + clamped * 28f)
+            }
+            val color = when (i % 3) {
+                0 -> 0xFFE6FAFF.toInt()
+                1 -> 0xFF9AD6FF.toInt()
+                else -> 0xFFC4EAFF.toInt()
+            }
+            spawn(
+                particleKind = KIND_COIN_GEAR,
+                startX = originX + nextSignedFloat() * 6f,
+                startY = originY - 1f,
+                velocityX = spread,
+                velocityY = -(24f + nextUnitFloat() * 38f * clamped),
+                lifetimeMs = 200f + nextUnitFloat() * 180f,
+                pixelSize = if (i % 3 == 0) 2f else 1.5f,
+                argb = color
+            )
+        }
+    }
+
+    /** Memancarkan kepulan bubuk salju halus saat sepatu/cakar menginjak & menggeser tumpukan salju. */
+    fun emitSnowStepPuff(
+        originX: Float,
+        originY: Float,
+        moveVx: Float,
+        intensity: Float = 0.6f
+    ) {
+        val clamped = intensity.coerceIn(0.2f, 1f)
+        val count = (3 + (clamped * 4f).roundToInt()).coerceIn(3, 7)
+        val backDir = when {
+            moveVx > 16f -> -1f
+            moveVx < -16f -> 1f
+            else -> 0f
+        }
+        for (i in 0 until count) {
+            val vxOut = if (backDir != 0f) {
+                backDir * (10f + nextUnitFloat() * 22f * clamped) + nextSignedFloat() * 8f
+            } else {
+                nextSignedFloat() * (14f + clamped * 16f)
+            }
+            val color = when (i % 3) {
+                0 -> 0xFFFFFFFF.toInt()
+                1 -> 0xFFDFF4FF.toInt()
+                else -> 0xFFB8E0FA.toInt()
+            }
+            spawn(
+                particleKind = KIND_DUST,
+                startX = originX + nextSignedFloat() * 5f,
+                startY = originY - 2f,
+                velocityX = vxOut,
+                velocityY = -(10f + nextUnitFloat() * 18f * clamped),
+                lifetimeMs = 220f + nextUnitFloat() * 160f,
+                pixelSize = if (i % 2 == 0) 2f else 1.5f,
+                argb = color
+            )
+        }
+    }
+
+    /** Memancarkan ledakan kawah bubuk salju saat mendarat dari lompatan ke atas tumpukan salju. */
+    fun emitSnowLandBurst(originX: Float, originY: Float, impactSpeed: Float) {
+        val norm = (impactSpeed / 360f).coerceIn(0.35f, 1f)
+        val count = (7 + (norm * 6f).roundToInt()).coerceIn(7, 13)
+        for (i in 0 until count) {
+            val side = if (i % 2 == 0) -1f else 1f
+            val color = when (i % 3) {
+                0 -> 0xFFFFFFFF.toInt()
+                1 -> 0xFFE6F6FF.toInt()
+                else -> 0xFFADD8FA.toInt()
+            }
+            spawn(
+                particleKind = KIND_COIN_GEAR,
+                startX = originX + side * (2f + nextUnitFloat() * 8f),
+                startY = originY - 2f,
+                velocityX = side * (16f + nextUnitFloat() * 38f * norm),
+                velocityY = -(18f + nextUnitFloat() * 34f * norm),
+                lifetimeMs = 260f + nextUnitFloat() * 220f,
+                pixelSize = if (i % 2 == 0) 2f else 1.5f,
+                argb = color
+            )
+        }
+    }
+
+    /** Memancarkan kepulan salju & kilau perayaan saat NPC membangun atau menyenggol Snowman. */
+    fun emitSnowmanBuildPuff(originX: Float, originY: Float, celebration: Boolean) {
+        val count = if (celebration) 12 else 5
+        for (i in 0 until count) {
+            val isSparkle = celebration && i % 3 == 0
+            val color = when {
+                isSparkle -> 0xFFFFF394.toInt()
+                i % 2 == 0 -> 0xFFFFFFFF.toInt()
+                else -> 0xFFCBEBFF.toInt()
+            }
+            spawn(
+                particleKind = if (isSparkle) KIND_EXCALIBUR_SPARKLE else KIND_DUST,
+                startX = originX + nextSignedFloat() * (if (celebration) 14f else 8f),
+                startY = originY + nextSignedFloat() * 6f,
+                velocityX = nextSignedFloat() * (if (celebration) 36f else 18f),
+                velocityY = -(14f + nextUnitFloat() * (if (celebration) 34f else 18f)),
+                lifetimeMs = if (celebration) 420f + nextUnitFloat() * 260f else 240f + nextUnitFloat() * 140f,
+                pixelSize = if (isSparkle || i % 2 == 0) 2f else 1.5f,
+                argb = color
+            )
+        }
+    }
+
     /** Menggambar seluruh partikel aktif dengan pembulatan piksel integer dan nol alokasi objek. */
     fun draw(
         drawScope: DrawScope,

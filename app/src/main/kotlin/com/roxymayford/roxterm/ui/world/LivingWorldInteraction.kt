@@ -330,6 +330,7 @@ class LivingWorldInteractionController(
         for (i in npcs.indices) {
             if (i >= perNpcCooldownSec.size || perNpcCooldownSec[i] > 0f) continue
             val npc = npcs[i]
+            if (npc.controlledBySnowmanBuild) continue
             if (npc.activeSchedulePhase != AmbientSchedulePhase.FREE_ROAM) continue
             if (npc.behavior == AmbientAnimalState.SLEEP) continue
             val dx = abs(npc.x - playerX)

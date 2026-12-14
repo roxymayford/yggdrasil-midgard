@@ -117,6 +117,7 @@ class AmbientAnimalNpc(
     var vy: Float = 0f
         private set
     var controlledByInteraction: Boolean = false
+    var controlledBySnowmanBuild: Boolean = false
     private var platformJumpCooldownSec: Float = 2f + (slotSeed % 4) * 1.1f
     private var platformStayRemainingSec: Float = 0f
     private var droppingFromPlatform: Boolean = false
@@ -130,7 +131,7 @@ class AmbientAnimalNpc(
     val isAirborne: Boolean
         get() = when {
             settledInScheduleSpot && (behavior == AmbientAnimalState.SLEEP || activeSchedulePhase == AmbientSchedulePhase.STORM_SHELTER) -> false
-            controlledByInteraction -> isFlying
+            controlledByInteraction || controlledBySnowmanBuild -> isFlying
             isFlying -> true
             canClimbPlatforms -> y < surfaceY - AIRBORNE_SHADOW_THRESHOLD_PX
             else -> y < baseY - AIRBORNE_SHADOW_THRESHOLD_PX
@@ -148,7 +149,7 @@ class AmbientAnimalNpc(
         if (dtSec <= 0f) return
         animElapsedMs += (dtSec * 1_000f).toLong().coerceAtLeast(1L)
 
-        if (controlledByInteraction) {
+        if (controlledByInteraction || controlledBySnowmanBuild) {
             return
         }
 

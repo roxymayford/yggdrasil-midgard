@@ -51,7 +51,8 @@ object WorldSeasonRenderer {
         cameraOriginY: Float,
         worldScale: Float,
         reduceFlashing: Boolean,
-        playerWarmthLevel: Float = 0f
+        playerWarmthLevel: Float = 0f,
+        hasDynamicSnowSurface: Boolean = false
     ) {
         val viewportW = drawScope.size.width
         val viewportH = drawScope.size.height
@@ -103,7 +104,8 @@ object WorldSeasonRenderer {
             }
 
             // 2. Aksen permukaan tanah musiman di atas garis rumput Bumi (bagian dalam gubuk kayu tetap kering!).
-            if (groundScreenY in -24f..(viewportH + 24f)) {
+            // Saat musim Salju memakai tumpukan salju deformabel dinamis, lewati pita salju statis datar.
+            if (groundScreenY in -24f..(viewportH + 24f) && !(season == WorldSeason.WINTER && hasDynamicSnowSurface)) {
                 drawGroundSeasonAccents(
                     drawScope = drawScope,
                     season = season,

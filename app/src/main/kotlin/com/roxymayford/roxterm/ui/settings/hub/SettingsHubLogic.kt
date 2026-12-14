@@ -100,11 +100,11 @@ object SettingsHubLogic {
         HdShaderLevel.BALANCED ->
             "4 efek ringan 60 fps: color grading, vignette, selective bloom, god rays, & 48 partikel."
         HdShaderLevel.ULTRA ->
-            "Menambah kabut atmosfer, cuaca dinamis, pantulan air danau, rim-light, & shimmer."
+            "Menambah bayangan arah cahaya 2D, kabut atmosfer, cuaca dinamis, pantulan danau, rim-light, & shimmer."
         HdShaderLevel.EXTREME ->
-            "Shader generasi baru 1-pass: distorsi UV, HDR bloom tunggal, bayangan 2D, & Post-FX."
+            "Shader 1-pass: bayangan penumbra dual-light, genangan hujan interaktif, distorsi UV, HDR bloom, & Post-FX."
         HdShaderLevel.MAX ->
-            "Kualitas puncak: HDR bloom multi-pass GPU, normal map per-pixel, DoF parallax, & 128 partikel."
+            "Kualitas puncak: bayangan shader multi-cahaya penuh, genangan hujan reflektif, HDR bloom multi-pass, normal map, & DoF."
     }
 
     /**

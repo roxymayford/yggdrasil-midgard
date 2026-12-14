@@ -111,7 +111,8 @@ class WorldWeatherController {
         visibleWorldH: Float,
         groundSurfaceWorldY: Float,
         activeSeason: WorldSeason = WorldSeason.DEFAULT,
-        snowstormIntensity: Float = 0f
+        snowstormIntensity: Float = 0f,
+        onRaindropLanded: ((Float) -> Unit)? = null
     ) {
         if (dtMs <= 0f) return
         val dtSec = (dtMs / 1_000f).coerceAtMost(0.1f)
@@ -196,7 +197,8 @@ class WorldWeatherController {
             cameraOriginY = cameraOriginY,
             visibleWorldW = visibleWorldW,
             visibleWorldH = visibleWorldH,
-            groundSurfaceWorldY = groundSurfaceWorldY
+            groundSurfaceWorldY = groundSurfaceWorldY,
+            onRaindropLanded = onRaindropLanded
         )
         updateSplashes(dtMs)
     }
@@ -226,7 +228,8 @@ class WorldWeatherController {
         cameraOriginY: Float,
         visibleWorldW: Float,
         visibleWorldH: Float,
-        groundSurfaceWorldY: Float
+        groundSurfaceWorldY: Float,
+        onRaindropLanded: ((Float) -> Unit)?
     ) {
         val maxActiveDrops = (rainIntensity * MAX_RAIN_DROPS).toInt().coerceIn(0, MAX_RAIN_DROPS)
         if (maxActiveDrops > 0 && visibleWorldW > 1f && visibleWorldH > 1f) {
@@ -257,7 +260,9 @@ class WorldWeatherController {
             rainX[i] += rainVx[i] * dtSec
             rainY[i] += rainVy[i] * dtSec
             if (rainY[i] >= groundSurfaceWorldY) {
-                spawnSplash(rainX[i], groundSurfaceWorldY - 1f)
+                val impactX = rainX[i]
+                spawnSplash(impactX, groundSurfaceWorldY - 1f)
+                onRaindropLanded?.invoke(impactX)
                 rainActive[i] = false
             } else if (rainY[i] > cullBottom + 32f || rainX[i] < cameraOriginX - 80f) {
                 rainActive[i] = false

@@ -1194,4 +1194,143 @@ object HdShaderSources {
             return half4(clamp(outRgb, float3(0.0), float3(1.0)), clamp(outA, 0.0, 1.0));
         }
     """
+
+    /**
+     * Pass 16 (EXTREME & MAX, API 33+): Bayangan Proyeksi Arah Cahaya dengan Contact-Hardening Penumbra (*Directional Shadow AGSL*).
+     * Menghitung jarak ternormalisasi sepanjang sinar bayangan berlawanan sumber cahaya: inti bayangan (umbra)
+     * tegas & gelap di dekat titik pijakan, lalu melembut & memudar halus (penumbra) seiring jarak proyeksi
+     * serta ketinggian lompatan pemain/NPC.
+     */
+    const val DIRECTIONAL_SHADOW_AGSL: String = """
+        uniform float2 iOrigin;
+        uniform float2 iCastVec;
+        uniform float2 iBaseRadii;
+        uniform float iSoftness;
+        uniform float iAlpha;
+        uniform float3 iShadowTint;
+
+        half4 main(float2 fragCoord) {
+            float2 rel = fragCoord - iOrigin;
+            float castLen = max(abs(iCastVec.x), 1.0);
+            float castSign = iCastVec.x >= 0.0 ? 1.0 : -1.0;
+
+            // Proyeksi posisi piksel sepanjang sumbu sinar bayangan [0..1] mulai dari pangkal kaki hingga ujung bayangan.
+            float along = (rel.x * castSign) / castLen;
+            float t = clamp(along, 0.0, 1.0);
+
+            // Titik pijakan di belakang pangkal masih punya oklusi kontak elips sempit; di sepanjang sinar melebar halus.
+            float rx = max(iBaseRadii.x, 1.5);
+            float ry = max(iBaseRadii.y, 1.2);
+            float penumbraExpand = 1.0 + t * (0.28 + iSoftness * 0.65);
+
+            // Hitung jarak dari kapsul terarah (dari pangkal 0 ke ujung castVec.x).
+            float clampedProjX = clamp(rel.x * castSign, -rx * 0.45, castLen) * castSign;
+            float dx = (rel.x - clampedProjX) / max(rx * penumbraExpand, 1.0);
+            float dy = (rel.y - iCastVec.y * t) / max(ry * penumbraExpand, 1.0);
+            float dist = sqrt(dx * dx + dy * dy);
+
+            // Contact hardening: tepi lebih tajam di pangkal kaki (t=0), lebih lembut di ujung jauh (t=1).
+            float edgeSoft = clamp(0.22 + iSoftness * (0.25 + 0.55 * t), 0.14, 0.92);
+            float mask = 1.0 - smoothstep(1.0 - edgeSoft, 1.0 + edgeSoft * 0.55, dist);
+
+            // Oklusi kontak inti tepat di bawah kaki agar karakter terasa benar-benar menapak lantai.
+            float contactDist = length(float2(rel.x / max(rx * 0.92, 1.0), rel.y / max(ry * 0.85, 1.0)));
+            float contactCore = (1.0 - smoothstep(0.35, 1.05, contactDist)) * 0.34;
+
+            // Redaman alami di sepanjang proyeksi menjauh dari pangkal bayangan.
+            float lengthFalloff = mix(1.0, 0.46, smoothstep(0.10, 1.0, t));
+            float alpha = clamp((mask * lengthFalloff + contactCore) * iAlpha, 0.0, 0.72);
+            if (alpha <= 0.004) {
+                return half4(0.0);
+            }
+            return half4(iShadowTint * alpha, alpha);
+        }
+    """
+
+    /**
+     * Pass 17 (EXTREME & MAX, API 33+): Genangan Air Hujan Interaktif (*Rain Puddle AGSL*).
+     * Merender lensa genangan air tipis di permukaan tanah Bumi lengkap dengan tepi tanah basah gelap,
+     * pantulan warna langit/obor/kilat, serta hingga 3 gelombang riak konsentris berfisika dari tetes hujan & langkah kaki.
+     */
+    const val RAIN_PUDDLE_AGSL: String = """
+        uniform float4 iRect;
+        uniform float iTime;
+        uniform float iWaterLevel;
+        uniform float iPulseScale;
+        uniform float3 iSkyReflectCol;
+        uniform float3 iTorchReflectCol;
+        uniform float iTorchFactor;
+        uniform float iLightningFlash;
+        uniform float4 iRipple0;
+        uniform float4 iRipple1;
+        uniform float4 iRipple2;
+
+        float evalPuddleRipple(float2 localPx, float4 rip) {
+            float strength = rip.w;
+            if (strength <= 0.005) {
+                return 0.0;
+            }
+            float2 d = float2(localPx.x - rip.x, (localPx.y - rip.y) * 3.1);
+            float dist = length(d);
+            float ringR = rip.z;
+            float ringW = max(1.6, rip.z * 0.16);
+            float ring = exp(-pow((dist - ringR) / ringW, 2.0));
+            return ring * strength;
+        }
+
+        half4 main(float2 fragCoord) {
+            if (iWaterLevel <= 0.01) {
+                return half4(0.0);
+            }
+            float w = max(iRect.z - iRect.x, 1.0);
+            float h = max(iRect.w - iRect.y, 1.0);
+            if (fragCoord.x < iRect.x || fragCoord.x > iRect.z ||
+                fragCoord.y < iRect.y || fragCoord.y > iRect.w) {
+                return half4(0.0);
+            }
+            float2 uv = float2((fragCoord.x - iRect.x) / w, (fragCoord.y - iRect.y) / h);
+            float2 centered = (uv - float2(0.5, 0.5)) * 2.0;
+
+            // Bentuk lensa genangan organik sedikit bergelombang di tepi horizontal.
+            float edgeWarp = 0.06 * sin(uv.x * 15.7 + iRect.x * 0.03);
+            float ellipDist = length(float2(centered.x, centered.y * 1.05)) + edgeWarp;
+
+            // Cincin tanah basah gelap di sekeliling genangan.
+            float wetRim = (1.0 - smoothstep(0.84, 1.08, ellipDist)) * smoothstep(0.66, 0.94, ellipDist);
+            float waterMask = 1.0 - smoothstep(0.76, 0.96, ellipDist);
+            if (waterMask <= 0.005 && wetRim <= 0.005) {
+                return half4(0.0);
+            }
+
+            float2 localPx = float2(fragCoord.x - iRect.x, fragCoord.y - iRect.y);
+            float ripSum = clamp(
+                evalPuddleRipple(localPx, iRipple0) +
+                evalPuddleRipple(localPx, iRipple1) +
+                evalPuddleRipple(localPx, iRipple2),
+                0.0,
+                1.0
+            );
+
+            float t = iTime * max(iPulseScale, 0.0);
+            float microShimmer = 0.5 + 0.5 * sin(uv.x * 22.0 + t * 4.2 + ripSum * 4.5);
+
+            // Warna dasar air reflektif: lebih jernih reflektif di tengah, sedikit lebih gelap di tepi.
+            float3 deepCol = iSkyReflectCol * 0.42;
+            float3 surfaceCol = mix(deepCol, iSkyReflectCol, clamp(0.52 + (1.0 - uv.y) * 0.34, 0.0, 1.0));
+            surfaceCol = mix(surfaceCol, iTorchReflectCol, clamp(iTorchFactor * (0.45 + 0.30 * microShimmer), 0.0, 0.72));
+            surfaceCol += float3(0.85, 0.95, 1.0) * (ripSum * 0.48 + iLightningFlash * 0.36);
+
+            // Kilau tepi specular tipis di garis atas genangan.
+            float specLine = (1.0 - smoothstep(0.0, 0.30, abs(uv.y - 0.32))) * (1.0 - abs(centered.x) * 0.75);
+            surfaceCol += float3(0.90, 0.97, 1.0) * specLine * (0.14 + 0.14 * microShimmer);
+
+            float waterAlpha = waterMask * clamp(0.28 + iWaterLevel * 0.46 + ripSum * 0.16, 0.0, 0.80);
+            float rimAlpha = wetRim * clamp(0.18 + iWaterLevel * 0.24, 0.0, 0.44);
+
+            float3 rimCol = float3(0.06, 0.08, 0.12);
+            float outA = clamp(max(waterAlpha, rimAlpha), 0.0, 0.84);
+            float3 outRgb = mix(rimCol, clamp(surfaceCol, float3(0.0), float3(1.0)), clamp(waterMask / max(waterMask + wetRim, 0.001), 0.0, 1.0));
+            return half4(outRgb * outA, outA);
+        }
+    """
 }

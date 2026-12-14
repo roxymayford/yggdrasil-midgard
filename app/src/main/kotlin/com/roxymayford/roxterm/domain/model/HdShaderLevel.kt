@@ -7,11 +7,13 @@ import androidx.compose.runtime.Immutable
  *
  * - [OFF]: hanya memakai pencahayaan standar (obor, atmosfer subuh/sore, oklusi badan).
  * - [BALANCED]: 4 efek ringan 60 fps (color grading + vignette, selective bloom, god rays, 48 partikel ambien).
- * - [ULTRA]: seluruh efek [BALANCED] ditambah 3 efek kaya (heat shimmer, dynamic 2D rim-light, atmospheric haze, 96 partikel).
- * - [EXTREME]: seluruh 9 efek generasi berikutnya dengan **HDR Bloom 1-pass terpadu** + distorsi UV
- *   dalam 1 pass `RenderEffect` tunggal agar tetap mengejar 50–60 fps di ponsel kelas menengah (112 partikel).
- * - [MAX]: puncak visual — seluruh 9 efek generasi berikutnya lengkap dengan **HDR Bloom multi-pass Gaussian GPU**
- *   (`Threshold -> Blur -> Plus`), distorsi UV terpadu, normal map per-pixel, bayangan 2D dinamis, cuaca dinamis,
+ * - [ULTRA]: seluruh efek [BALANCED] ditambah kabut atmosfer, cuaca dinamis, pantulan air danau,
+ *   heat shimmer, dynamic 2D rim-light, serta **bayangan proyeksi arah cahaya 2D** (96 partikel).
+ * - [EXTREME]: seluruh efek generasi berikutnya dengan **HDR Bloom 1-pass terpadu**, distorsi UV,
+ *   **bayangan shader penumbra lembut (dual-light)**, dan **genangan air hujan interaktif** (112 partikel).
+ * - [MAX]: puncak visual — seluruh efek generasi berikutnya lengkap dengan **HDR Bloom multi-pass Gaussian GPU**
+ *   (`Threshold -> Blur -> Plus`), distorsi UV terpadu, normal map per-pixel, **bayangan shader multi-cahaya
+ *   berpenumbra halus + proyeksi siluet**, **genangan air hujan reflektif + riak fisika**, cuaca dinamis,
  *   pantulan planar Surga/lava, awan & asap volumetrik, DoF parallax jauh, serta CA + film grain (128 partikel).
  */
 enum class HdShaderLevel(
@@ -241,6 +243,8 @@ data class HdShaderFeatureFlags(
     val hdrMultiPassBloom: Boolean,
     val normalMapPerPixelLighting: Boolean,
     val dynamicCastShadows: Boolean,
+    val shadowQualityTier: Int = 0,
+    val rainPuddles: Boolean = false,
     val dynamicWeather: Boolean,
     val planarReflections: Boolean,
     val volumetricCloudsAndSmoke: Boolean,
@@ -313,7 +317,18 @@ object HdShaderFeatureResolver {
             hdrSinglePassBloom = isExtreme && supportsAgsl,
             hdrMultiPassBloom = isMax && supportsAgsl,
             normalMapPerPixelLighting = extremeOrMax && supportsAgsl,
-            dynamicCastShadows = extremeOrMax,
+            // Bayangan proyeksi berlawanan sumber cahaya aktif mulai ULTRA (Tier 1),
+            // meningkat ke shader penumbra lembut dual-light di EXTREME (Tier 2) dan penuh di MAX (Tier 3).
+            dynamicCastShadows = ultraOrHigher,
+            shadowQualityTier = when (effectiveLevel) {
+                HdShaderLevel.OFF,
+                HdShaderLevel.BALANCED -> 0
+                HdShaderLevel.ULTRA -> 1
+                HdShaderLevel.EXTREME -> 2
+                HdShaderLevel.MAX -> 3
+            },
+            // Genangan air hujan berfisika riak & cipratan aktif khusus pada EXTREME & MAX saat hujan.
+            rainPuddles = extremeOrMax,
             // Cuaca dinamis (hujan, lantai basah, kabut subuh, petir Neraka) aktif di ULTRA, EXTREME & MAX;
             // Balanced tetap ringan/standar tanpa hujan (badai salju musim dingin berjalan di semua level).
             dynamicWeather = ultraOrHigher,

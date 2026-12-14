@@ -94,6 +94,7 @@ import com.roxymayford.roxterm.ui.world.input.PlatformerInputController
 import com.roxymayford.roxterm.ui.world.physics.PlatformerPhysics
 import com.roxymayford.roxterm.ui.world.physics.PlatformerTuning
 import com.roxymayford.roxterm.ui.world.physics.PlayerBody
+import com.roxymayford.roxterm.ui.world.physics.SnowPhysicsController
 import com.roxymayford.roxterm.ui.world.render.BakedTileMap
 import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
 import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
@@ -105,6 +106,9 @@ import com.roxymayford.roxterm.ui.world.render.hd.BotStatusFxMath
 import com.roxymayford.roxterm.ui.world.render.hd.HdShaderPipeline
 import com.roxymayford.roxterm.ui.world.render.hd.LakeWaterRenderer
 import com.roxymayford.roxterm.ui.world.render.hd.MaxFpsWatchdog
+import com.roxymayford.roxterm.ui.world.render.hd.RainPuddlePhysicsController
+import com.roxymayford.roxterm.ui.world.render.hd.SnowSurfaceRenderer
+import com.roxymayford.roxterm.ui.world.render.hd.SnowmanRenderer
 import com.roxymayford.roxterm.ui.world.render.hd.WorldSeasonController
 import com.roxymayford.roxterm.ui.world.render.hd.WorldSeasonRenderer
 import com.roxymayford.roxterm.ui.world.render.hd.WorldWeatherController
@@ -166,6 +170,9 @@ class WorldSimulationState {
     val cameraSnapshot = WorldCameraSnapshot()
     val particlePool = ParticlePool(ParticlePool.HD_WORLD_CAPACITY)
     val weatherController = WorldWeatherController()
+    val rainPuddleController = RainPuddlePhysicsController()
+    val snowPhysicsController = SnowPhysicsController()
+    val snowmanController = SnowmanPhysicsController()
     val seasonController = WorldSeasonController()
     val fpsWatchdog = MaxFpsWatchdog()
     val animalNpcController = AmbientAnimalNpcController()
@@ -190,6 +197,7 @@ class WorldSimulationState {
     var cameraSnapped = false
     var footstepDustAccumMs = 0f
     var footstepSfxCounter = 0
+    var npcSurfaceStepAccumMs = 0f
     var botParticleAccumMs = 0f
     var hearthParticleAccumMs = 0f
     var playerWarmthLevel = 0f
@@ -246,6 +254,7 @@ class WorldSimulationState {
     fun pauseForRouteExit() {
         inputController.clearAll()
         livingInteraction.clear(animalNpcController.npcs)
+        snowmanController.releaseBuildersOnly(animalNpcController.npcs)
         fishingController.cancel()
         lastStepFishingPhase = FishingPhase.IDLE
         lastStepCaughtFish = null
@@ -280,6 +289,7 @@ class WorldSimulationState {
     fun respawnToSpawn(world: RealmWorld) {
         inputController.clearAll()
         livingInteraction.clear(animalNpcController.npcs)
+        snowmanController.releaseBuildersOnly(animalNpcController.npcs)
         fishingController.reset()
         lastStepFishingPhase = FishingPhase.IDLE
         lastStepCaughtFish = null
@@ -340,6 +350,12 @@ class WorldSimulationState {
             lastUserActivityWallMs = System.currentTimeMillis()
         }
 
+        val groundSurfaceWorldY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+        snowPhysicsController.ensureInitialized(world)
+        val rainPuddlesEnabled = effectiveHdShaderLevel.isExtremeOrMax && activeSeason != WorldSeason.WINTER
+        var playerLandedThisFrame = false
+        var playerLandedSpeedThisFrame = 0f
+
         accumulatorSec += minOf(dtSec, PlatformerPhysics.FIXED_DT * MAX_STEPS_PER_FRAME)
         var steps = 0
         var doubleJumpedThisFrame = false
@@ -350,13 +366,19 @@ class WorldSimulationState {
             jumpPressedInFrame = jumpPressedInFrame || tickInput.jumpPressed
             actionPressedInFrame = actionPressedInFrame || tickInput.actionPressed
             if (!livingInteraction.isPlayerGrabbed) {
+                val snowDrag = if (playerBody.grounded && abs(playerBody.posY - groundSurfaceWorldY) <= 6f) {
+                    snowPhysicsController.computeSnowDragFactor(playerBody.posX)
+                } else {
+                    0f
+                }
                 PlatformerPhysics.step(
                     body = playerBody,
                     input = tickInput,
                     tileMap = world.tileMap,
                     tuning = tuning,
                     dt = PlatformerPhysics.FIXED_DT,
-                    isWaterFrozen = isLakeFrozen
+                    isWaterFrozen = isLakeFrozen,
+                    snowDragFactor = snowDrag
                 )
                 if (playerBody.justEnteredWater) {
                     fishingController.triggerWaterRipple(playerBody.posX)
@@ -372,7 +394,39 @@ class WorldSimulationState {
                         fishingController.triggerWaterRipple(playerBody.posX)
                         particlePool.emitWaterSplash(playerBody.posX, world.lakeSurfaceWorldY + 4f, isBig = false)
                     } else {
-                        particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                        val puddleSplash = if (rainPuddlesEnabled) {
+                            rainPuddleController.onEntityImpact(
+                                worldX = playerBody.posX,
+                                worldY = playerBody.posY,
+                                groundSurfaceWorldY = groundSurfaceWorldY,
+                                impactSpeed = 220f
+                            )
+                        } else {
+                            0f
+                        }
+                        val snowKick = snowPhysicsController.applyFootprintCompression(
+                            worldX = playerBody.posX,
+                            worldY = playerBody.posY,
+                            groundSurfaceWorldY = groundSurfaceWorldY,
+                            footHalfWidthWorld = 10f,
+                            velocityX = playerBody.vx,
+                            pressure = 0.65f
+                        )
+                        when {
+                            puddleSplash > 0.05f -> particlePool.emitPuddleSplash(
+                                originX = playerBody.posX,
+                                originY = groundSurfaceWorldY,
+                                moveVx = playerBody.vx,
+                                intensity = puddleSplash
+                            )
+                            snowKick > 0.4f -> particlePool.emitSnowStepPuff(
+                                originX = playerBody.posX,
+                                originY = groundSurfaceWorldY,
+                                moveVx = playerBody.vx,
+                                intensity = (snowKick / 3.5f).coerceIn(0.35f, 1f)
+                            )
+                            else -> particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                        }
                     }
                     particlePool.emitAngelWingSparkles(
                         originX = playerBody.posX,
@@ -395,8 +449,40 @@ class WorldSimulationState {
                     sfxSink.onDoubleJump()
                 }
                 if (playerBody.justLanded) {
+                    playerLandedThisFrame = true
+                    playerLandedSpeedThisFrame = maxOf(playerLandedSpeedThisFrame, playerBody.landedSpeed)
                     squashProgressMs = 0f
-                    particlePool.emitLandingDust(playerBody.posX, playerBody.posY, playerBody.landedSpeed)
+                    val puddleSplash = if (rainPuddlesEnabled) {
+                        rainPuddleController.onEntityImpact(
+                            worldX = playerBody.posX,
+                            worldY = playerBody.posY,
+                            groundSurfaceWorldY = groundSurfaceWorldY,
+                            impactSpeed = playerBody.landedSpeed
+                        )
+                    } else {
+                        0f
+                    }
+                    val snowDisplaced = snowPhysicsController.applyLandingImpact(
+                        worldX = playerBody.posX,
+                        worldY = playerBody.posY,
+                        groundSurfaceWorldY = groundSurfaceWorldY,
+                        impactSpeed = playerBody.landedSpeed,
+                        velocityX = playerBody.vx
+                    )
+                    when {
+                        puddleSplash > 0.05f -> particlePool.emitPuddleSplash(
+                            originX = playerBody.posX,
+                            originY = groundSurfaceWorldY,
+                            moveVx = 0f,
+                            intensity = maxOf(puddleSplash, 0.55f)
+                        )
+                        snowDisplaced > 0.5f -> particlePool.emitSnowLandBurst(
+                            originX = playerBody.posX,
+                            originY = groundSurfaceWorldY,
+                            impactSpeed = playerBody.landedSpeed
+                        )
+                        else -> particlePool.emitLandingDust(playerBody.posX, playerBody.posY, playerBody.landedSpeed)
+                    }
                     if (playerBody.landedSpeed >= MIN_LANDING_SFX_SPEED) {
                         sfxSink.onLand(playerBody.landedSpeed)
                     }
@@ -557,26 +643,75 @@ class WorldSimulationState {
             isPlayerGrabbedState.value = grabbedNow
         }
 
-        if (playerBody.grounded && !playerBody.inWater && abs(playerBody.vx) > 80f) {
-            footstepDustAccumMs += clampedDtMs
-            if (footstepDustAccumMs >= FOOTSTEP_DUST_INTERVAL_MS) {
-                footstepDustAccumMs = 0f
-                particlePool.spawn(
-                    particleKind = ParticlePool.KIND_DUST,
-                    startX = playerBody.posX,
-                    startY = playerBody.posY - 1f,
-                    velocityX = if (playerBody.facingRight) -18f else 18f,
-                    velocityY = -8f,
-                    lifetimeMs = 190f,
-                    pixelSize = 1f,
-                    argb = if (playerBody.onIce) 0xFFC8EEFF.toInt() else 0xFFAAB6C8.toInt()
+        if (playerBody.grounded && !playerBody.inWater && abs(playerBody.vx) > 28f) {
+            // Kompresi halus berkelanjutan saat Devil menginjak tumpukan salju.
+            val displacedSnow = snowPhysicsController.applyFootprintCompression(
+                worldX = playerBody.posX,
+                worldY = playerBody.posY,
+                groundSurfaceWorldY = groundSurfaceWorldY,
+                footHalfWidthWorld = 8.5f,
+                velocityX = playerBody.vx,
+                pressure = (0.34f * (dtSec * 60f)).coerceIn(0.12f, 0.55f)
+            )
+            if (rainPuddlesEnabled) {
+                val splashed = rainPuddleController.onEntityFootstep(
+                    worldX = playerBody.posX,
+                    worldY = playerBody.posY,
+                    groundSurfaceWorldY = groundSurfaceWorldY,
+                    moveSpeedAbs = abs(playerBody.vx),
+                    isPlayer = true
                 )
-                footstepSfxCounter = (footstepSfxCounter + 1) and 1
-                if (footstepSfxCounter == 1) {
-                    sfxSink.onFootstep()
+                if (splashed) {
+                    particlePool.emitPuddleSplash(
+                        originX = playerBody.posX,
+                        originY = groundSurfaceWorldY,
+                        moveVx = playerBody.vx,
+                        intensity = (abs(playerBody.vx) / 160f).coerceIn(0.32f, 0.85f)
+                    )
+                }
+            }
+
+            if (abs(playerBody.vx) > 75f) {
+                footstepDustAccumMs += clampedDtMs
+                if (footstepDustAccumMs >= FOOTSTEP_DUST_INTERVAL_MS) {
+                    footstepDustAccumMs = 0f
+                    if (displacedSnow > 0.25f) {
+                        particlePool.emitSnowStepPuff(
+                            originX = playerBody.posX,
+                            originY = groundSurfaceWorldY,
+                            moveVx = playerBody.vx,
+                            intensity = (displacedSnow / 2.2f).coerceIn(0.35f, 0.90f)
+                        )
+                    } else {
+                        particlePool.spawn(
+                            particleKind = ParticlePool.KIND_DUST,
+                            startX = playerBody.posX,
+                            startY = playerBody.posY - 1f,
+                            velocityX = if (playerBody.facingRight) -18f else 18f,
+                            velocityY = -8f,
+                            lifetimeMs = 190f,
+                            pixelSize = 1f,
+                            argb = if (playerBody.onIce) 0xFFC8EEFF.toInt() else 0xFFAAB6C8.toInt()
+                        )
+                    }
+                    footstepSfxCounter = (footstepSfxCounter + 1) and 1
+                    if (footstepSfxCounter == 1) {
+                        sfxSink.onFootstep()
+                    }
                 }
             }
         } else {
+            if (playerBody.grounded && !playerBody.inWater && snowPhysicsController.sampleDepthAt(playerBody.posX) > 2.2f) {
+                // Bahkan saat diam berdiri di salju tebal, bobot Devil sedikit memadatkan salju di bawah sepatu.
+                snowPhysicsController.applyFootprintCompression(
+                    worldX = playerBody.posX,
+                    worldY = playerBody.posY,
+                    groundSurfaceWorldY = groundSurfaceWorldY,
+                    footHalfWidthWorld = 7.5f,
+                    velocityX = 0f,
+                    pressure = (0.08f * (dtSec * 60f)).coerceIn(0.03f, 0.18f)
+                )
+            }
             footstepDustAccumMs = 0f
             footstepSfxCounter = 0
         }
@@ -677,7 +812,6 @@ class WorldSimulationState {
         )
 
         val isUltraOrHigher = effectiveHdShaderLevel.isUltraOrHigher
-        val groundSurfaceWorldY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
 
         // Musim & Badai Salju Musim Dingin berjalan di SEMUA tingkat grafik (Off..Max),
         // dengan kolisi salju langsung pada atap & dinding kayu gubuk Sarang NPC.
@@ -694,6 +828,82 @@ class WorldSimulationState {
             weatherOverrideMode = weatherOverrideMode,
             shelterBounds = world.nestShelter
         )
+
+        // Fisika tumpukan salju deformabel & proyek pembangunan Snowman oleh beberapa NPC roaming.
+        snowPhysicsController.step(
+            dtSec = dtSec,
+            world = world,
+            activeSeason = activeSeason,
+            snowstormIntensity = seasonController.snowstormIntensity
+        )
+        val snowmanFeedback = snowmanController.step(
+            dtSec = dtSec,
+            world = world,
+            activeSeason = activeSeason,
+            schedulePhase = AmbientSchedule.resolvePhase(daySeconds, seasonController.isSnowstormActive),
+            snowstormIntensity = seasonController.snowstormIntensity,
+            snowPhysics = snowPhysicsController,
+            npcs = animalNpcController.npcs,
+            playerX = playerBody.posX,
+            playerY = playerBody.posY,
+            playerVx = playerBody.vx,
+            playerJustLanded = playerLandedThisFrame,
+            playerLandedSpeed = playerLandedSpeedThisFrame
+        )
+        if (snowmanFeedback.emitPuff) {
+            particlePool.emitSnowmanBuildPuff(
+                originX = snowmanFeedback.puffX,
+                originY = snowmanFeedback.puffY,
+                celebration = snowmanFeedback.puffCelebration
+            )
+            if (snowmanFeedback.puffCelebration) {
+                sfxSink.onJump()
+            }
+        }
+
+        // Jejak kaki hewan NPC roaming di tumpukan salju dan cipratan di genangan air hujan.
+        npcSurfaceStepAccumMs += clampedDtMs
+        if (npcSurfaceStepAccumMs >= NPC_SURFACE_STEP_INTERVAL_MS) {
+            npcSurfaceStepAccumMs = 0f
+            val npcs = animalNpcController.npcs
+            for (i in npcs.indices) {
+                val npc = npcs[i]
+                if (!npc.isEarthResident || npc.isAirborne) continue
+                if (npc.behavior == AmbientAnimalState.WALK ||
+                    npc.behavior == AmbientAnimalState.RUN ||
+                    npc.controlledBySnowmanBuild
+                ) {
+                    val npcVx = if (npc.facingRight) npc.moveSpeedPxPerSec else -npc.moveSpeedPxPerSec
+                    if (snowPhysicsController.hasVisibleSnow()) {
+                        snowPhysicsController.applyFootprintCompression(
+                            worldX = npc.x,
+                            worldY = npc.y,
+                            groundSurfaceWorldY = groundSurfaceWorldY,
+                            footHalfWidthWorld = 6.5f,
+                            velocityX = npcVx,
+                            pressure = 0.28f
+                        )
+                    }
+                    if (rainPuddlesEnabled && rainPuddleController.hasVisiblePuddles()) {
+                        val npcSplashed = rainPuddleController.onEntityFootstep(
+                            worldX = npc.x,
+                            worldY = npc.y,
+                            groundSurfaceWorldY = groundSurfaceWorldY,
+                            moveSpeedAbs = npc.moveSpeedPxPerSec,
+                            isPlayer = false
+                        )
+                        if (npcSplashed) {
+                            particlePool.emitPuddleSplash(
+                                originX = npc.x,
+                                originY = groundSurfaceWorldY,
+                                moveVx = npcVx,
+                                intensity = 0.35f
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
         // Interaksi Hearth Bot (Bot Penghangat) saat badai salju aktif:
         // menyala terang & memancarkan kehangatan saat pemain mendekat.
@@ -740,7 +950,12 @@ class WorldSimulationState {
                 visibleWorldH = viewH,
                 groundSurfaceWorldY = groundSurfaceWorldY,
                 activeSeason = activeSeason,
-                snowstormIntensity = seasonController.snowstormIntensity
+                snowstormIntensity = seasonController.snowstormIntensity,
+                onRaindropLanded = if (rainPuddlesEnabled) {
+                    { impactX -> rainPuddleController.onRaindropImpact(impactX) }
+                } else {
+                    null
+                }
             )
             val boltSeedNow = weatherController.lightningBoltSeed
             if (boltSeedNow != lastLightningBoltSeed) {
@@ -760,6 +975,15 @@ class WorldSimulationState {
                 )
             }
         }
+
+        // Genangan air hujan interaktif khusus EXTREME & MAX saat hujan di zona Bumi.
+        rainPuddleController.step(
+            dtSec = dtSec,
+            world = world,
+            enabled = rainPuddlesEnabled,
+            rainIntensity = weatherController.rainIntensity,
+            activeSeason = activeSeason
+        )
 
         botParticleAccumMs += clampedDtMs
         if (botParticleAccumMs >= ParticlePool.BOT_AMBIENT_TICK_MS) {
@@ -800,6 +1024,7 @@ class WorldSimulationState {
         private const val MAX_FRAME_DT_MS = 66.7f
         private const val SQUASH_DURATION_MS = 180f
         private const val FOOTSTEP_DUST_INTERVAL_MS = 160f
+        private const val NPC_SURFACE_STEP_INTERVAL_MS = 140f
         private const val MIN_LANDING_SFX_SPEED = 60f
         private const val CAMERA_TARGET_OFFSET_Y = 26f
         internal const val HEARTH_WARMTH_RADIUS_X = 92f
@@ -2264,12 +2489,46 @@ private fun WorldPlatformerViewport(
                 }
             }
 
+            val sunAngleDraw = CelestialOrbitMath.sunAngleRad(currentDaySeconds)
+            val sunElevDraw = sin(sunAngleDraw.toDouble()).toFloat()
+
+            // Genangan air hujan reflektif & berfisika riak (khusus EXTREME & MAX saat hujan di Bumi).
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawRainPuddles(
+                    drawScope = this,
+                    puddles = simulation.rainPuddleController,
+                    weather = simulation.weatherController,
+                    world = worldLayout
+                )
+            }
+
+            // Lapisan belakang tumpukan salju deformabel (sebelum bayangan & karakter agar bayangan jatuh di atas salju!).
+            val hasDynamicSnow = simulation.snowPhysicsController.hasVisibleSnow()
+            if (hasDynamicSnow) {
+                SnowSurfaceRenderer.drawSnowBack(
+                    drawScope = this,
+                    snow = simulation.snowPhysicsController,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    sunAngleRad = sunAngleDraw,
+                    sunElev = sunElevDraw
+                )
+            }
+
             if (hdShaderEnabled) {
                 hdShaderPipeline.drawDynamicCastShadows(
                     drawScope = this,
                     world = worldLayout,
+                    spriteBundle = spriteBundle,
                     playerPose = simulation.playerPose,
-                    agentNodes = nodes
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    agentNodes = nodes,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    snowmen = simulation.snowmanController.snowmen,
+                    isSnowstormActive = isSnowstormActiveNow,
+                    isWinterSnow = isWinterNow || hasDynamicSnow,
+                    elapsedMs = simulation.elapsedMs
                 )
             }
 
@@ -2430,6 +2689,21 @@ private fun WorldPlatformerViewport(
                     cameraOriginX = effectiveCamX,
                     cameraOriginY = effectiveCamY,
                     worldScale = worldScale
+                )
+            }
+
+            // Gambar seluruh Snowman kolaboratif buatan NPC roaming & bola salju yang sedang digulung.
+            if (simulation.snowmanController.activeSnowmanCount() > 0 || simulation.snowmanController.isBuildInProgress) {
+                SnowmanRenderer.drawSnowmenAndSnowballs(
+                    drawScope = this,
+                    controller = simulation.snowmanController,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    sunAngleRad = sunAngleDraw,
+                    elapsedMs = simulation.elapsedMs,
+                    windPhaseSec = simulation.weatherController.windPhaseSec,
+                    windStrength = simulation.weatherController.windStrength
                 )
             }
 
@@ -2704,6 +2978,16 @@ private fun WorldPlatformerViewport(
                 if (devilAtlas != null) {
                     val squashX = simulation.computeSquashScaleX()
                     val squashY = simulation.computeSquashScaleY()
+                    val groundRowY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+                    val devilSnowSinkY = if (simulation.playerPose.grounded &&
+                        !simulation.playerBody.inWater &&
+                        abs(simulation.playerPose.y - groundRowY) <= 5f
+                    ) {
+                        simulation.snowPhysicsController.computeFootSinkWorldPx(simulation.playerPose.x) * 0.55f
+                    } else {
+                        0f
+                    }
+                    val devilDrawY = simulation.playerPose.y + devilSnowSinkY
                     val drewNormalDevil = hdShaderEnabled &&
                         devilAtlas.backWearables.isEmpty() &&
                         devilAtlas.frontWearables.isEmpty() &&
@@ -2712,7 +2996,7 @@ private fun WorldPlatformerViewport(
                             normalCacheKey = devilKey,
                             loaded = devilAtlas,
                             worldX = simulation.playerPose.x,
-                            worldY = simulation.playerPose.y,
+                            worldY = devilDrawY,
                             facingRight = simulation.playerPose.facingRight,
                             animName = simulation.playerPose.animName,
                             animElapsedMs = simulation.playerPose.animElapsedMs,
@@ -2725,7 +3009,7 @@ private fun WorldPlatformerViewport(
                             drawScope = this,
                             loaded = devilAtlas,
                             worldX = simulation.playerPose.x,
-                            worldY = simulation.playerPose.y,
+                            worldY = devilDrawY,
                             cameraOriginX = effectiveCamX,
                             cameraOriginY = effectiveCamY,
                             worldScale = worldScale,
@@ -2747,7 +3031,7 @@ private fun WorldPlatformerViewport(
                         equippedItem = uiState.inventoryState.equippedItem,
                         inventoryItems = spriteBundle.inventoryItems,
                         playerX = simulation.playerPose.x,
-                        playerY = simulation.playerPose.y,
+                        playerY = devilDrawY,
                         facingRight = simulation.playerPose.facingRight,
                         fishingPhase = simulation.fishingController.phase,
                         cameraOriginX = effectiveCamX,
@@ -2797,6 +3081,17 @@ private fun WorldPlatformerViewport(
                         )
                     }
                 }
+            }
+
+            // Bibir salju depan tipis menimpa bagian bawah sepatu & cakar saat berjalan menembus tumpukan salju.
+            if (hasDynamicSnow) {
+                SnowSurfaceRenderer.drawSnowForegroundLip(
+                    drawScope = this,
+                    snow = simulation.snowPhysicsController,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale
+                )
             }
 
             // Lapisan depan shader air Danau Bumi (translucent di atas kaki pemain yang berenang & pelampung pancing).
@@ -2911,7 +3206,8 @@ private fun WorldPlatformerViewport(
                 cameraOriginY = effectiveCamY,
                 worldScale = worldScale,
                 reduceFlashing = uiState.reduceFlashing,
-                playerWarmthLevel = simulation.playerWarmthLevel
+                playerWarmthLevel = simulation.playerWarmthLevel,
+                hasDynamicSnowSurface = hasDynamicSnow
             )
 
             if (hdShaderEnabled) {
