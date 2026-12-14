@@ -188,7 +188,7 @@ class RainPuddleRenderer(
             }
         }
         val skyColor = Color(skyR, skyG, skyB, 1f)
-        val useAgsl = ctx.features.usesAgslBackend && agslBridge != null
+        val bridge = if (ctx.features.usesAgslBackend) agslBridge else null
         val torches = world.torches
 
         for (i in 0 until puddles.puddleCount) {
@@ -263,7 +263,7 @@ class RainPuddleRenderer(
                 if (picked >= 3) break
             }
 
-            val drewAgsl = useAgsl && agslBridge?.drawPuddle(
+            val drewAgsl = bridge != null && bridge.drawPuddle(
                 drawScope = drawScope,
                 left = left,
                 top = top,

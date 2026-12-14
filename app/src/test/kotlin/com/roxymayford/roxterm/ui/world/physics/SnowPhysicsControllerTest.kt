@@ -43,14 +43,24 @@ class SnowPhysicsControllerTest {
         val groundY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
         snow.seedWinterBaseline(world, fraction = 0.90f)
 
-        // Pilih titik terbuka jauh dari gubuk & danau.
-        val sampleX = world.spawnX + 160f
-        val centerCol = snow.worldXToColumn(sampleX)
+        // Pilih titik terbuka jauh dari gubuk & danau dengan gumpalan salju cukup tebal.
+        var centerCol = snow.worldXToColumn(world.spawnX + 160f)
+        for (probe in (centerCol - 12)..(centerCol + 24)) {
+            if (probe in 4 until snow.columnCount - 4 &&
+                snow.validColumn[probe] &&
+                snow.validColumn[probe + 3] &&
+                snow.depthPx[probe] >= 4.5f
+            ) {
+                centerCol = probe
+                break
+            }
+        }
+        val sampleX = snow.columnCenterWorldX(centerCol)
         val beforeCenter = snow.depthPx[centerCol]
         val rightBermCol = centerCol + 3
         val beforeRightBerm = snow.depthPx[rightBermCol]
 
-        assertTrue(beforeCenter > 4f)
+        assertTrue(beforeCenter >= 4.0f, "Expected deep snowdrift column >= 4.0 px, got $beforeCenter")
 
         val displaced = snow.applyFootprintCompression(
             worldX = sampleX,

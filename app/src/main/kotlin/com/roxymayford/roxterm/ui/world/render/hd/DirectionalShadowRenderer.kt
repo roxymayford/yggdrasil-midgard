@@ -217,7 +217,7 @@ class DirectionalShadowRenderer(
             isWinterSnow = isWinterSnow,
             useAgslPenumbra = useAgslPenumbra,
             allowDualShadow = allowDualShadow,
-            silhouetteAtlas = if (drawProjectedSilhouettes) spriteBundle?.butlerAtlas else null,
+            silhouetteAtlas = if (drawProjectedSilhouettes) spriteBundle.butlerAtlas else null,
             silhouetteFacingRight = playerPose.x >= world.butlerX,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs
@@ -236,7 +236,7 @@ class DirectionalShadowRenderer(
             isWinterSnow = isWinterSnow,
             useAgslPenumbra = useAgslPenumbra,
             allowDualShadow = allowDualShadow,
-            silhouetteAtlas = if (drawProjectedSilhouettes) spriteBundle?.erebusAtlas else null,
+            silhouetteAtlas = if (drawProjectedSilhouettes) spriteBundle.erebusAtlas else null,
             silhouetteFacingRight = playerPose.x >= world.erebusX,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs
@@ -269,7 +269,7 @@ class DirectionalShadowRenderer(
         for (i in agentNodes.indices) {
             val node = agentNodes[i]
             val botAtlas = if (drawProjectedSilhouettes) {
-                spriteBundle?.characterForSkin(node.assignedSkin)
+                spriteBundle.characterForSkin(node.assignedSkin)
             } else {
                 null
             }
@@ -366,7 +366,7 @@ class DirectionalShadowRenderer(
             }
             val devilKey = if (isHoldingDefaultSwords) "devil" else "devil_unarmed"
             val devilAtlas = if (drawProjectedSilhouettes) {
-                spriteBundle?.characters?.get(devilKey) ?: spriteBundle?.characters?.get("devil")
+                spriteBundle.characters[devilKey] ?: spriteBundle.characters["devil"]
             } else {
                 null
             }

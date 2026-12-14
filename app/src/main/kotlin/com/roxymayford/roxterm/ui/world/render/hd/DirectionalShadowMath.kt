@@ -128,8 +128,8 @@ object DirectionalShadowMath {
             WorldZone.HELL -> {
                 // Celah cahaya langit Neraka berada di kiri atas (0.24 viewport), bayangan condong ke kanan.
                 celestialSlopeX = 0.74f
-                celestialStrength = 0.40f
-                celestialBaseAlpha = 0.30f
+                celestialStrength = 0.30f
+                celestialBaseAlpha = 0.28f
                 celestialSoftness = 0.38f
             }
             WorldZone.HEAVEN -> {
@@ -283,15 +283,24 @@ object DirectionalShadowMath {
 
         // 5. Bayangan sekunder (dual-light pada EXTREME & MAX) bila ada sumber kedua di arah cukup berbeda.
         if (allowDualShadow) {
-            val secSlope: Float
-            val secWeight: Float
-            val secAlphaRaw: Float
+            var secSlope = 0f
+            var secWeight = 0f
+            var secAlphaRaw = 0f
             if (localDominates) {
-                if (secondLocalWeight > celestialStrength && abs(secondLocalSlopeX - primarySlopeX) > 0.35f) {
+                val secondLocalDistinct = secondLocalWeight > 0.14f && abs(secondLocalSlopeX - primarySlopeX) > 0.32f
+                val celestialDistinct = celestialStrength > 0.14f && abs(celestialSlopeX - primarySlopeX) > 0.32f
+                val secondLocalOpposing = secondLocalSlopeX * primarySlopeX < 0f
+                val secondLocalScore = if (secondLocalDistinct) {
+                    secondLocalWeight * if (secondLocalOpposing) 1.25f else 1.0f
+                } else {
+                    0f
+                }
+                val celestialScore = if (celestialDistinct) celestialStrength else 0f
+                if (secondLocalScore >= celestialScore && secondLocalDistinct) {
                     secSlope = secondLocalSlopeX
                     secWeight = secondLocalWeight
-                    secAlphaRaw = secondLocalAlpha * 0.62f
-                } else {
+                    secAlphaRaw = secondLocalAlpha * 0.65f
+                } else if (celestialDistinct) {
                     secSlope = celestialSlopeX
                     secWeight = celestialStrength
                     secAlphaRaw = celestialBaseAlpha * 0.55f
