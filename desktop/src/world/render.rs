@@ -115,6 +115,7 @@ pub fn torch_light_intensity_lit(zone: Zone, sun_elevation: f32, is_lit: bool) -
 }
 
 /// Intensitas cahaya obor/lentera (`0.0..1.0`) berdasarkan zona dan elevasi matahari.
+#[cfg(test)]
 pub fn torch_light_intensity(zone: Zone, sun_elevation: f32) -> f32 {
     if zone == Zone::Earth {
         let nf = earth_night_factor(sun_elevation);
