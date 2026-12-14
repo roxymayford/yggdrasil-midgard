@@ -1398,85 +1398,24 @@ object HdShaderSources {
     """
 
     /**
-     * Pass 18 (ULTRA/EXTREME/MAX, API 33+): Bayangan Permukaan Lantai HD-2D (*Ground Cast Shadow AGSL* — `BlendMode.MULTIPLY`).
-     * - Merender kapsul meruncing halus C∞ di atas bidang tanah/platform mengikuti vektor proyeksi Matahari, Bulan,
-     *   maupun titik cahaya Obor dengan pelebaran penumbra *contact-hardening* & inti AO kontak pekat di kaki.
-     * - Menggunakan *soft horizontal feathering* (`iClipX`) agar bayangan di platform melayang memudar lembut
-     *   di tepi platform tanpa pernah menghasilkan garis potong kotak keras.
-     * - Mengembalikan warna *premultiplied* untuk `BlendMode.MULTIPLY` (`half4(iAmbientRgb * outA, outA)`).
+     * Pass 18/23/30 (ULTRA/EXTREME/MAX, API 33+): Bayangan Volumetrik Sprite 2D RDR2-Style
+     * (*Pure-2D Beer-Lambert Cone-Filtered Volumetric Sprite Shadow AGSL* — `BlendMode.MULTIPLY`).
+     * - Murni koordinat 2D `(x, y)` tanpa variabel 3D `z`: melacak sinar mundur dari piksel menuju sumber cahaya
+     *   (arah Matahari/Bulan/Zona atau radial Obor/Hearth) menembus kotak sprite dengan **12-step Beer-Lambert
+     *   cone-filtered integral** sehingga kanopi pohon maupun siluet karakter memancar halus seperti shaft cahaya
+     *   hutan RDR2 tanpa garis *pinstripe* 1px atau *zebra bands*.
+     * - Menghilangkan selubung abu-abu dengan `BlendMode.MULTIPLY` (`half4(iAmbientRgb * outA, outA)`).
+     * - *Soft platform edge feathering* (`iPlatformClip`) hanya diterapkan pada pita tanah (`groundDepth > 0.0`)
+     *   sehingga bayangan volumetrik obor di udara/dinding Neraka tidak pernah terpotong garis kotak tajam.
      */
-    const val GROUND_CAST_SHADOW_AGSL: String = """
-        uniform float2 iOrigin;
-        uniform float2 iCastVec;
-        uniform float4 iRadii;
-        uniform float4 iClipX;
-        uniform float iAlpha;
-        uniform float3 iAmbientRgb;
-
-        half4 main(float2 fragCoord) {
-            if (iAlpha <= 0.004) {
-                return half4(0.0);
-            }
-
-            float rx = max(iRadii.x, 1.5);
-            float ry = max(iRadii.y, 1.2);
-            float tipScale = clamp(iRadii.z, 0.35, 1.65);
-            float softness = clamp(iRadii.w, 0.10, 0.95);
-
-            float feather = max(iClipX.z, 1.0);
-            float clipMask = smoothstep(iClipX.x, iClipX.x + feather, fragCoord.x) *
-                (1.0 - smoothstep(iClipX.y - feather, iClipX.y, fragCoord.x));
-            if (clipMask <= 0.004) {
-                return half4(0.0);
-            }
-
-            float castLen = length(iCastVec);
-            float2 dir = castLen > 0.5 ? (iCastVec / castLen) : float2(1.0, 0.0);
-            float2 rel = fragCoord - iOrigin;
-            float along = dot(rel, dir);
-            float t = castLen > 0.5 ? clamp(along / castLen, 0.0, 1.0) : 0.0;
-
-            float2 closestPt = iOrigin + iCastVec * t;
-            float widthScale = mix(1.0, tipScale, t) * (1.0 + t * softness * 0.45);
-            float heightScale = 1.0 + t * (0.25 + softness * 0.55);
-
-            float dx = (fragCoord.x - closestPt.x) / max(rx * widthScale, 1.0);
-            float dy = (fragCoord.y - closestPt.y) / max(ry * heightScale, 1.0);
-            float dist = sqrt(dx * dx + dy * dy);
-
-            float edgeSoft = clamp(0.28 + softness * (0.26 + 0.54 * t), 0.20, 0.95);
-            float bodyMask = 1.0 - smoothstep(max(1.0 - edgeSoft, 0.02), 1.0 + edgeSoft * 0.65, dist);
-
-            float safeT = max(t, 0.0001);
-            float lenFade = mix(1.0, 0.28, pow(safeT, 0.78)) * (1.0 - smoothstep(0.68, 1.0, t));
-
-            float cdx = rel.x / max(rx * 0.94, 1.0);
-            float cdy = rel.y / max(ry * 0.84, 1.0);
-            float contactDist = sqrt(cdx * cdx + cdy * cdy);
-            float contactCore = (1.0 - smoothstep(0.18, 1.02, contactDist)) * clamp(iClipX.w, 0.0, 1.0);
-
-            float outA = clamp((bodyMask * lenFade + contactCore * 0.48) * clipMask * iAlpha, 0.0, 0.84);
-            if (outA <= 0.004) {
-                return half4(0.0);
-            }
-            return half4(iAmbientRgb * outA, outA);
-        }
-    """
-
-    /**
-     * Pass 19 (ULTRA/EXTREME/MAX, API 33+): Bayangan Siluet Dinding Fisik HD-2D (*Wall Cast Shadow AGSL* — `BlendMode.MULTIPLY`).
-     * - HANYA merender di atas permukaan dinding vertikal fisik nyata (`iWallRect`: dinding papan Gubuk,
-     *   dinding bata kastil bilik Neraka, atau batang Pohon Yggdrasil) dengan *feather* lembut — 0 bayangan di langit!
-     * - Menggunakan **9-tap Golden-Angle Poisson-Gaussian Disc Blur** dengan *contact-hardening* (tajam di kaki,
-     *   lembut meluas di atas) agar siluet karakter di dinding tampak halus seperti game HD-2D / AAA.
-     */
-    const val WALL_CAST_SHADOW_AGSL: String = """
+    const val VOLUMETRIC_2D_SPRITE_SHADOW_AGSL: String = """
         uniform shader iSprite;
         uniform float4 iSrcRect;
         uniform float4 iSpriteScreen;
-        uniform float4 iWallRect;
-        uniform float4 iProjParams;
-        uniform float4 iStyle;
+        uniform float4 iLightVec;
+        uniform float4 iLightMode;
+        uniform float4 iShadowStyle;
+        uniform float4 iPlatformClip;
         uniform float3 iAmbientRgb;
 
         float sampleSpriteTexel(float2 screenPt, float2 bMin, float2 bSize, float flipX) {
@@ -1493,56 +1432,279 @@ object HdShaderSources {
         }
 
         half4 main(float2 fragCoord) {
-            float baseAlpha = iStyle.x;
-            float wallFeather = max(iStyle.y, 1.0);
-            float excludeSelf = iStyle.z;
-            float vertStretch = max(iStyle.w, 0.25);
+            float baseAlpha = iShadowStyle.x;
             if (baseAlpha <= 0.004) {
                 return half4(0.0);
             }
 
-            float wallMask = smoothstep(iWallRect.x, iWallRect.x + wallFeather, fragCoord.x) *
-                (1.0 - smoothstep(iWallRect.z - wallFeather, iWallRect.z, fragCoord.x)) *
-                smoothstep(iWallRect.y, iWallRect.y + wallFeather, fragCoord.y) *
-                (1.0 - smoothstep(iWallRect.w - wallFeather * 0.35, iWallRect.w + 2.0, fragCoord.y));
-            if (wallMask <= 0.004) {
+            float groundY = iLightVec.w;
+            float groundStripScale = max(iPlatformClip.w, 1.0);
+            float groundDepth = fragCoord.y - groundY;
+            if (groundDepth >= groundStripScale) {
                 return half4(0.0);
             }
 
             float2 bMin = iSpriteScreen.xy;
             float2 bSize = max(iSpriteScreen.zw, float2(1.0, 1.0));
-            float flipX = iProjParams.w;
+            float flipX = iLightMode.z;
+            float excludeSelf = iLightMode.w;
 
-            if (excludeSelf > 0.5) {
+            if (excludeSelf > 0.5 && groundDepth <= 0.0) {
                 if (sampleSpriteTexel(fragCoord, bMin, bSize, flipX) > 0.15) {
                     return half4(0.0);
                 }
             }
 
-            float footY = bMin.y + bSize.y;
-            float heightFrac = clamp((footY - fragCoord.y) / max(bSize.y, 16.0), 0.0, 1.0);
-            float2 basePt = fragCoord - float2(iProjParams.x, iProjParams.y);
-            basePt.y = footY - (footY - basePt.y) / vertStretch;
+            float platClip = 1.0;
+            if (groundDepth > 0.0) {
+                float feather = max(iPlatformClip.z, 1.0);
+                platClip = smoothstep(iPlatformClip.x, iPlatformClip.x + feather, fragCoord.x) *
+                    (1.0 - smoothstep(iPlatformClip.y - feather, iPlatformClip.y, fragCoord.x));
+                if (platClip <= 0.004) {
+                    return half4(0.0);
+                }
+            }
 
-            float blurR = max(iProjParams.z, 0.8) * (0.35 + 0.85 * heightFrac);
+            float2 traceOrigin = groundDepth > 0.0 ? float2(fragCoord.x, groundY) : fragCoord;
+            float maxCastLen = max(iLightVec.z, 1.0);
+            float isRadial = iLightMode.x;
+            float minS = max(iLightMode.y, 0.0);
+            float softness = clamp(iShadowStyle.y, 0.10, 0.95);
+            float worldScale = max(iShadowStyle.w, 0.25);
 
-            // 9-tap Golden-Angle Vogel disc sampling untuk penumbra Gaussian isotropik nol-artefak.
-            float occ = sampleSpriteTexel(basePt, bMin, bSize, flipX) * 0.20;
-            occ += sampleSpriteTexel(basePt + float2(0.220, 0.120) * blurR, bMin, bSize, flipX) * 0.12;
-            occ += sampleSpriteTexel(basePt + float2(-0.340, 0.260) * blurR, bMin, bSize, flipX) * 0.12;
-            occ += sampleSpriteTexel(basePt + float2(0.050, -0.555) * blurR, bMin, bSize, flipX) * 0.12;
-            occ += sampleSpriteTexel(basePt + float2(0.490, 0.440) * blurR, bMin, bSize, flipX) * 0.12;
-            occ += sampleSpriteTexel(basePt + float2(-0.730, -0.180) * blurR, bMin, bSize, flipX) * 0.08;
-            occ += sampleSpriteTexel(basePt + float2(0.410, -0.735) * blurR, bMin, bSize, flipX) * 0.08;
-            occ += sampleSpriteTexel(basePt + float2(-0.180, 0.900) * blurR, bMin, bSize, flipX) * 0.08;
-            occ += sampleSpriteTexel(basePt + float2(0.890, -0.390) * blurR, bMin, bSize, flipX) * 0.08;
+            float2 rd;
+            float tExitMax = maxCastLen;
+            float lightRangeFade = 1.0;
 
-            if (occ <= 0.008) {
+            if (isRadial > 0.5) {
+                float2 toP = traceOrigin - iLightVec.xy;
+                float distP = length(toP);
+                if (distP <= max(minS, 2.0)) {
+                    return half4(0.0);
+                }
+                rd = -toP / distP;
+                tExitMax = min(maxCastLen, max(distP - 2.0, 0.0));
+                float lightRadius = max(iShadowStyle.z, 16.0);
+                lightRangeFade = 1.0 - smoothstep(lightRadius * 0.45, lightRadius * 1.08, distP);
+                if (lightRangeFade <= 0.004) {
+                    return half4(0.0);
+                }
+            } else {
+                float2 dir = iLightVec.xy;
+                float dirLen = length(dir);
+                rd = dirLen > 1e-4 ? (-dir / dirLen) : float2(0.0, -1.0);
+            }
+
+            float maxConeR = clamp(maxCastLen * (0.055 + softness * 0.130) + 3.2 * worldScale, 3.2 * worldScale, 34.0 * worldScale);
+            float2 boxMin = bMin - float2(maxConeR, maxConeR);
+            float2 boxMax = bMin + bSize + float2(maxConeR, maxConeR);
+            float2 safeRd = float2(
+                abs(rd.x) > 1e-4 ? rd.x : (rd.x >= 0.0 ? 1e-4 : -1e-4),
+                abs(rd.y) > 1e-4 ? rd.y : (rd.y >= 0.0 ? 1e-4 : -1e-4)
+            );
+            float2 t0 = (boxMin - traceOrigin) / safeRd;
+            float2 t1 = (boxMax - traceOrigin) / safeRd;
+            float2 tNear2 = min(t0, t1);
+            float2 tFar2 = max(t0, t1);
+            float tEnter = max(max(tNear2.x, tNear2.y), minS);
+            float tExit = min(min(tFar2.x, tFar2.y), tExitMax);
+            if (tExit <= tEnter) {
                 return half4(0.0);
             }
 
-            float heightDecay = mix(1.0, 0.62, heightFrac);
-            float outA = clamp(occ * wallMask * heightDecay * baseAlpha, 0.0, 0.82);
+            float ds = (tExit - tEnter) / 12.0;
+            float lambda = 12.0 * worldScale;
+            float2 perp = float2(-rd.y, rd.x);
+            float tau = 0.0;
+            float weightSum = 0.0;
+            float totalWeight = 0.0;
+
+            for (int i = 0; i < 12; i++) {
+                float u = (float(i) + 0.5) / 12.0;
+                float s = mix(tEnter, tExit, u);
+                float2 pt = traceOrigin + rd * s;
+                float coneR = clamp(s * (0.055 + softness * 0.130) + 2.8 * worldScale, 2.8 * worldScale, maxConeR);
+                float alongBlur = min(ds * 0.34, coneR * 0.75);
+
+                float tap0 = sampleSpriteTexel(pt, bMin, bSize, flipX);
+                float tap1 = sampleSpriteTexel(pt + perp * coneR, bMin, bSize, flipX);
+                float tap2 = sampleSpriteTexel(pt - perp * coneR, bMin, bSize, flipX);
+                float tap3 = sampleSpriteTexel(pt + rd * alongBlur + perp * (coneR * 0.45), bMin, bSize, flipX);
+                float tap4 = sampleSpriteTexel(pt - rd * alongBlur - perp * (coneR * 0.45), bMin, bSize, flipX);
+                float a = tap0 * 0.34 + (tap1 + tap2) * 0.21 + (tap3 + tap4) * 0.12;
+
+                if (a > 0.004) {
+                    tau += a * (ds / lambda);
+                    weightSum += a * s;
+                    totalWeight += a;
+                }
+            }
+
+            if (tau <= 0.004 || totalWeight <= 0.004) {
+                return half4(0.0);
+            }
+
+            float hitS = clamp(weightSum / totalWeight, 0.0, maxCastLen);
+            float normDist = clamp(hitS / maxCastLen, 0.0, 1.0);
+            float occ = smoothstep(0.04, 0.80, 1.0 - exp(-tau));
+            float coreDarkness = exp(-normDist * 1.95);
+            float safeD = max(normDist, 0.0001);
+            float midBodyGrad = mix(1.0, 0.28, pow(safeD, 0.76));
+            float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.46, 0.0, 1.15);
+
+            float surfaceWeight = groundDepth > 0.0
+                ? 1.16 * (1.0 - smoothstep(0.18, 1.0, clamp(groundDepth / groundStripScale, 0.0, 1.0))) *
+                    (1.0 - smoothstep(0.72, 1.0, normDist))
+                : 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+
+            float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, 0.82);
+            if (outA <= 0.004) {
+                return half4(0.0);
+            }
+            return half4(iAmbientRgb * outA, outA);
+        }
+    """
+
+    /**
+     * Pass 18/23 (ULTRA/EXTREME/MAX, API 33+): Bayangan Volumetrik Geometri Persegi Panjang 2D
+     * (*Pure-2D Analytic SDF Box Volumetric Shadow AGSL* — `BlendMode.MULTIPLY`).
+     * - Murni koordinat 2D `(x, y)` untuk booth melayang Neraka, pedestal DirtLock, dermaga, rak pancing, & meja makan.
+     * - Menggunakan integral **8-step Beer-Lambert SDF Box** yang melebar mulus sesuai jarak penumbra,
+     *   gradasi titik gelap inti (`exp(-normDist * 1.95)`), dan *platform edge feather* khusus lantai.
+     */
+    const val VOLUMETRIC_2D_BOX_SHADOW_AGSL: String = """
+        uniform float4 iBoxRect;
+        uniform float4 iLightVec;
+        uniform float4 iLightMode;
+        uniform float4 iShadowStyle;
+        uniform float4 iPlatformClip;
+        uniform float3 iAmbientRgb;
+
+        half4 main(float2 fragCoord) {
+            float baseAlpha = iShadowStyle.x;
+            if (baseAlpha <= 0.004) {
+                return half4(0.0);
+            }
+
+            float groundY = iLightVec.w;
+            float groundStripScale = max(iPlatformClip.w, 1.0);
+            float groundDepth = fragCoord.y - groundY;
+            if (groundDepth >= groundStripScale) {
+                return half4(0.0);
+            }
+
+            float2 bMin = iBoxRect.xy;
+            float2 bSize = max(iBoxRect.zw, float2(1.0, 1.0));
+            float2 bMax = bMin + bSize;
+            float excludeSelf = iLightMode.w;
+
+            if (excludeSelf > 0.5 && groundDepth <= 0.0) {
+                if (fragCoord.x >= bMin.x && fragCoord.x <= bMax.x &&
+                    fragCoord.y >= bMin.y && fragCoord.y <= bMax.y
+                ) {
+                    return half4(0.0);
+                }
+            }
+
+            float platClip = 1.0;
+            if (groundDepth > 0.0) {
+                float feather = max(iPlatformClip.z, 1.0);
+                platClip = smoothstep(iPlatformClip.x, iPlatformClip.x + feather, fragCoord.x) *
+                    (1.0 - smoothstep(iPlatformClip.y - feather, iPlatformClip.y, fragCoord.x));
+                if (platClip <= 0.004) {
+                    return half4(0.0);
+                }
+            }
+
+            float2 traceOrigin = groundDepth > 0.0 ? float2(fragCoord.x, groundY) : fragCoord;
+            float maxCastLen = max(iLightVec.z, 1.0);
+            float isRadial = iLightMode.x;
+            float minS = max(iLightMode.y, 0.0);
+            float softness = clamp(iShadowStyle.y, 0.10, 0.95);
+            float worldScale = max(iShadowStyle.w, 0.25);
+
+            float2 rd;
+            float tExitMax = maxCastLen;
+            float lightRangeFade = 1.0;
+
+            if (isRadial > 0.5) {
+                float2 toP = traceOrigin - iLightVec.xy;
+                float distP = length(toP);
+                if (distP <= max(minS, 2.0)) {
+                    return half4(0.0);
+                }
+                rd = -toP / distP;
+                tExitMax = min(maxCastLen, max(distP - 2.0, 0.0));
+                float lightRadius = max(iShadowStyle.z, 16.0);
+                lightRangeFade = 1.0 - smoothstep(lightRadius * 0.45, lightRadius * 1.08, distP);
+                if (lightRangeFade <= 0.004) {
+                    return half4(0.0);
+                }
+            } else {
+                float2 dir = iLightVec.xy;
+                float dirLen = length(dir);
+                rd = dirLen > 1e-4 ? (-dir / dirLen) : float2(0.0, -1.0);
+            }
+
+            float maxBlurR = clamp(maxCastLen * (0.055 + softness * 0.145) + 3.5 * worldScale, 3.5 * worldScale, 38.0 * worldScale);
+            float2 boxMin = bMin - float2(maxBlurR, maxBlurR);
+            float2 boxMax = bMax + float2(maxBlurR, maxBlurR);
+            float2 safeRd = float2(
+                abs(rd.x) > 1e-4 ? rd.x : (rd.x >= 0.0 ? 1e-4 : -1e-4),
+                abs(rd.y) > 1e-4 ? rd.y : (rd.y >= 0.0 ? 1e-4 : -1e-4)
+            );
+            float2 t0 = (boxMin - traceOrigin) / safeRd;
+            float2 t1 = (boxMax - traceOrigin) / safeRd;
+            float2 tNear2 = min(t0, t1);
+            float2 tFar2 = max(t0, t1);
+            float tEnter = max(max(tNear2.x, tNear2.y), minS);
+            float tExit = min(min(tFar2.x, tFar2.y), tExitMax);
+            if (tExit <= tEnter) {
+                return half4(0.0);
+            }
+
+            float2 boxHalf = bSize * 0.5;
+            float2 boxCenter = bMin + boxHalf;
+            float ds = (tExit - tEnter) / 8.0;
+            float lambda = 12.0 * worldScale;
+            float tau = 0.0;
+            float weightSum = 0.0;
+            float totalWeight = 0.0;
+
+            for (int i = 0; i < 8; i++) {
+                float u = (float(i) + 0.5) / 8.0;
+                float s = mix(tEnter, tExit, u);
+                float2 pt = traceOrigin + rd * s;
+                float blurR = clamp(s * (0.055 + softness * 0.145) + 3.5 * worldScale, 3.5 * worldScale, maxBlurR);
+                float2 dBox = abs(pt - boxCenter) - boxHalf;
+                float boxDist = length(max(dBox, float2(0.0, 0.0))) + min(max(dBox.x, dBox.y), 0.0);
+                float a = 1.0 - smoothstep(-blurR * 0.22, blurR * 1.05, boxDist);
+
+                if (a > 0.004) {
+                    tau += a * (ds / lambda);
+                    weightSum += a * s;
+                    totalWeight += a;
+                }
+            }
+
+            if (tau <= 0.004 || totalWeight <= 0.004) {
+                return half4(0.0);
+            }
+
+            float hitS = clamp(weightSum / totalWeight, 0.0, maxCastLen);
+            float normDist = clamp(hitS / maxCastLen, 0.0, 1.0);
+            float occ = smoothstep(0.04, 0.80, 1.0 - exp(-tau));
+            float coreDarkness = exp(-normDist * 1.95);
+            float safeD = max(normDist, 0.0001);
+            float midBodyGrad = mix(1.0, 0.28, pow(safeD, 0.76));
+            float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.46, 0.0, 1.15);
+
+            float surfaceWeight = groundDepth > 0.0
+                ? 1.16 * (1.0 - smoothstep(0.18, 1.0, clamp(groundDepth / groundStripScale, 0.0, 1.0))) *
+                    (1.0 - smoothstep(0.72, 1.0, normDist))
+                : 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+
+            float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, 0.82);
             if (outA <= 0.004) {
                 return half4(0.0);
             }

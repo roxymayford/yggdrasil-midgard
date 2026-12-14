@@ -209,7 +209,7 @@ object DirectionalShadowMath {
 
     /**
      * Evaluasi kurva fisika **gradasi titik gelap bayangan** (*umbra core → smooth penumbra falloff*)
-     * yang identik dengan shader AGSL `VOLUMETRIC_CAST_SHADOW_AGSL`:
+     * yang identik dengan shader AGSL `VOLUMETRIC_2D_SPRITE_SHADOW_AGSL`:
      * - `normDist = 0f` (tepat di belakang/bawah occluder): titik gelap inti (*umbra*) paling pekat.
      * - `normDist -> 1f` (menjauh sepanjang sinar cahaya): gradasi memudar mulus ke penumbra lembut.
      * - `isGroundStrip = true`: permukaan lantai/rumput menyerap cahaya langsung sehingga sedikit lebih pekat di

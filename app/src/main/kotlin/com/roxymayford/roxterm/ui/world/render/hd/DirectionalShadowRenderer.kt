@@ -1,6 +1,5 @@
 package com.roxymayford.roxterm.ui.world.render.hd
 
-import android.graphics.Bitmap
 import android.graphics.BitmapShader
 import android.graphics.BlendMode as AndroidBlendMode
 import android.graphics.Paint
@@ -12,6 +11,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
@@ -22,286 +23,60 @@ import com.roxymayford.roxterm.ui.world.WorldAgentNode
 import com.roxymayford.roxterm.ui.world.WorldPlayerPose
 import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
 import com.roxymayford.roxterm.ui.world.render.LoadedCharacterAtlas
+import com.roxymayford.roxterm.ui.world.render.LoadedTilesetAtlas
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasParser
 import com.roxymayford.roxterm.ui.world.render.WorldSpriteBundle
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
+import com.roxymayford.roxterm.ui.world.tile.TileType
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import java.util.ArrayDeque
 import java.util.IdentityHashMap
 import kotlin.math.abs
-import kotlin.math.exp
+import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /**
- * Kontrak AGSL agnostik API untuk shader bayangan HD-2D berbasis `BlendMode.MULTIPLY` (API 33+):
- * 1. `GROUND_CAST_SHADOW_AGSL`: bayangan permukaan tanah/platform meruncing halus C∞ dengan *contact hardening*
- *    dan *soft horizontal feathering* pada tepi platform melayang.
- * 2. `WALL_CAST_SHADOW_AGSL`: siluet bayangan pada dinding vertikal fisik nyata (Gubuk Kayu, dinding bata
- *    bilik Neraka, & batang Pohon Yggdrasil) memakai **9-tap Golden-Angle Poisson-Gaussian Disc Blur**.
- */
-private interface DirectionalShadowShaderBridge {
-    val isAvailable: Boolean
-
-    fun drawGroundCastShadow(
-        drawScope: DrawScope,
-        originX: Float,
-        originY: Float,
-        castVecX: Float,
-        castVecY: Float,
-        baseRadiusX: Float,
-        baseRadiusY: Float,
-        tipWidthScale: Float,
-        softness: Float,
-        softClipLeft: Float,
-        softClipRight: Float,
-        clipFeatherPx: Float,
-        contactCoreStrength: Float,
-        alpha: Float,
-        ambientR: Float,
-        ambientG: Float,
-        ambientB: Float
-    ): Boolean
-
-    fun drawWallCastShadow(
-        drawScope: DrawScope,
-        spriteBitmap: Bitmap,
-        srcLeft: Int,
-        srcTop: Int,
-        srcW: Int,
-        srcH: Int,
-        spriteLeftPx: Float,
-        spriteTopPx: Float,
-        spriteWidthPx: Float,
-        spriteHeightPx: Float,
-        wallLeftPx: Float,
-        wallTopPx: Float,
-        wallRightPx: Float,
-        wallBottomPx: Float,
-        offsetPxX: Float,
-        offsetPxY: Float,
-        blurPx: Float,
-        facingRight: Boolean,
-        alpha: Float,
-        wallFeatherPx: Float,
-        excludeSelf: Boolean,
-        verticalStretch: Float,
-        ambientR: Float,
-        ambientG: Float,
-        ambientB: Float
-    ): Boolean
-
-    fun clearCaches()
-}
-
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private class AgslDirectionalShadowBackend : DirectionalShadowShaderBridge {
-    private val groundShader: RuntimeShader? = compile(
-        "ground_cast_shadow",
-        HdShaderSources.GROUND_CAST_SHADOW_AGSL
-    )
-    private val wallShader: RuntimeShader? = compile(
-        "wall_cast_shadow",
-        HdShaderSources.WALL_CAST_SHADOW_AGSL
-    )
-    private val multiplyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        blendMode = AndroidBlendMode.MULTIPLY
-    }
-    private val linearShaderCache = IdentityHashMap<Bitmap, BitmapShader>()
-
-    override val isAvailable: Boolean = groundShader != null && wallShader != null
-
-    override fun drawGroundCastShadow(
-        drawScope: DrawScope,
-        originX: Float,
-        originY: Float,
-        castVecX: Float,
-        castVecY: Float,
-        baseRadiusX: Float,
-        baseRadiusY: Float,
-        tipWidthScale: Float,
-        softness: Float,
-        softClipLeft: Float,
-        softClipRight: Float,
-        clipFeatherPx: Float,
-        contactCoreStrength: Float,
-        alpha: Float,
-        ambientR: Float,
-        ambientG: Float,
-        ambientB: Float
-    ): Boolean {
-        val shader = groundShader ?: return false
-        if (alpha <= 0.004f) return true
-
-        val endX = originX + castVecX
-        val endY = originY + castVecY
-        val widthGrow = max(1f, tipWidthScale) * (1f + softness * 0.45f)
-        val heightGrow = 1f + (0.25f + softness * 0.55f)
-        val padX = max(baseRadiusX, 8f) * widthGrow * 1.45f
-        val padY = max(baseRadiusY, 4f) * heightGrow * 1.60f
-
-        val rawLeft = min(originX, endX) - padX
-        val rawRight = max(originX, endX) + padX
-        val left = max(rawLeft, softClipLeft).coerceIn(0f, drawScope.size.width)
-        val right = min(rawRight, softClipRight).coerceIn(0f, drawScope.size.width)
-        val top = (min(originY, endY) - padY).coerceIn(0f, drawScope.size.height)
-        val bottom = (max(originY, endY) + padY).coerceIn(0f, drawScope.size.height)
-        if (right <= left + 0.5f || bottom <= top + 0.5f) return true
-
-        shader.setFloatUniform("iOrigin", originX, originY)
-        shader.setFloatUniform("iCastVec", castVecX, castVecY)
-        shader.setFloatUniform("iRadii", baseRadiusX, baseRadiusY, tipWidthScale, softness)
-        shader.setFloatUniform("iClipX", softClipLeft, softClipRight, clipFeatherPx, contactCoreStrength)
-        shader.setFloatUniform("iAlpha", alpha)
-        shader.setFloatUniform("iAmbientRgb", ambientR, ambientG, ambientB)
-
-        multiplyPaint.shader = shader
-        drawScope.drawContext.canvas.nativeCanvas.drawRect(left, top, right, bottom, multiplyPaint)
-        return true
-    }
-
-    override fun drawWallCastShadow(
-        drawScope: DrawScope,
-        spriteBitmap: Bitmap,
-        srcLeft: Int,
-        srcTop: Int,
-        srcW: Int,
-        srcH: Int,
-        spriteLeftPx: Float,
-        spriteTopPx: Float,
-        spriteWidthPx: Float,
-        spriteHeightPx: Float,
-        wallLeftPx: Float,
-        wallTopPx: Float,
-        wallRightPx: Float,
-        wallBottomPx: Float,
-        offsetPxX: Float,
-        offsetPxY: Float,
-        blurPx: Float,
-        facingRight: Boolean,
-        alpha: Float,
-        wallFeatherPx: Float,
-        excludeSelf: Boolean,
-        verticalStretch: Float,
-        ambientR: Float,
-        ambientG: Float,
-        ambientB: Float
-    ): Boolean {
-        val shader = wallShader ?: return false
-        if (spriteBitmap.isRecycled || srcW <= 0 || srcH <= 0 || alpha <= 0.004f) return false
-
-        val blurPad = blurPx * 1.25f + 4f
-        val projLeft = spriteLeftPx + offsetPxX - blurPad
-        val projTop = spriteTopPx + offsetPxY - blurPad
-        val projRight = spriteLeftPx + spriteWidthPx + offsetPxX + blurPad
-        val projBottom = spriteTopPx + spriteHeightPx + offsetPxY + blurPad
-
-        val left = max(projLeft, wallLeftPx).coerceIn(0f, drawScope.size.width)
-        val top = max(projTop, wallTopPx).coerceIn(0f, drawScope.size.height)
-        val right = min(projRight, wallRightPx).coerceIn(0f, drawScope.size.width)
-        val bottom = min(projBottom, wallBottomPx + 2f).coerceIn(0f, drawScope.size.height)
-        if (right <= left + 0.5f || bottom <= top + 0.5f) return true
-
-        val spriteShader = obtainLinearBitmapShader(spriteBitmap)
-        shader.setInputShader("iSprite", spriteShader)
-        shader.setFloatUniform("iSrcRect", srcLeft.toFloat(), srcTop.toFloat(), srcW.toFloat(), srcH.toFloat())
-        shader.setFloatUniform("iSpriteScreen", spriteLeftPx, spriteTopPx, spriteWidthPx, spriteHeightPx)
-        shader.setFloatUniform("iWallRect", wallLeftPx, wallTopPx, wallRightPx, wallBottomPx)
-        shader.setFloatUniform(
-            "iProjParams",
-            offsetPxX,
-            offsetPxY,
-            blurPx,
-            if (facingRight) 1f else -1f
-        )
-        shader.setFloatUniform(
-            "iStyle",
-            alpha,
-            wallFeatherPx,
-            if (excludeSelf) 1f else 0f,
-            verticalStretch
-        )
-        shader.setFloatUniform("iAmbientRgb", ambientR, ambientG, ambientB)
-
-        multiplyPaint.shader = shader
-        drawScope.drawContext.canvas.nativeCanvas.drawRect(left, top, right, bottom, multiplyPaint)
-        return true
-    }
-
-    override fun clearCaches() {
-        linearShaderCache.clear()
-    }
-
-    private fun obtainLinearBitmapShader(bitmap: Bitmap): BitmapShader {
-        val existing = linearShaderCache[bitmap]
-        if (existing != null) return existing
-        if (linearShaderCache.size >= MAX_CACHED_SHADERS) {
-            linearShaderCache.clear()
-        }
-        val created = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
-            filterMode = BitmapShader.FILTER_MODE_LINEAR
-        }
-        linearShaderCache[bitmap] = created
-        return created
-    }
-
-    private fun compile(name: String, source: String): RuntimeShader? = try {
-        RuntimeShader(source)
-    } catch (error: RuntimeException) {
-        SafeLogger.w(TAG, "Gagal kompilasi AGSL shader '$name', fallback ke Canvas", error)
-        null
-    }
-
-    companion object {
-        private const val TAG = "AgslDirectionalShadow"
-        private const val MAX_CACHED_SHADERS = 48
-    }
-}
-
-/**
- * Perender bayangan HD-2D sinematik berbasis permukaan (*Surface-Only Multiply Shadows*, 0 alokasi di 60 Hz):
- * - **Nol tirai/kotak di udara & langit:** bayangan hanya jatuh di atas permukaan nyata (tanah, rumput,
- *   platform bilik, dinding interior Gubuk Kayu, dinding bata bilik Neraka, & batang Pohon Yggdrasil).
- * - **Blend `MULTIPLY` ber-tint ambient:** bayangan memperkaya warna material di bawahnya (indigo sejuk di Bumi,
- *   marun hangat di Neraka, biru surgawi di Surga) — tidak pernah tampil abu-abu keruh!
- * - **Fisika 2D lengkap (Matahari, Bulan, Sinar Zona, & Obor menyala):** mempertahankan arah 120° siang,
- *   pemendekan difus saat hujan (`computeRainShadowLengthScale`), serta kerucut bayangan radial dari tiap obor aktif.
- * - **3 Pass Z-Order:**
- *   1. Pass 1 (sebelum prop latar): bayangan lantai & AO di bawah platform bilik, Dirt Lock, Yggdrasil,
- *      Gubuk Kayu, Meja Makan, Dermaga, Rak, Pintu Gerbang, Semak, & Tiang Obor.
- *   2. Pass 2 (setelah prop latar, sebelum karakter): bayangan lantai + siluet dinding 9-tap Poisson-Gaussian
- *      untuk Devil, Bot Agen, Butler Ratatoskr, Erebus, Hearth Bot, Hewan NPC, & Snowman.
- *   3. Pass 3 (`drawPostLightShadowOcclusion`): mengukir kembali bayangan obor dengan `BlendMode.MULTIPLY` tepat
- *      setelah pendaran jingga obor agar cahaya obor tetap memiliki bayangan kontras yang tajam di sisi belakangnya.
+ * Perender bayangan **Volumetrik 2D murni (`(x, y)`) bergaya RDR2 & HD-2D** (`BlendMode.MULTIPLY`):
+ * 1. **Pass 1 (`drawEnvironmentAndPropShadows`)**: Bayangan prop & lingkungan (Yggdrasil, pondok &
+ *    sarang NPC, meja makan, dermaga, rak pancing, booth Neraka/Surga melayang, Dirt Lock, pintu
+ *    portal, semak Bumi, serta tiang obor).
+ * 2. **Pass 2 (`drawCharacterAndEntityShadows`)**: Bayangan Butler Ratatoskr, Erebus, Hearth Bot,
+ *    Agent Bots, hewan NPC (termasuk naga terbang melayang di atas rumput), Snowman, dan Player Devil.
+ * 3. **Pass 3 (`drawPostLightShadowOcclusion`)**: Proyeksi radial pasca-penerangan khusus sumber cahaya
+ *    titik lokal (obor menyala & api unggun Hearth Bot) dengan `includeDirectionalLight = false` dan
+ *    `excludeSelf = true` agar siluet tidak menggelapkan tubuh karakter sendiri.
+ * 4. **Zero Hard Cutoffs / Zero Grey Veil**: Seluruh bayangan memakai `BlendMode.MULTIPLY` dengan tint
+ *    suasana zona (`resolveMultiplyAmbientTint`) dan hanya menerapkan *soft platform feather* pada
+ *    lapisan tanah (`groundDepth > 0.0`) tanpa `clipRect` horizontal pemotong kerucut cahaya di udara.
  */
 class DirectionalShadowRenderer(
-    apiLevel: Int = Build.VERSION.SDK_INT
+    private val apiLevel: Int = Build.VERSION_CODES.SDK_INT
 ) {
-    private val agslBridge: DirectionalShadowShaderBridge? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            apiLevel >= Build.VERSION_CODES.TIRAMISU
-        ) {
-            val candidate = AgslDirectionalShadowBackend()
-            if (candidate.isAvailable) candidate else null
-        } else {
-            null
-        }
+    private val agslExecutor: AgslVolumetricExecutor? =
+        if (apiLevel >= Build.VERSION_CODES.TIRAMISU) AgslVolumetricExecutor() else null
 
+    // Buffer pre-allocated bebas-alokasi pada loop render 60 Hz.
     private val scratchLights = ResolvedShadowLights()
-    private val scratchPlatformBounds = FloatArray(2)
-    private val scratchWallRect = FloatArray(4)
+    private val scratchPlatBounds = FloatArray(2)
     private val scratchAmbientRgb = FloatArray(3)
-    private val scratchClipScreen = FloatArray(2)
+    private val scratchSweepBounds = FloatArray(4)
+    private val scratchShelterWall = FloatArray(4)
+    private val scratchFallbackPath = Path()
+    private val scratchShelterPath = Path()
 
+    /** Membersihkan cache shader bitmap apabila bundle atlas sprite dimuat ulang. */
     fun clearCaches() {
-        agslBridge?.clearCaches()
+        agslExecutor?.clearCaches()
     }
 
     /**
-     * Pass 1 (sebelum prop latar): bayangan permukaan tanah & AO untuk seluruh elemen arsitektural
-     * dan properti dunia (platform bilik, Dirt Lock, Yggdrasil, Gubuk, Meja Makan, Dermaga, Rak, Pintu, Semak, Obor).
+     * Pass 1 bayangan: seluruh prop statis & interaktif dunia (`yggdrasil`, `npc_nest_shelter`,
+     * `npc_nest`, `npc_dining`, `lake_dock`, `fishing_rack`, booth melayang, `world_lock`, pintu,
+     * semak, dan dudukan obor).
      */
     fun drawEnvironmentAndPropShadows(
         drawScope: DrawScope,
@@ -313,210 +88,333 @@ class DirectionalShadowRenderer(
         elapsedMs: Long
     ) {
         val tier = ctx.features.shadowQualityTier
-        if (tier <= 0) return
+        if (!ctx.features.dynamicCastShadows || tier <= 0) return
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return
 
-        val maxPointLights = if (tier >= 2) 2 else 1
-        val tierMul = resolveTierIntensityScale(tier)
+        val scale = ctx.worldScale.coerceAtLeast(0.25f)
         val rainLenScale = DirectionalShadowMath.computeRainShadowLengthScale(ctx.weatherRainIntensity)
-        val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+        val rainSoftBoost = ctx.weatherRainIntensity.coerceIn(0f, 1f) * 0.25f
+        val maxPointLights = if (tier >= 2) 2 else 1
+        val hearthActive = isWinterSnow || isSnowstormActive
+        val camX = ctx.cameraOriginX
+        val visibleW = viewportW / scale
 
-        // A. Platform Bilik Melayang (AO tipis bawah pelat + proyeksi lembut di permukaan lantai utama).
-        drawFloatingBoothPlatformShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            tierMul = tierMul,
-            rainLenScale = rainLenScale,
-            isWinterSnow = isWinterSnow
-        )
-
-        // Blok Dirt Lock melayang di atas White Door -> AO di bawah blok + bayangan difus di lantai & pintu.
-        drawDirtLockShadow(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            surfaceY = surfaceY,
-            tierMul = tierMul,
-            rainLenScale = rainLenScale,
-            isWinterSnow = isWinterSnow
-        )
-
-        // B. Pohon Raksasa Yggdrasil: bayangan tajuk kanopi luas di atas padang rumput + AO akar batang + obor!
-        drawYggdrasilGroundShadow(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            tierMul = tierMul,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
-        )
-
-        // C. Gubuk Kayu Sarang NPC (`npcNestShelter`): bayangan fondasi & proyeksi atap luas di rumput.
-        drawPropGroundShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.nestX,
-            groundY = world.nestY,
-            casterHeightWorld = 92f,
-            baseRadiusWorldX = 104f,
-            baseRadiusWorldY = 9.0f,
-            tipWidthScale = 0.92f,
-            contactCoreStrength = 0.85f,
-            tierMul = tierMul * 0.96f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
-        )
-
-        // D. Meja Makan Pagi (`npc_dining`), Dermaga Danau (`lake_dock`), & Rak Pancing (`fishing_rack`).
-        drawPropGroundShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.diningX,
-            groundY = world.diningY,
-            casterHeightWorld = 48f,
-            baseRadiusWorldX = 56f,
-            baseRadiusWorldY = 6.2f,
-            tipWidthScale = 0.86f,
-            contactCoreStrength = 0.82f,
-            tierMul = tierMul * 0.90f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
-        )
-        drawPropGroundShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.lakeDockX,
-            groundY = world.lakeDockY,
-            casterHeightWorld = 36f,
-            baseRadiusWorldX = 25f,
-            baseRadiusWorldY = 4.8f,
-            tipWidthScale = 0.85f,
-            contactCoreStrength = 0.78f,
-            tierMul = tierMul * 0.86f,
-            maxPointLights = 1,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
-        )
-        drawPropGroundShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.fishingRackX,
-            groundY = world.fishingRackY,
-            casterHeightWorld = 42f,
-            baseRadiusWorldX = 14f,
-            baseRadiusWorldY = 4.2f,
-            tipWidthScale = 0.80f,
-            contactCoreStrength = 0.78f,
-            tierMul = tierMul * 0.86f,
-            maxPointLights = 1,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
-        )
-
-        // E. White Door & seluruh Pintu Gerbang Bilik (dengan feather halus di tepi platform).
-        drawPropGroundShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.whiteDoorX,
-            groundY = world.whiteDoorY,
-            casterHeightWorld = 42f,
-            baseRadiusWorldX = 16f,
-            baseRadiusWorldY = 4.8f,
-            tipWidthScale = 0.82f,
-            contactCoreStrength = 0.80f,
-            tierMul = tierMul * 0.88f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
-        )
+        // 1. Platform booth melayang (Neraka & Surga di atas lantai dasar).
         for (i in world.booths.indices) {
             val booth = world.booths[i]
-            drawPropGroundShadows(
+            if (booth.y >= world.spawnY - 16f) continue
+            val slabLeft = booth.doorX - BOOTH_LEFT_OFFSET_WORLD
+            val slabRight = booth.doorX + BOOTH_RIGHT_OFFSET_WORLD
+            if (slabRight + SHADOW_CULL_PAD_WORLD < camX ||
+                slabLeft - SHADOW_CULL_PAD_WORLD > camX + visibleW
+            ) {
+                continue
+            }
+            val slabCenterX = (slabLeft + slabRight) * 0.5f
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = slabCenterX,
+                feetWorldY = booth.y + BOOTH_SLAB_THICKNESS_WORLD + 4f,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitBoxEntityShadows(
                 drawScope = drawScope,
                 ctx = ctx,
                 world = world,
-                worldX = booth.doorX,
-                groundY = booth.doorY,
-                casterHeightWorld = 40f,
-                baseRadiusWorldX = 15f,
-                baseRadiusWorldY = 4.5f,
-                tipWidthScale = 0.82f,
-                contactCoreStrength = 0.78f,
-                tierMul = tierMul * 0.84f,
+                boxLeftWorld = slabLeft,
+                boxTopWorld = booth.y,
+                boxWWorld = BOOTH_WIDTH_WORLD,
+                boxHWorld = BOOTH_SLAB_THICKNESS_WORLD,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
                 maxPointLights = maxPointLights,
+                includeDirectionalLight = true,
+                excludeSelf = true,
+                clipToShelterInterior = false,
+                lengthMultiplier = 1.12f,
                 rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow
+                rainSoftBoost = rainSoftBoost
             )
         }
 
-        // F. Semak, Bunga tepi Bumi, & Tiang Obor/Brazier.
-        val tileSize = RealmLayout.TILE_SIZE.toFloat()
-        val earthStartX = (world.zoneBounds.hellEndTileX + 1) * tileSize + 16f
-        val earthEndX = (world.zoneBounds.heavenStartTileX - 1) * tileSize + 16f
-        drawPropGroundShadows(
-            drawScope, ctx, world, earthStartX, surfaceY, 22f, 13f, 4.2f, 0.82f, 0.75f,
-            tierMul * 0.80f, maxPointLights, rainLenScale, isSnowstormActive, isWinterSnow
-        )
-        drawPropGroundShadows(
-            drawScope, ctx, world, earthStartX + tileSize, surfaceY, 15f, 8f, 3.6f, 0.78f, 0.72f,
-            tierMul * 0.75f, maxPointLights, rainLenScale, isSnowstormActive, isWinterSnow
-        )
-        drawPropGroundShadows(
-            drawScope, ctx, world, earthEndX - tileSize, surfaceY, 15f, 8f, 3.6f, 0.78f, 0.72f,
-            tierMul * 0.75f, maxPointLights, rainLenScale, isSnowstormActive, isWinterSnow
-        )
-        drawPropGroundShadows(
-            drawScope, ctx, world, earthEndX, surfaceY, 22f, 13f, 4.2f, 0.82f, 0.75f,
-            tierMul * 0.80f, maxPointLights, rainLenScale, isSnowstormActive, isWinterSnow
-        )
-
-        for (i in world.torches.indices) {
-            val t = world.torches[i]
-            val torchGroundY = DirectionalShadowMath.raycastReceiverGroundY(
-                tileMap = world.tileMap,
-                worldX = t.x,
-                feetWorldY = t.y + 8f,
-                isWaterFrozen = ctx.isLakeFrozen
-            )
-            drawPropGroundShadows(
+        // 2. Pintu portal setiap booth agen & White Door utama.
+        val tileset = spriteBundle?.tileset
+        for (i in world.booths.indices) {
+            val booth = world.booths[i]
+            if (booth.doorX + SHADOW_CULL_PAD_WORLD < camX ||
+                booth.doorX - SHADOW_CULL_PAD_WORLD > camX + visibleW
+            ) {
+                continue
+            }
+            val doorKey = when (booth.zone) {
+                WorldZone.HEAVEN -> "pearly_door"
+                WorldZone.EARTH -> "earth_door"
+                WorldZone.HELL -> "door"
+            }
+            drawDoorShadow(
                 drawScope = drawScope,
                 ctx = ctx,
                 world = world,
-                worldX = t.x,
-                groundY = torchGroundY,
-                casterHeightWorld = if (t.isBrazier) 24f else 20f,
-                baseRadiusWorldX = if (t.isBrazier) 10.5f else 6.0f,
-                baseRadiusWorldY = 3.6f,
-                tipWidthScale = 0.75f,
-                contactCoreStrength = 0.80f,
-                tierMul = tierMul * 0.74f,
-                maxPointLights = 0,
+                tileset = tileset,
+                doorPropKey = doorKey,
+                doorX = booth.doorX,
+                doorY = booth.doorY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
                 rainLenScale = rainLenScale,
-                isSnowstormActive = false,
-                isWinterSnow = isWinterSnow
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+        if (world.whiteDoorX + SHADOW_CULL_PAD_WORLD >= camX &&
+            world.whiteDoorX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            drawDoorShadow(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                tileset = tileset,
+                doorPropKey = "white_door",
+                doorX = world.whiteDoorX,
+                doorY = world.whiteDoorY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 3. Blok Dirt Lock / World Lock di atas White Door.
+        val lockTx = floor((world.whiteDoorX / RealmLayout.TILE_SIZE).toDouble()).toInt()
+        val lockTy = RealmLayout.GROUND_SURFACE_ROW - 2
+        if (world.tileMap.tileAt(lockTx, lockTy) == TileType.WORLD_LOCK &&
+            world.whiteDoorX + SHADOW_CULL_PAD_WORLD >= camX &&
+            world.whiteDoorX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val tileSize = RealmLayout.TILE_SIZE.toFloat()
+            val lockLeft = lockTx * tileSize
+            val lockTop = lockTy * tileSize
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.whiteDoorX,
+                feetWorldY = lockTop + tileSize,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitBoxEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                boxLeftWorld = lockLeft,
+                boxTopWorld = lockTop,
+                boxWWorld = tileSize,
+                boxHWorld = tileSize,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = true,
+                excludeSelf = true,
+                clipToShelterInterior = false,
+                lengthMultiplier = 1.25f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 4. Pohon Raksasa Yggdrasil (puncak penghasil forest light shafts RDR2 di Bumi).
+        if (world.yggdrasilX + TREE_CULL_PAD_WORLD >= camX &&
+            world.yggdrasilX - TREE_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val yggAtlas = spriteBundle?.yggdrasilAtlas
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.yggdrasilX,
+                feetWorldY = world.yggdrasilY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            if (yggAtlas != null) {
+                emitSpriteEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    loaded = yggAtlas,
+                    worldX = world.yggdrasilX,
+                    worldY = world.yggdrasilY,
+                    facingRight = true,
+                    animName = "idle",
+                    animElapsedMs = elapsedMs,
+                    receiverGroundY = receiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.48f,
+                    contactRadiusScale = 0.42f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            } else {
+                emitBoxEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    boxLeftWorld = world.yggdrasilX - 68f,
+                    boxTopWorld = world.yggdrasilY - 196f,
+                    boxWWorld = 136f,
+                    boxHWorld = 196f,
+                    receiverGroundY = receiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.45f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            }
+        }
+
+        // 5. Gubuk & Sarang NPC, Tempat Makan, Dermaga Danau, serta Rak Pancing.
+        drawSanctuaryAndShoreProps(
+            drawScope = drawScope,
+            ctx = ctx,
+            world = world,
+            spriteBundle = spriteBundle,
+            hearthActive = hearthActive,
+            isWinterSnow = isWinterSnow,
+            maxPointLights = maxPointLights,
+            elapsedMs = elapsedMs,
+            camX = camX,
+            visibleW = visibleW,
+            rainLenScale = rainLenScale,
+            rainSoftBoost = rainSoftBoost
+        )
+
+        // 6. Semak-semak Bumi (`TileType.BUSH`) pada grid terlihat.
+        val tileSize = world.tileMap.tileSize.toFloat()
+        val startCol = floor(((camX - SHADOW_CULL_PAD_WORLD) / tileSize).toDouble()).toInt()
+            .coerceIn(0, world.tileMap.width - 1)
+        val endCol = floor(((camX + visibleW + SHADOW_CULL_PAD_WORLD) / tileSize).toDouble()).toInt()
+            .coerceIn(0, world.tileMap.width - 1)
+        val scanTopRow = (RealmLayout.GROUND_SURFACE_ROW - 4).coerceIn(0, world.tileMap.height - 1)
+        val scanBotRow = (RealmLayout.GROUND_SURFACE_ROW - 1).coerceIn(scanTopRow, world.tileMap.height - 1)
+        val bushEntry = tileset?.spec?.tiles?.get("earth_bush")
+        for (ty in scanTopRow..scanBotRow) {
+            for (tx in startCol..endCol) {
+                if (world.tileMap.tileAt(tx, ty) != TileType.BUSH) continue
+                val bushLeft = tx * tileSize
+                val bushTop = ty * tileSize
+                val bushCenterX = bushLeft + tileSize * 0.5f
+                val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                    tileMap = world.tileMap,
+                    worldX = bushCenterX,
+                    feetWorldY = bushTop + tileSize,
+                    isWaterFrozen = ctx.isLakeFrozen
+                )
+                if (tileset != null && bushEntry != null) {
+                    val idx = bushEntry.firstFrameIndex()
+                    val cols = maxOf(1, tileset.spec.columns)
+                    val col = idx % cols
+                    val row = idx / cols
+                    val ts = tileset.spec.tileSize
+                    emitAtlasCellEntityShadows(
+                        drawScope = drawScope,
+                        ctx = ctx,
+                        world = world,
+                        sheet = tileset.tilesSheet,
+                        srcX = col * ts,
+                        srcY = row * ts,
+                        srcW = ts,
+                        srcH = ts,
+                        worldLeft = bushLeft,
+                        worldTop = bushTop,
+                        worldW = tileSize,
+                        worldH = tileSize,
+                        anchorWorldX = bushCenterX,
+                        anchorWorldY = bushTop + tileSize,
+                        flipXSign = 1f,
+                        receiverGroundY = receiverY,
+                        hearthActive = hearthActive,
+                        isWinterSnow = isWinterSnow,
+                        maxPointLights = maxPointLights,
+                        includeDirectionalLight = true,
+                        excludeSelf = true,
+                        clipToShelterInterior = false,
+                        lengthMultiplier = 1.15f,
+                        contactRadiusScale = 0.42f,
+                        rainLenScale = rainLenScale,
+                        rainSoftBoost = rainSoftBoost
+                    )
+                } else {
+                    emitBoxEntityShadows(
+                        drawScope = drawScope,
+                        ctx = ctx,
+                        world = world,
+                        boxLeftWorld = bushLeft + 3f,
+                        boxTopWorld = bushTop + 10f,
+                        boxWWorld = tileSize - 6f,
+                        boxHWorld = tileSize - 10f,
+                        receiverGroundY = receiverY,
+                        hearthActive = hearthActive,
+                        isWinterSnow = isWinterSnow,
+                        maxPointLights = maxPointLights,
+                        includeDirectionalLight = true,
+                        excludeSelf = true,
+                        clipToShelterInterior = false,
+                        lengthMultiplier = 1.10f,
+                        rainLenScale = rainLenScale,
+                        rainSoftBoost = rainSoftBoost
+                    )
+                }
+            }
+        }
+
+        // 7. Tiang Obor & Lentera (hanya menerima cahaya arah global / sumber luar diri sendiri).
+        for (i in world.torches.indices) {
+            val torch = world.torches[i]
+            if (torch.x + SHADOW_CULL_PAD_WORLD < camX ||
+                torch.x - SHADOW_CULL_PAD_WORLD > camX + visibleW
+            ) {
+                continue
+            }
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = torch.x,
+                feetWorldY = torch.y + 14f,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitBoxEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                boxLeftWorld = torch.x - 4f,
+                boxTopWorld = torch.y - 8f,
+                boxWWorld = 8f,
+                boxHWorld = 22f,
+                receiverGroundY = receiverY,
+                hearthActive = false,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = 0,
+                includeDirectionalLight = true,
+                excludeSelf = true,
+                clipToShelterInterior = false,
+                lengthMultiplier = 1.0f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
             )
         }
     }
 
     /**
-     * Pass 2 (**SETELAH seluruh prop latar & dinding; SEBELUM karakter, NPC, & Snowman**):
-     * Menggambar bayangan permukaan lantai HD Multiply untuk seluruh entitas + bayangan siluet dinding
-     * 9-tap Poisson-Gaussian hanya saat entitas berdiri di depan dinding fisik nyata (Gubuk / bata Neraka / batang Yggdrasil).
+     * Pass 2 bayangan: seluruh karakter hidup, NPC hewan, bot agen, dan Snowman sebelum render sprite.
      */
     fun drawCharacterAndEntityShadows(
         drawScope: DrawScope,
@@ -537,229 +435,34 @@ class DirectionalShadowRenderer(
         butlerAnimName: String = "idle",
         butlerAnimElapsedMs: Long = elapsedMs
     ) {
-        val tier = ctx.features.shadowQualityTier
-        if (tier <= 0) return
-
-        val maxPointLights = if (tier >= 2) 2 else 1
-        val tierMul = resolveTierIntensityScale(tier)
-        val rainLenScale = DirectionalShadowMath.computeRainShadowLengthScale(ctx.weatherRainIntensity)
-        val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
-
-        // 1. Butler Ratatoskr & Erebus.
-        val butlerReceiverGroundY = DirectionalShadowMath.raycastReceiverGroundY(
-            tileMap = world.tileMap,
-            worldX = butlerWorldX,
-            feetWorldY = butlerWorldY,
-            isWaterFrozen = isWinterSnow
-        )
-        drawCharacterSurfaceShadow(
+        drawAllLivingEntities(
             drawScope = drawScope,
             ctx = ctx,
             world = world,
-            loaded = spriteBundle?.butlerAtlas,
-            worldX = butlerWorldX,
-            entityFeetY = butlerWorldY,
-            receiverGroundY = butlerReceiverGroundY,
-            facingRight = butlerFacingRight,
-            animName = butlerAnimName,
-            animElapsedMs = butlerAnimElapsedMs,
-            casterHeightWorld = 46f,
-            baseRadiusWorldX = 13.5f,
-            baseRadiusWorldY = 5.4f,
-            tierMul = tierMul * 0.96f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
+            spriteBundle = spriteBundle,
+            playerPose = playerPose,
+            isHoldingDefaultSwords = isHoldingDefaultSwords,
+            agentNodes = agentNodes,
+            animalNpcs = animalNpcs,
+            snowmen = snowmen,
             isSnowstormActive = isSnowstormActive,
             isWinterSnow = isWinterSnow,
-            excludeSelfOnWall = false,
-            includeDirectionalLight = true
+            elapsedMs = elapsedMs,
+            butlerWorldX = butlerWorldX,
+            butlerWorldY = butlerWorldY,
+            butlerFacingRight = butlerFacingRight,
+            butlerAnimName = butlerAnimName,
+            butlerAnimElapsedMs = butlerAnimElapsedMs,
+            includeDirectionalLight = true,
+            includePointLights = false,
+            excludeSelf = false
         )
-        drawCharacterSurfaceShadow(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            loaded = spriteBundle?.erebusAtlas,
-            worldX = world.erebusX,
-            entityFeetY = world.erebusY,
-            receiverGroundY = world.erebusY,
-            facingRight = playerPose.x >= world.erebusX,
-            animName = "idle",
-            animElapsedMs = elapsedMs,
-            casterHeightWorld = 56f,
-            baseRadiusWorldX = 14.5f,
-            baseRadiusWorldY = 5.8f,
-            tierMul = tierMul * 0.96f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow,
-            excludeSelfOnWall = false,
-            includeDirectionalLight = true
-        )
-
-        // 2. Hearth Bot saat badai salju aktif.
-        if (isSnowstormActive) {
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = spriteBundle?.hearthBotAtlas,
-                worldX = world.hearthBotX,
-                entityFeetY = world.hearthBotY,
-                receiverGroundY = world.hearthBotY,
-                facingRight = true,
-                animName = "idle",
-                animElapsedMs = elapsedMs,
-                casterHeightWorld = 44f,
-                baseRadiusWorldX = 14f,
-                baseRadiusWorldY = 5.6f,
-                tierMul = tierMul * 0.92f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = false,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = false,
-                includeDirectionalLight = true
-            )
-        }
-
-        // 3. Seluruh Bot Agen aktif.
-        for (i in agentNodes.indices) {
-            val node = agentNodes[i]
-            val botAtlas = spriteBundle?.characterForSkin(node.assignedSkin)
-            val botAnim = CharacterRenderer.resolveAgentAnimationName(node.status, node.isSessionMissing)
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = botAtlas,
-                worldX = node.pedestalX,
-                entityFeetY = node.pedestalY,
-                receiverGroundY = node.pedestalY,
-                facingRight = playerPose.x >= node.pedestalX,
-                animName = botAnim,
-                animElapsedMs = elapsedMs,
-                casterHeightWorld = 48f,
-                baseRadiusWorldX = 14.5f,
-                baseRadiusWorldY = 5.2f,
-                tierMul = tierMul * 0.96f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = false,
-                includeDirectionalLight = true
-            )
-        }
-
-        // 4. Seluruh Hewan NPC Roaming (Naga, Kucing, Kelelawar, Anjing).
-        for (i in animalNpcs.indices) {
-            val npc = animalNpcs[i]
-            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
-                tileMap = world.tileMap,
-                worldX = npc.x,
-                feetWorldY = npc.y,
-                isWaterFrozen = ctx.isLakeFrozen
-            )
-            val isDragon = npc.spriteId == "wild_dragon" || npc.spriteId == "dragon_bot"
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = spriteBundle?.ambientAnimalAtlas(npc.spriteId),
-                worldX = npc.x,
-                entityFeetY = npc.y,
-                receiverGroundY = receiverY,
-                facingRight = npc.facingRight,
-                animName = npc.animName,
-                animElapsedMs = npc.animElapsedMs,
-                casterHeightWorld = if (isDragon) 46f else 30f,
-                baseRadiusWorldX = if (isDragon) 18.5f else 11.5f,
-                baseRadiusWorldY = if (isDragon) 6.4f else 4.8f,
-                tierMul = tierMul * 0.98f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = false,
-                includeDirectionalLight = true
-            )
-        }
-
-        // 5. Seluruh Snowman aktif.
-        for (i in snowmen.indices) {
-            val sm = snowmen[i]
-            if (!sm.active || sm.buildProgress <= 0.05f) continue
-            val meltScale = (1f - sm.meltProgress).coerceIn(0f, 1f)
-            val effectiveHeight = (14f + sm.buildProgress * 30f) * meltScale
-            val effectiveRadius = (8.5f + sm.buildProgress * 6.5f) * (0.65f + 0.35f * meltScale)
-            drawPropGroundShadows(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                worldX = sm.x,
-                groundY = sm.groundY,
-                casterHeightWorld = effectiveHeight,
-                baseRadiusWorldX = effectiveRadius,
-                baseRadiusWorldY = 5.4f,
-                tipWidthScale = 0.85f,
-                contactCoreStrength = 0.84f,
-                tierMul = tierMul * 0.92f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow
-            )
-        }
-
-        // 6. Pemain Devil.
-        val submergedInLiquidLake = !ctx.isLakeFrozen &&
-            world.lakeWidthTiles > 0 &&
-            playerPose.x in world.lakeLeftWorldX..world.lakeRightWorldX &&
-            playerPose.y > surfaceY + 2f
-        if (!submergedInLiquidLake) {
-            val receiverGroundY = if (playerPose.grounded) {
-                playerPose.y
-            } else {
-                DirectionalShadowMath.raycastReceiverGroundY(
-                    tileMap = world.tileMap,
-                    worldX = playerPose.x,
-                    feetWorldY = playerPose.y,
-                    isWaterFrozen = ctx.isLakeFrozen
-                )
-            }
-            val devilKey = if (isHoldingDefaultSwords) "devil" else "devil_unarmed"
-            val devilAtlas = spriteBundle?.characters?.get(devilKey) ?: spriteBundle?.characters?.get("devil")
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = devilAtlas,
-                worldX = playerPose.x,
-                entityFeetY = playerPose.y,
-                receiverGroundY = receiverGroundY,
-                facingRight = playerPose.facingRight,
-                animName = playerPose.animName,
-                animElapsedMs = playerPose.animElapsedMs,
-                casterHeightWorld = 56f,
-                baseRadiusWorldX = 16.5f,
-                baseRadiusWorldY = 6.2f,
-                tierMul = tierMul * 1.04f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = false,
-                includeDirectionalLight = true
-            )
-        }
     }
 
     /**
-     * Pass 3 (*Post-Lighting Torch Shadow Occlusion*, dipanggil tepat setelah
-     * `ParallaxBackgroundRenderer.drawWorldNightAndTorchLighting`): mengukir kembali bayangan lantai
-     * & bayangan dinding (`excludeSelf = true`) dari obor menyala dengan `BlendMode.MULTIPLY` sehingga
-     * pendaran jingga obor tidak pernah menghapus bayangan di belakang Devil, NPC, Yggdrasil, maupun Gubuk!
+     * Pass 3 bayangan: oklusi radial khusus obor menyala & api unggun pasca-lampu (`excludeSelf = true`)
+     * supaya sinar obor di samping karakter menyorotkan bayangan tajam menjauhi api ke lantai/dinding
+     * tanpa menggelapkan bagian depan tubuh karakter itu sendiri.
      */
     fun drawPostLightShadowOcclusion(
         drawScope: DrawScope,
@@ -779,191 +482,33 @@ class DirectionalShadowRenderer(
         butlerAnimName: String = "idle",
         butlerAnimElapsedMs: Long = elapsedMs
     ) {
-        val tier = ctx.features.shadowQualityTier
-        if (tier <= 0) return
-
-        val maxPointLights = if (tier >= 2) 2 else 1
-        val postMul = resolveTierIntensityScale(tier) * 0.72f
-        val rainLenScale = DirectionalShadowMath.computeRainShadowLengthScale(ctx.weatherRainIntensity)
-        val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
-
-        // Yggdrasil & Gubuk di dekat obor Sanctuary.
-        drawPropGroundShadows(
+        drawAllLivingEntities(
             drawScope = drawScope,
             ctx = ctx,
             world = world,
-            worldX = world.yggdrasilX,
-            groundY = world.yggdrasilY,
-            casterHeightWorld = 148f,
-            baseRadiusWorldX = 48f,
-            baseRadiusWorldY = 7.5f,
-            tipWidthScale = 0.90f,
-            contactCoreStrength = 0.55f,
-            tierMul = postMul * 0.88f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
+            spriteBundle = spriteBundle,
+            playerPose = playerPose,
+            isHoldingDefaultSwords = isHoldingDefaultSwords,
+            agentNodes = agentNodes,
+            animalNpcs = animalNpcs,
+            snowmen = emptyList(),
             isSnowstormActive = isSnowstormActive,
             isWinterSnow = isWinterSnow,
-            includeDirectionalLight = false
+            elapsedMs = elapsedMs,
+            butlerWorldX = butlerWorldX,
+            butlerWorldY = butlerWorldY,
+            butlerFacingRight = butlerFacingRight,
+            butlerAnimName = butlerAnimName,
+            butlerAnimElapsedMs = butlerAnimElapsedMs,
+            includeDirectionalLight = false,
+            includePointLights = true,
+            excludeSelf = true
         )
-        drawPropGroundShadows(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.nestX,
-            groundY = world.nestY,
-            casterHeightWorld = 92f,
-            baseRadiusWorldX = 96f,
-            baseRadiusWorldY = 8.0f,
-            tipWidthScale = 0.92f,
-            contactCoreStrength = 0.55f,
-            tierMul = postMul * 0.82f,
-            maxPointLights = maxPointLights,
-            rainLenScale = rainLenScale,
-            isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow,
-            includeDirectionalLight = false
-        )
-
-        if (spriteBundle != null) {
-            val butlerReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
-                tileMap = world.tileMap,
-                worldX = butlerWorldX,
-                feetWorldY = butlerWorldY,
-                isWaterFrozen = isWinterSnow
-            )
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = spriteBundle.butlerAtlas,
-                worldX = butlerWorldX,
-                entityFeetY = butlerWorldY,
-                receiverGroundY = butlerReceiverY,
-                facingRight = butlerFacingRight,
-                animName = butlerAnimName,
-                animElapsedMs = butlerAnimElapsedMs,
-                casterHeightWorld = 46f,
-                baseRadiusWorldX = 13.5f,
-                baseRadiusWorldY = 5.4f,
-                tierMul = postMul,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = true,
-                includeDirectionalLight = false
-            )
-
-            for (i in agentNodes.indices) {
-                val node = agentNodes[i]
-                val botAtlas = spriteBundle.characterForSkin(node.assignedSkin) ?: continue
-                val botAnim = CharacterRenderer.resolveAgentAnimationName(node.status, node.isSessionMissing)
-                drawCharacterSurfaceShadow(
-                    drawScope = drawScope,
-                    ctx = ctx,
-                    world = world,
-                    loaded = botAtlas,
-                    worldX = node.pedestalX,
-                    entityFeetY = node.pedestalY,
-                    receiverGroundY = node.pedestalY,
-                    facingRight = playerPose.x >= node.pedestalX,
-                    animName = botAnim,
-                    animElapsedMs = elapsedMs,
-                    casterHeightWorld = 48f,
-                    baseRadiusWorldX = 14.5f,
-                    baseRadiusWorldY = 5.2f,
-                    tierMul = postMul * 0.90f,
-                    maxPointLights = maxPointLights,
-                    rainLenScale = rainLenScale,
-                    isSnowstormActive = isSnowstormActive,
-                    isWinterSnow = isWinterSnow,
-                    excludeSelfOnWall = true,
-                    includeDirectionalLight = false
-                )
-            }
-        }
-
-        // Pemain Devil di dekat obor menyala / Hearth Bot.
-        val submergedInLiquidLake = !ctx.isLakeFrozen &&
-            world.lakeWidthTiles > 0 &&
-            playerPose.x in world.lakeLeftWorldX..world.lakeRightWorldX &&
-            playerPose.y > surfaceY + 2f
-        if (!submergedInLiquidLake) {
-            val receiverY = if (playerPose.grounded) {
-                playerPose.y
-            } else {
-                DirectionalShadowMath.raycastReceiverGroundY(
-                    tileMap = world.tileMap,
-                    worldX = playerPose.x,
-                    feetWorldY = playerPose.y,
-                    isWaterFrozen = ctx.isLakeFrozen
-                )
-            }
-            val devilKey = if (isHoldingDefaultSwords) "devil" else "devil_unarmed"
-            val devilAtlas = spriteBundle?.characters?.get(devilKey) ?: spriteBundle?.characters?.get("devil")
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = devilAtlas,
-                worldX = playerPose.x,
-                entityFeetY = playerPose.y,
-                receiverGroundY = receiverY,
-                facingRight = playerPose.facingRight,
-                animName = playerPose.animName,
-                animElapsedMs = playerPose.animElapsedMs,
-                casterHeightWorld = 56f,
-                baseRadiusWorldX = 16.5f,
-                baseRadiusWorldY = 6.2f,
-                tierMul = postMul * 1.06f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = true,
-                includeDirectionalLight = false
-            )
-        }
-
-        // Hewan NPC di dekat obor aktif.
-        for (i in animalNpcs.indices) {
-            val npc = animalNpcs[i]
-            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
-                tileMap = world.tileMap,
-                worldX = npc.x,
-                feetWorldY = npc.y,
-                isWaterFrozen = ctx.isLakeFrozen
-            )
-            val isDragon = npc.spriteId == "wild_dragon" || npc.spriteId == "dragon_bot"
-            drawCharacterSurfaceShadow(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                loaded = spriteBundle?.ambientAnimalAtlas(npc.spriteId),
-                worldX = npc.x,
-                entityFeetY = npc.y,
-                receiverGroundY = receiverY,
-                facingRight = npc.facingRight,
-                animName = npc.animName,
-                animElapsedMs = npc.animElapsedMs,
-                casterHeightWorld = if (isDragon) 46f else 30f,
-                baseRadiusWorldX = if (isDragon) 18.5f else 11.5f,
-                baseRadiusWorldY = if (isDragon) 6.4f else 4.8f,
-                tierMul = postMul * 0.96f,
-                maxPointLights = maxPointLights,
-                rainLenScale = rainLenScale,
-                isSnowstormActive = isSnowstormActive,
-                isWinterSnow = isWinterSnow,
-                excludeSelfOnWall = true,
-                includeDirectionalLight = false
-            )
-        }
     }
 
     /**
-     * Menggambar naungan atap kayu sinematik secara ketat **di dalam ruang interior fisik Gubuk Sarang NPC**
-     * (dipanggil tepat setelah karakter digambar dan tepat sebelum lapisan atap depan `roof_normal/roof_snow`).
+     * Teduhan lembut bagian dalam gubuk kayu (`world.nestShelter`) memakai `BlendMode.Multiply`
+     * sehingga karakter & tempat tidur NPC di dalam kabin terbayang atap sirap secara halus.
      */
     fun drawShelterInteriorShade(
         drawScope: DrawScope,
@@ -973,498 +518,891 @@ class DirectionalShadowRenderer(
         isWinterSnow: Boolean
     ) {
         val tier = ctx.features.shadowQualityTier
-        if (tier <= 0) return
+        if (!ctx.features.dynamicCastShadows || tier <= 0) return
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return
+
+        val scale = ctx.worldScale.coerceAtLeast(0.25f)
         val shelter = world.nestShelter
-        val scale = ctx.worldScale
-        val leftPx = (shelter.leftWallX + 4f - ctx.cameraOriginX) * scale
-        val rightPx = (shelter.rightWallX - 4f - ctx.cameraOriginX) * scale
-        if (rightPx <= 0f || leftPx >= ctx.viewportW) return
+        val camX = ctx.cameraOriginX
+        val camY = ctx.cameraOriginY
+        val leftPx = (shelter.leftWallX + 4f - camX) * scale
+        val rightPx = (shelter.rightWallX - 4f - camX) * scale
+        if (rightPx <= 0f || leftPx >= viewportW) return
 
-        val topPx = (shelter.roofEavesY - ctx.cameraOriginY) * scale
-        val bottomPx = (shelter.floorY + 1f - ctx.cameraOriginY) * scale
-        if (bottomPx <= 0f || topPx >= ctx.viewportH || bottomPx <= topPx + 2f) return
+        val peakY = (shelter.roofPeakY + 6f - camY) * scale
+        val eavesY = (shelter.roofEavesY - camY) * scale
+        val floorY = (shelter.floorY - camY) * scale
+        val centerX = (shelter.centerX - camX) * scale
+        if (floorY <= 0f || peakY >= viewportH) return
 
-        val tierMul = resolveTierIntensityScale(tier)
         DirectionalShadowMath.resolveMultiplyAmbientTint(
             zone = WorldZone.EARTH,
             sunElev = ctx.sunElev,
             isWinterSnow = isWinterSnow,
             outRgb = scratchAmbientRgb
         )
-        val shadeColor = Color(
+        val baseShadeAlpha = if (isSnowstormActive) 0.24f else 0.34f
+        val tintColor = Color(
             red = scratchAmbientRgb[0],
             green = scratchAmbientRgb[1],
             blue = scratchAmbientRgb[2],
-            alpha = 1f
+            alpha = baseShadeAlpha
         )
-        val topAlpha = (if (isSnowstormActive) 0.28f else 0.38f) * tierMul
-        val midAlpha = (if (isSnowstormActive) 0.10f else 0.16f) * tierMul
-        val widthPx = rightPx - leftPx
-        val heightPx = bottomPx - topPx
 
-        drawScope.drawRect(
-            color = shadeColor,
-            topLeft = Offset(leftPx, topPx),
-            size = Size(widthPx, heightPx * 0.24f),
-            alpha = topAlpha.coerceIn(0f, 0.44f),
-            blendMode = BlendMode.Multiply
-        )
-        drawScope.drawRect(
-            color = shadeColor,
-            topLeft = Offset(leftPx, topPx + heightPx * 0.24f),
-            size = Size(widthPx, heightPx * 0.26f),
-            alpha = (topAlpha * 0.58f).coerceIn(0f, 0.28f),
-            blendMode = BlendMode.Multiply
-        )
-        drawScope.drawRect(
-            color = shadeColor,
-            topLeft = Offset(leftPx, topPx + heightPx * 0.50f),
-            size = Size(widthPx, heightPx * 0.26f),
-            alpha = midAlpha.coerceIn(0f, 0.20f),
-            blendMode = BlendMode.Multiply
-        )
-        drawScope.drawRect(
-            color = shadeColor,
-            topLeft = Offset(leftPx, topPx + heightPx * 0.76f),
-            size = Size(widthPx, heightPx * 0.24f),
-            alpha = (midAlpha * 0.38f).coerceIn(0f, 0.10f),
+        scratchShelterPath.reset()
+        scratchShelterPath.moveTo(leftPx, eavesY)
+        scratchShelterPath.lineTo(centerX, peakY)
+        scratchShelterPath.lineTo(rightPx, eavesY)
+        scratchShelterPath.lineTo(rightPx, floorY)
+        scratchShelterPath.lineTo(leftPx, floorY)
+        scratchShelterPath.close()
+
+        drawScope.drawPath(
+            path = scratchShelterPath,
+            color = tintColor,
             blendMode = BlendMode.Multiply
         )
     }
 
-    private fun drawFloatingBoothPlatformShadows(
+    private fun drawAllLivingEntities(
         drawScope: DrawScope,
         ctx: HdFrameContext,
         world: RealmWorld,
-        tierMul: Float,
-        rainLenScale: Float,
-        isWinterSnow: Boolean
-    ) {
-        val scale = ctx.worldScale
-        val surfaceWorldY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
-        val surfaceScreenY = (surfaceWorldY - ctx.cameraOriginY) * scale
-        val boothHalfW = RealmLayout.BOOTH_FLOOR_WIDTH_TILES * RealmLayout.TILE_SIZE * 0.5f
-
-        for (i in world.booths.indices) {
-            val booth = world.booths[i]
-            if (booth.y >= surfaceWorldY - 12f) continue
-
-            val centerWorldX = booth.doorX + 64f
-            val centerPx = (centerWorldX - ctx.cameraOriginX) * scale
-            val halfWPx = boothHalfW * scale
-            if (centerPx < -halfWPx * 3.0f || centerPx > ctx.viewportW + halfWPx * 3.0f) continue
-
-            DirectionalShadowMath.solveShadowLights(
-                occluderCenterX = centerWorldX,
-                occluderMidY = booth.y + 4f,
-                groundClearanceWorld = 0f,
-                zone = booth.zone,
-                sunAngleRad = ctx.sunAngleRad,
-                sunElev = ctx.sunElev,
-                rainIntensity = ctx.weatherRainIntensity,
-                isWinterSnow = isWinterSnow,
-                torches = world.torches,
-                hearthLightActive = false,
-                hearthLightX = 0f,
-                hearthLightY = 0f,
-                maxPointLights = 0,
-                out = scratchLights,
-                torchLitStates = ctx.torchLitStates,
-                includeDirectionalLight = true
-            )
-            DirectionalShadowMath.resolveMultiplyAmbientTint(
-                zone = booth.zone,
-                sunElev = ctx.sunElev,
-                isWinterSnow = isWinterSnow,
-                outRgb = scratchAmbientRgb
-            )
-
-            // 1. AO tipis 8px tepat di bawah pelat platform (memberi bobot 3D tanpa tirai di udara).
-            val slabUnderScreenY = (booth.y + 10f - ctx.cameraOriginY) * scale
-            if (slabUnderScreenY > -16f * scale && slabUnderScreenY < ctx.viewportH + 16f * scale) {
-                drawGroundPatchWithFallback(
-                    drawScope = drawScope,
-                    originX = centerPx,
-                    originY = slabUnderScreenY,
-                    castVecX = 0f,
-                    castVecY = 0f,
-                    baseRadiusX = (boothHalfW * 0.90f) * scale,
-                    baseRadiusY = 4.5f * scale,
-                    tipWidthScale = 1f,
-                    softness = 0.65f,
-                    softClipLeft = -1e5f,
-                    softClipRight = 1e5f,
-                    clipFeatherPx = 12f * scale,
-                    contactCoreStrength = 0.55f,
-                    alpha = (0.34f * tierMul).coerceIn(0.08f, 0.40f),
-                    ambientR = scratchAmbientRgb[0],
-                    ambientG = scratchAmbientRgb[1],
-                    ambientB = scratchAmbientRgb[2]
-                )
-            }
-
-            // 2. Proyeksi lembut bayangan pelat platform di permukaan lantai utama di bawahnya.
-            if (surfaceScreenY > -24f * scale && surfaceScreenY < ctx.viewportH + 24f * scale) {
-                val dropH = (surfaceWorldY - booth.y).coerceAtLeast(24f)
-                val shiftWorldX = (scratchLights.dirSlopeX * dropH * 0.65f * rainLenScale).coerceIn(-128f, 128f)
-                val dropFade = 1f - (dropH / 260f).coerceIn(0f, 0.42f)
-                val groundAlpha = (scratchLights.dirAlpha * 0.72f * dropFade * tierMul).coerceIn(0.08f, 0.42f)
-                drawGroundPatchWithFallback(
-                    drawScope = drawScope,
-                    originX = (centerWorldX + shiftWorldX - ctx.cameraOriginX) * scale,
-                    originY = surfaceScreenY + 1.4f * scale,
-                    castVecX = (scratchLights.dirSlopeX * 14f * rainLenScale).coerceIn(-22f, 22f) * scale,
-                    castVecY = 0f,
-                    baseRadiusX = (boothHalfW * 0.88f) * scale,
-                    baseRadiusY = 6.2f * scale,
-                    tipWidthScale = 0.96f,
-                    softness = (scratchLights.dirSoftness + 0.28f).coerceIn(0.35f, 0.90f),
-                    softClipLeft = -1e5f,
-                    softClipRight = 1e5f,
-                    clipFeatherPx = 14f * scale,
-                    contactCoreStrength = 0f,
-                    alpha = groundAlpha,
-                    ambientR = scratchAmbientRgb[0],
-                    ambientG = scratchAmbientRgb[1],
-                    ambientB = scratchAmbientRgb[2]
-                )
-            }
-        }
-    }
-
-    private fun drawDirtLockShadow(
-        drawScope: DrawScope,
-        ctx: HdFrameContext,
-        world: RealmWorld,
-        surfaceY: Float,
-        tierMul: Float,
-        rainLenScale: Float,
-        isWinterSnow: Boolean
-    ) {
-        val scale = ctx.worldScale
-        val wlScreenX = (world.whiteDoorX - ctx.cameraOriginX) * scale
-        if (wlScreenX < -96f * scale || wlScreenX > ctx.viewportW + 96f * scale) return
-
-        DirectionalShadowMath.solveShadowLights(
-            occluderCenterX = world.whiteDoorX,
-            occluderMidY = surfaceY - 48f,
-            groundClearanceWorld = 0f,
-            zone = WorldZone.EARTH,
-            sunAngleRad = ctx.sunAngleRad,
-            sunElev = ctx.sunElev,
-            rainIntensity = ctx.weatherRainIntensity,
-            isWinterSnow = isWinterSnow,
-            torches = world.torches,
-            hearthLightActive = false,
-            hearthLightX = 0f,
-            hearthLightY = 0f,
-            maxPointLights = 0,
-            out = scratchLights,
-            torchLitStates = ctx.torchLitStates,
-            includeDirectionalLight = true
-        )
-        DirectionalShadowMath.resolveMultiplyAmbientTint(
-            zone = WorldZone.EARTH,
-            sunElev = ctx.sunElev,
-            isWinterSnow = isWinterSnow,
-            outRgb = scratchAmbientRgb
-        )
-
-        val wlBottomY = (RealmLayout.GROUND_SURFACE_ROW - 1) * RealmLayout.TILE_SIZE.toFloat()
-        val wlBottomPx = (wlBottomY - ctx.cameraOriginY) * scale
-        drawGroundPatchWithFallback(
-            drawScope = drawScope,
-            originX = wlScreenX,
-            originY = wlBottomPx + 2.5f * scale,
-            castVecX = (scratchLights.dirSlopeX * 8f * rainLenScale).coerceIn(-14f, 14f) * scale,
-            castVecY = 0f,
-            baseRadiusX = 16.5f * scale,
-            baseRadiusY = 4.2f * scale,
-            tipWidthScale = 0.90f,
-            softness = 0.55f,
-            softClipLeft = -1e5f,
-            softClipRight = 1e5f,
-            clipFeatherPx = 10f * scale,
-            contactCoreStrength = 0.72f,
-            alpha = (0.40f * tierMul).coerceIn(0.08f, 0.48f),
-            ambientR = scratchAmbientRgb[0],
-            ambientG = scratchAmbientRgb[1],
-            ambientB = scratchAmbientRgb[2]
-        )
-
-        val surfaceScreenY = (surfaceY - ctx.cameraOriginY) * scale
-        val shiftWorldX = (scratchLights.dirSlopeX * 22f * rainLenScale).coerceIn(-40f, 40f)
-        drawGroundPatchWithFallback(
-            drawScope = drawScope,
-            originX = (world.whiteDoorX + shiftWorldX - ctx.cameraOriginX) * scale,
-            originY = surfaceScreenY + 1.4f * scale,
-            castVecX = (scratchLights.dirSlopeX * 14f * rainLenScale).coerceIn(-24f, 24f) * scale,
-            castVecY = 0f,
-            baseRadiusX = 18.5f * scale,
-            baseRadiusY = 5.0f * scale,
-            tipWidthScale = 0.88f,
-            softness = (scratchLights.dirSoftness + 0.22f).coerceIn(0.32f, 0.88f),
-            softClipLeft = -1e5f,
-            softClipRight = 1e5f,
-            clipFeatherPx = 12f * scale,
-            contactCoreStrength = 0f,
-            alpha = (scratchLights.dirAlpha * 0.58f * tierMul).coerceIn(0.06f, 0.36f),
-            ambientR = scratchAmbientRgb[0],
-            ambientG = scratchAmbientRgb[1],
-            ambientB = scratchAmbientRgb[2]
-        )
-    }
-
-    private fun drawYggdrasilGroundShadow(
-        drawScope: DrawScope,
-        ctx: HdFrameContext,
-        world: RealmWorld,
-        tierMul: Float,
-        maxPointLights: Int,
-        rainLenScale: Float,
-        isSnowstormActive: Boolean,
-        isWinterSnow: Boolean
-    ) {
-        val scale = ctx.worldScale
-        val rootX = (world.yggdrasilX - ctx.cameraOriginX) * scale
-        val groundScreenY = (world.yggdrasilY - ctx.cameraOriginY) * scale
-        if (rootX < -280f * scale || rootX > ctx.viewportW + 280f * scale) return
-        if (groundScreenY < -48f * scale || groundScreenY > ctx.viewportH + 64f * scale) return
-
-        DirectionalShadowMath.solveShadowLights(
-            occluderCenterX = world.yggdrasilX,
-            occluderMidY = world.yggdrasilY - 96f,
-            groundClearanceWorld = 0f,
-            zone = WorldZone.EARTH,
-            sunAngleRad = ctx.sunAngleRad,
-            sunElev = ctx.sunElev,
-            rainIntensity = ctx.weatherRainIntensity,
-            isWinterSnow = isWinterSnow,
-            torches = world.torches,
-            hearthLightActive = isSnowstormActive,
-            hearthLightX = world.hearthBotX,
-            hearthLightY = world.hearthBotY,
-            maxPointLights = maxPointLights,
-            out = scratchLights,
-            torchLitStates = ctx.torchLitStates,
-            includeDirectionalLight = true
-        )
-        DirectionalShadowMath.resolveMultiplyAmbientTint(
-            zone = WorldZone.EARTH,
-            sunElev = ctx.sunElev,
-            isWinterSnow = isWinterSnow,
-            outRgb = scratchAmbientRgb
-        )
-
-        // 1. Bayangan luas tajuk kanopi + kontak akar batang pada permukaan tanah (0 tirai di langit!).
-        if (scratchLights.dirActive) {
-            val canopyShiftPx = (scratchLights.dirSlopeX * 62f * rainLenScale).coerceIn(-118f, 118f) * scale
-            val canopyCastPx = (scratchLights.dirSlopeX * 135f * rainLenScale).coerceIn(-210f, 210f) * scale
-            drawGroundPatchWithFallback(
-                drawScope = drawScope,
-                originX = rootX + canopyShiftPx * 0.40f,
-                originY = groundScreenY + 2.0f * scale,
-                castVecX = canopyCastPx,
-                castVecY = 0f,
-                baseRadiusX = 64f * scale,
-                baseRadiusY = 9.5f * scale,
-                tipWidthScale = 0.88f,
-                softness = (scratchLights.dirSoftness + 0.24f).coerceIn(0.32f, 0.92f),
-                softClipLeft = -1e5f,
-                softClipRight = 1e5f,
-                clipFeatherPx = 16f * scale,
-                contactCoreStrength = 0.45f,
-                alpha = (scratchLights.dirAlpha * 0.90f * tierMul).coerceIn(0.08f, 0.64f),
-                ambientR = scratchAmbientRgb[0],
-                ambientG = scratchAmbientRgb[1],
-                ambientB = scratchAmbientRgb[2]
-            )
-
-            // AO kontak akar pohon yang lebih tegas di pangkal batang.
-            drawGroundPatchWithFallback(
-                drawScope = drawScope,
-                originX = rootX,
-                originY = groundScreenY + 1.4f * scale,
-                castVecX = (scratchLights.dirSlopeX * 26f * rainLenScale).coerceIn(-44f, 44f) * scale,
-                castVecY = 0f,
-                baseRadiusX = 38f * scale,
-                baseRadiusY = 6.5f * scale,
-                tipWidthScale = 0.82f,
-                softness = 0.34f,
-                softClipLeft = -1e5f,
-                softClipRight = 1e5f,
-                clipFeatherPx = 12f * scale,
-                contactCoreStrength = 0.90f,
-                alpha = (scratchLights.dirAlpha * 0.72f * tierMul).coerceIn(0.08f, 0.56f),
-                ambientR = scratchAmbientRgb[0],
-                ambientG = scratchAmbientRgb[1],
-                ambientB = scratchAmbientRgb[2]
-            )
-        }
-
-        // 2. Kerucut bayangan lantai radial dari obor aktif di samping Yggdrasil.
-        drawPointLightGroundPatches(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            worldX = world.yggdrasilX,
-            receiverGroundY = world.yggdrasilY,
-            casterHeightWorld = 148f,
-            baseRadiusWorldX = 48f,
-            baseRadiusWorldY = 7.8f,
-            tipWidthScale = 0.90f,
-            contactCoreStrength = 0.65f,
-            tierMul = tierMul * 0.86f,
-            rainLenScale = rainLenScale,
-            clearanceFade = 1f
-        )
-    }
-
-    private fun drawPropGroundShadows(
-        drawScope: DrawScope,
-        ctx: HdFrameContext,
-        world: RealmWorld,
-        worldX: Float,
-        groundY: Float,
-        casterHeightWorld: Float,
-        baseRadiusWorldX: Float,
-        baseRadiusWorldY: Float,
-        tipWidthScale: Float,
-        contactCoreStrength: Float,
-        tierMul: Float,
-        maxPointLights: Int,
-        rainLenScale: Float,
+        spriteBundle: WorldSpriteBundle?,
+        playerPose: WorldPlayerPose,
+        isHoldingDefaultSwords: Boolean,
+        agentNodes: List<WorldAgentNode>,
+        animalNpcs: List<AmbientAnimalNpc>,
+        snowmen: List<SnowmanEntity>,
         isSnowstormActive: Boolean,
         isWinterSnow: Boolean,
-        includeDirectionalLight: Boolean = true
+        elapsedMs: Long,
+        butlerWorldX: Float,
+        butlerWorldY: Float,
+        butlerFacingRight: Boolean,
+        butlerAnimName: String,
+        butlerAnimElapsedMs: Long,
+        includeDirectionalLight: Boolean,
+        includePointLights: Boolean,
+        excludeSelf: Boolean
     ) {
-        val scale = ctx.worldScale
-        val footScreenX = (worldX - ctx.cameraOriginX) * scale
-        val groundScreenY = (groundY - ctx.cameraOriginY) * scale
-        val cullMargin = (casterHeightWorld * 2.2f + baseRadiusWorldX * 2.2f) * scale
-        if (footScreenX < -cullMargin || footScreenX > ctx.viewportW + cullMargin) return
-        if (groundScreenY < -48f * scale || groundScreenY > ctx.viewportH + 48f * scale) return
+        val tier = ctx.features.shadowQualityTier
+        if (!ctx.features.dynamicCastShadows || tier <= 0) return
+        val viewportW = ctx.viewportW
+        val viewportH = ctx.viewportH
+        if (viewportW <= 1f || viewportH <= 1f) return
 
-        val zone = world.zoneBounds.zoneAtWorldX(worldX)
-        DirectionalShadowMath.solveShadowLights(
-            occluderCenterX = worldX,
-            occluderMidY = groundY - casterHeightWorld * 0.44f,
-            groundClearanceWorld = 0f,
-            zone = zone,
-            sunAngleRad = ctx.sunAngleRad,
-            sunElev = ctx.sunElev,
-            rainIntensity = ctx.weatherRainIntensity,
-            isWinterSnow = isWinterSnow,
-            torches = world.torches,
-            hearthLightActive = isSnowstormActive,
-            hearthLightX = world.hearthBotX,
-            hearthLightY = world.hearthBotY,
-            maxPointLights = maxPointLights,
-            out = scratchLights,
-            torchLitStates = ctx.torchLitStates,
-            includeDirectionalLight = includeDirectionalLight
-        )
-        if (!scratchLights.dirActive && scratchLights.pointCount == 0) return
+        val scale = ctx.worldScale.coerceAtLeast(0.25f)
+        val rainLenScale = DirectionalShadowMath.computeRainShadowLengthScale(ctx.weatherRainIntensity)
+        val rainSoftBoost = ctx.weatherRainIntensity.coerceIn(0f, 1f) * 0.25f
+        val tierPointLights = if (tier >= 2) 2 else 1
+        val maxPointLights = if (includePointLights) tierPointLights else 0
+        val hearthActive = isWinterSnow || isSnowstormActive
+        val camX = ctx.cameraOriginX
+        val visibleW = viewportW / scale
 
-        DirectionalShadowMath.resolveMultiplyAmbientTint(
-            zone = zone,
-            sunElev = ctx.sunElev,
-            isWinterSnow = isWinterSnow,
-            outRgb = scratchAmbientRgb
-        )
-        resolveSoftGroundClip(world, worldX, groundY, ctx, scratchClipScreen)
-
-        if (scratchLights.dirActive) {
-            val castLenWorldX = (scratchLights.dirSlopeX * casterHeightWorld * 0.85f * rainLenScale)
-                .coerceIn(-casterHeightWorld * 1.55f, casterHeightWorld * 1.55f)
-            drawGroundPatchWithFallback(
+        // 1. Butler Ratatoskr.
+        if (butlerWorldX + SHADOW_CULL_PAD_WORLD >= camX &&
+            butlerWorldX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val butlerReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = butlerWorldX,
+                feetWorldY = butlerWorldY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitLivingCharacterShadow(
                 drawScope = drawScope,
-                originX = footScreenX,
-                originY = groundScreenY + 1.4f * scale,
-                castVecX = castLenWorldX * scale,
-                castVecY = 0f,
-                baseRadiusX = baseRadiusWorldX * scale,
-                baseRadiusY = baseRadiusWorldY * scale,
-                tipWidthScale = tipWidthScale,
-                softness = scratchLights.dirSoftness,
-                softClipLeft = scratchClipScreen[0],
-                softClipRight = scratchClipScreen[1],
-                clipFeatherPx = 14f * scale,
-                contactCoreStrength = contactCoreStrength,
-                alpha = (scratchLights.dirAlpha * tierMul).coerceIn(0.05f, 0.72f),
-                ambientR = scratchAmbientRgb[0],
-                ambientG = scratchAmbientRgb[1],
-                ambientB = scratchAmbientRgb[2]
+                ctx = ctx,
+                world = world,
+                atlas = spriteBundle?.butlerAtlas,
+                worldX = butlerWorldX,
+                worldY = butlerWorldY,
+                facingRight = butlerFacingRight,
+                animName = butlerAnimName,
+                animElapsedMs = butlerAnimElapsedMs,
+                fallbackWWorld = 34f,
+                fallbackHWorld = 48f,
+                receiverGroundY = butlerReceiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = world.nestShelter.isInsideShelter(butlerWorldX, butlerWorldY - 8f),
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
             )
         }
 
-        drawPointLightGroundPatches(
+        // 2. Erebus penjaga Outbox.
+        if (world.erebusX + SHADOW_CULL_PAD_WORLD >= camX &&
+            world.erebusX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val erebusReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.erebusX,
+                feetWorldY = world.erebusY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitLivingCharacterShadow(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                atlas = spriteBundle?.erebusAtlas,
+                worldX = world.erebusX,
+                worldY = world.erebusY,
+                facingRight = playerPose.x >= world.erebusX,
+                animName = "idle",
+                animElapsedMs = elapsedMs,
+                fallbackWWorld = 38f,
+                fallbackHWorld = 54f,
+                receiverGroundY = erebusReceiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = false,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 3. Hearth Bot penghangat musim salju.
+        if (hearthActive &&
+            world.hearthBotX + SHADOW_CULL_PAD_WORLD >= camX &&
+            world.hearthBotX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val hearthReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.hearthBotX,
+                feetWorldY = world.hearthBotY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitLivingCharacterShadow(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                atlas = spriteBundle?.hearthBotAtlas,
+                worldX = world.hearthBotX,
+                worldY = world.hearthBotY,
+                facingRight = true,
+                animName = "idle",
+                animElapsedMs = elapsedMs,
+                fallbackWWorld = 36f,
+                fallbackHWorld = 46f,
+                receiverGroundY = hearthReceiverY,
+                hearthActive = true,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = 0,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = world.nestShelter.isInsideShelter(
+                    world.hearthBotX,
+                    world.hearthBotY - 8f
+                ),
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 4. Bot agen di seluruh bilik Neraka, Bumi, & Surga.
+        for (i in agentNodes.indices) {
+            val node = agentNodes[i]
+            if (node.pedestalX + SHADOW_CULL_PAD_WORLD < camX ||
+                node.pedestalX - SHADOW_CULL_PAD_WORLD > camX + visibleW
+            ) {
+                continue
+            }
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = node.pedestalX,
+                feetWorldY = node.pedestalY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            val botAtlas = spriteBundle?.characterForSkin(node.assignedSkin)
+            val animKey = CharacterRenderer.resolveAgentAnimationName(node.status, node.isSessionMissing)
+            emitLivingCharacterShadow(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                atlas = botAtlas,
+                worldX = node.pedestalX,
+                worldY = node.pedestalY,
+                facingRight = node.doorX >= node.pedestalX,
+                animName = animKey,
+                animElapsedMs = elapsedMs + node.slotIndex * 170L,
+                fallbackWWorld = 34f,
+                fallbackHWorld = 48f,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = false,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 5. Seluruh hewan NPC (daratan & naga terbang).
+        for (i in animalNpcs.indices) {
+            val animal = animalNpcs[i]
+            if (animal.x + SHADOW_CULL_PAD_WORLD < camX ||
+                animal.x - SHADOW_CULL_PAD_WORLD > camX + visibleW
+            ) {
+                continue
+            }
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = animal.x,
+                feetWorldY = animal.y,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            val animalAtlas = spriteBundle?.ambientAnimalAtlas(animal.spriteId)
+            val isDragon = animal.spriteId.contains("dragon")
+            emitLivingCharacterShadow(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                atlas = animalAtlas,
+                worldX = animal.x,
+                worldY = animal.y,
+                facingRight = animal.facingRight,
+                animName = animal.animName,
+                animElapsedMs = animal.animElapsedMs,
+                fallbackWWorld = if (isDragon) 54f else 28f,
+                fallbackHWorld = if (isDragon) 38f else 26f,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = world.nestShelter.isInsideShelter(animal.x, animal.y - 6f),
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 6. Entitas Snowman aktif di Bumi.
+        for (i in snowmen.indices) {
+            val sm = snowmen[i]
+            if (!sm.active || sm.buildProgress <= 0.05f) continue
+            if (sm.x + SHADOW_CULL_PAD_WORLD < camX ||
+                sm.x - SHADOW_CULL_PAD_WORLD > camX + visibleW
+            ) {
+                continue
+            }
+            val sizeScale = sm.buildProgress.coerceIn(0.42f, 1f) * (1f - sm.meltProgress.coerceIn(0f, 0.78f))
+            val smW = 26f * sizeScale
+            val smH = 44f * sizeScale
+            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = sm.x,
+                feetWorldY = sm.groundY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            emitBoxEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                boxLeftWorld = sm.x - smW * 0.5f,
+                boxTopWorld = sm.groundY - smH,
+                boxWWorld = smW,
+                boxHWorld = smH,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = tierPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = world.nestShelter.isInsideShelter(sm.x, sm.groundY - 6f),
+                lengthMultiplier = 1.15f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 7. Karakter Pemain utama (Devil).
+        val playerAtlas = if (isHoldingDefaultSwords) {
+            spriteBundle?.characters?.get("devil")
+        } else {
+            spriteBundle?.devilUnarmedAtlas ?: spriteBundle?.characters?.get("devil")
+        }
+        val playerReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+            tileMap = world.tileMap,
+            worldX = playerPose.x,
+            feetWorldY = playerPose.y,
+            isWaterFrozen = ctx.isLakeFrozen
+        )
+        emitLivingCharacterShadow(
             drawScope = drawScope,
             ctx = ctx,
             world = world,
-            worldX = worldX,
-            receiverGroundY = groundY,
-            casterHeightWorld = casterHeightWorld,
-            baseRadiusWorldX = baseRadiusWorldX,
-            baseRadiusWorldY = baseRadiusWorldY,
-            tipWidthScale = tipWidthScale,
-            contactCoreStrength = contactCoreStrength,
-            tierMul = tierMul,
+            atlas = playerAtlas,
+            worldX = playerPose.x,
+            worldY = playerPose.y,
+            facingRight = playerPose.facingRight,
+            animName = playerPose.animName,
+            animElapsedMs = playerPose.animElapsedMs,
+            fallbackWWorld = 34f,
+            fallbackHWorld = 50f,
+            receiverGroundY = playerReceiverY,
+            hearthActive = hearthActive,
+            isWinterSnow = isWinterSnow,
+            maxPointLights = maxPointLights,
+            includeDirectionalLight = includeDirectionalLight,
+            excludeSelf = excludeSelf,
+            clipToShelterInterior = world.nestShelter.isInsideShelter(playerPose.x, playerPose.y - 8f),
             rainLenScale = rainLenScale,
-            clearanceFade = 1f
+            rainSoftBoost = rainSoftBoost
         )
     }
 
-    private fun drawCharacterSurfaceShadow(
+    private fun drawDoorShadow(
         drawScope: DrawScope,
         ctx: HdFrameContext,
         world: RealmWorld,
-        loaded: LoadedCharacterAtlas?,
+        tileset: LoadedTilesetAtlas?,
+        doorPropKey: String,
+        doorX: Float,
+        doorY: Float,
+        hearthActive: Boolean,
+        isWinterSnow: Boolean,
+        maxPointLights: Int,
+        rainLenScale: Float,
+        rainSoftBoost: Float
+    ) {
+        val doorEntry = tileset?.spec?.props?.get(doorPropKey) ?: tileset?.spec?.props?.get("door")
+        val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+            tileMap = world.tileMap,
+            worldX = doorX,
+            feetWorldY = doorY,
+            isWaterFrozen = ctx.isLakeFrozen
+        )
+        if (tileset != null && doorEntry != null && doorEntry.frames.isNotEmpty()) {
+            val frameIndex = doorEntry.frames[0]
+            val propW = doorEntry.w
+            val propH = doorEntry.h
+            val propsCols = maxOf(1, tileset.propsSheet.width / maxOf(1, propW))
+            val col = frameIndex % propsCols
+            val row = frameIndex / propsCols
+            val leftWorld = doorX - doorEntry.anchor.x.toFloat()
+            val topWorld = doorY - doorEntry.anchor.y.toFloat()
+            emitAtlasCellEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                sheet = tileset.propsSheet,
+                srcX = col * propW,
+                srcY = row * propH,
+                srcW = propW,
+                srcH = propH,
+                worldLeft = leftWorld,
+                worldTop = topWorld,
+                worldW = propW.toFloat(),
+                worldH = propH.toFloat(),
+                anchorWorldX = doorX,
+                anchorWorldY = doorY,
+                flipXSign = 1f,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = true,
+                excludeSelf = true,
+                clipToShelterInterior = false,
+                lengthMultiplier = 1.15f,
+                contactRadiusScale = 0.44f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        } else {
+            emitBoxEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                boxLeftWorld = doorX - 14f,
+                boxTopWorld = doorY - 44f,
+                boxWWorld = 28f,
+                boxHWorld = 44f,
+                receiverGroundY = receiverY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = true,
+                excludeSelf = true,
+                clipToShelterInterior = false,
+                lengthMultiplier = 1.12f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+    }
+
+    private fun drawSanctuaryAndShoreProps(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        spriteBundle: WorldSpriteBundle?,
+        hearthActive: Boolean,
+        isWinterSnow: Boolean,
+        maxPointLights: Int,
+        elapsedMs: Long,
+        camX: Float,
+        visibleW: Float,
+        rainLenScale: Float,
+        rainSoftBoost: Float
+    ) {
+        if (world.nestX + SANCTUARY_CULL_PAD_WORLD >= camX &&
+            world.nestX - SANCTUARY_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val shelterReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.nestX,
+                feetWorldY = world.nestY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            val shelterAtlas = spriteBundle?.npcNestShelterAtlas
+            if (shelterAtlas != null) {
+                emitSpriteEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    loaded = shelterAtlas,
+                    worldX = world.nestX,
+                    worldY = world.nestY,
+                    facingRight = true,
+                    animName = "idle",
+                    animElapsedMs = elapsedMs,
+                    receiverGroundY = shelterReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.24f,
+                    contactRadiusScale = 0.45f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            } else {
+                emitBoxEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    boxLeftWorld = world.nestX - 110f,
+                    boxTopWorld = world.nestY - 104f,
+                    boxWWorld = 220f,
+                    boxHWorld = 104f,
+                    receiverGroundY = shelterReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.20f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            }
+
+            val nestAtlas = spriteBundle?.npcNestAtlas
+            if (nestAtlas != null) {
+                emitSpriteEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    loaded = nestAtlas,
+                    worldX = world.nestX,
+                    worldY = world.nestY,
+                    facingRight = true,
+                    animName = "idle",
+                    animElapsedMs = elapsedMs,
+                    receiverGroundY = shelterReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = true,
+                    lengthMultiplier = 1.0f,
+                    contactRadiusScale = 0.45f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            }
+        }
+
+        if (world.diningX + SANCTUARY_CULL_PAD_WORLD >= camX &&
+            world.diningX - SANCTUARY_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val diningReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.diningX,
+                feetWorldY = world.diningY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            val diningAtlas = spriteBundle?.npcDiningAtlas
+            if (diningAtlas != null) {
+                emitSpriteEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    loaded = diningAtlas,
+                    worldX = world.diningX,
+                    worldY = world.diningY,
+                    facingRight = true,
+                    animName = "idle",
+                    animElapsedMs = elapsedMs,
+                    receiverGroundY = diningReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.15f,
+                    contactRadiusScale = 0.45f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            } else {
+                emitBoxEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    boxLeftWorld = world.diningX - 70f,
+                    boxTopWorld = world.diningY - 40f,
+                    boxWWorld = 140f,
+                    boxHWorld = 40f,
+                    receiverGroundY = diningReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.12f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            }
+        }
+
+        if (world.lakeDockX + SHADOW_CULL_PAD_WORLD >= camX &&
+            world.lakeDockX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val dockReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.lakeDockX,
+                feetWorldY = world.lakeDockY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            val dockAtlas = spriteBundle?.lakeDockAtlas
+            if (dockAtlas != null) {
+                emitSpriteEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    loaded = dockAtlas,
+                    worldX = world.lakeDockX,
+                    worldY = world.lakeDockY,
+                    facingRight = true,
+                    animName = "idle",
+                    animElapsedMs = elapsedMs,
+                    receiverGroundY = dockReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.12f,
+                    contactRadiusScale = 0.45f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            } else {
+                emitBoxEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    boxLeftWorld = world.lakeDockX - 32f,
+                    boxTopWorld = world.lakeDockY - 24f,
+                    boxWWorld = 64f,
+                    boxHWorld = 24f,
+                    receiverGroundY = dockReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.10f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            }
+        }
+
+        if (world.fishingRackX + SHADOW_CULL_PAD_WORLD >= camX &&
+            world.fishingRackX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
+        ) {
+            val rackReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = world.fishingRackX,
+                feetWorldY = world.fishingRackY,
+                isWaterFrozen = ctx.isLakeFrozen
+            )
+            val rackInsideShelter = world.nestShelter.isInsideShelter(
+                world.fishingRackX,
+                world.fishingRackY - 8f
+            )
+            val rackAtlas = spriteBundle?.fishingRackAtlas
+            if (rackAtlas != null) {
+                emitSpriteEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    loaded = rackAtlas,
+                    worldX = world.fishingRackX,
+                    worldY = world.fishingRackY,
+                    facingRight = true,
+                    animName = "idle",
+                    animElapsedMs = elapsedMs,
+                    receiverGroundY = rackReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = rackInsideShelter,
+                    lengthMultiplier = 1.08f,
+                    contactRadiusScale = 0.42f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            } else {
+                emitBoxEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    boxLeftWorld = world.fishingRackX - 22f,
+                    boxTopWorld = world.fishingRackY - 58f,
+                    boxWWorld = 44f,
+                    boxHWorld = 58f,
+                    receiverGroundY = rackReceiverY,
+                    hearthActive = hearthActive,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = maxPointLights,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = rackInsideShelter,
+                    lengthMultiplier = 1.08f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
+            }
+        }
+    }
+
+    private fun emitLivingCharacterShadow(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        atlas: LoadedCharacterAtlas?,
         worldX: Float,
-        entityFeetY: Float,
-        receiverGroundY: Float,
+        worldY: Float,
         facingRight: Boolean,
         animName: String,
         animElapsedMs: Long,
-        casterHeightWorld: Float,
-        baseRadiusWorldX: Float,
-        baseRadiusWorldY: Float,
-        tierMul: Float,
-        maxPointLights: Int,
-        rainLenScale: Float,
-        isSnowstormActive: Boolean,
+        fallbackWWorld: Float,
+        fallbackHWorld: Float,
+        receiverGroundY: Float,
+        hearthActive: Boolean,
         isWinterSnow: Boolean,
-        excludeSelfOnWall: Boolean,
-        includeDirectionalLight: Boolean
+        maxPointLights: Int,
+        includeDirectionalLight: Boolean,
+        excludeSelf: Boolean,
+        clipToShelterInterior: Boolean,
+        rainLenScale: Float,
+        rainSoftBoost: Float
     ) {
-        val scale = ctx.worldScale
-        val footScreenX = (worldX - ctx.cameraOriginX) * scale
-        val receiverScreenY = (receiverGroundY - ctx.cameraOriginY) * scale
-        val cullMargin = (casterHeightWorld * 2.4f + baseRadiusWorldX * 2.4f) * scale
-        if (footScreenX < -cullMargin || footScreenX > ctx.viewportW + cullMargin) return
-        if (receiverScreenY < -96f * scale || receiverScreenY > ctx.viewportH + 96f * scale) return
+        if (atlas != null) {
+            emitSpriteEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                loaded = atlas,
+                worldX = worldX,
+                worldY = worldY,
+                facingRight = facingRight,
+                animName = animName,
+                animElapsedMs = animElapsedMs,
+                receiverGroundY = receiverGroundY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = tierPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = clipToShelterInterior,
+                lengthMultiplier = 1.12f,
+                contactRadiusScale = 0.28f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        } else {
+            emitBoxEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                boxLeftWorld = worldX - fallbackWWorld * 0.5f,
+                boxTopWorld = worldY - fallbackHWorld,
+                boxWWorld = fallbackWWorld,
+                boxHWorld = fallbackHWorld,
+                receiverGroundY = receiverGroundY,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                maxPointLights = tierPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                excludeSelf = excludeSelf,
+                clipToShelterInterior = clipToShelterInterior,
+                lengthMultiplier = 1.12f,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+    }
 
-        val clearance = (receiverGroundY - entityFeetY).coerceAtLeast(0f)
-        val zone = world.zoneBounds.zoneAtWorldX(worldX)
+    private fun emitSpriteEntityShadows(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        loaded: LoadedCharacterAtlas,
+        worldX: Float,
+        worldY: Float,
+        facingRight: Boolean,
+        animName: String,
+        animElapsedMs: Long,
+        receiverGroundY: Float,
+        hearthActive: Boolean,
+        isWinterSnow: Boolean,
+        maxPointLights: Int,
+        includeDirectionalLight: Boolean,
+        excludeSelf: Boolean,
+        clipToShelterInterior: Boolean,
+        lengthMultiplier: Float,
+        contactRadiusScale: Float,
+        rainLenScale: Float,
+        rainSoftBoost: Float
+    ) {
+        val atlas = loaded.atlas
+        val clip = selectAnimation(atlas, animName)
+        val frameIndex = if (clip != null) {
+            SpriteAtlasParser.resolveAnimationFrame(clip, animElapsedMs)
+        } else {
+            0
+        }
+        val cols = maxOf(1, atlas.columns)
+        val col = frameIndex % cols
+        val row = frameIndex / cols
+        val frameW = atlas.frameWidth
+        val frameH = atlas.frameHeight
+        val worldLeft = if (facingRight) {
+            worldX - atlas.anchor.x.toFloat()
+        } else {
+            worldX - (frameW - atlas.anchor.x).toFloat()
+        }
+        val worldTop = worldY - atlas.anchor.y.toFloat()
+
+        emitAtlasCellEntityShadows(
+            drawScope = drawScope,
+            ctx = ctx,
+            world = world,
+            sheet = loaded.bodySheet,
+            srcX = col * frameW,
+            srcY = row * frameH,
+            srcW = frameW,
+            srcH = frameH,
+            worldLeft = worldLeft,
+            worldTop = worldTop,
+            worldW = frameW.toFloat(),
+            worldH = frameH.toFloat(),
+            anchorWorldX = worldX,
+            anchorWorldY = worldY,
+            flipXSign = if (facingRight) 1f else -1f,
+            receiverGroundY = receiverGroundY,
+            hearthActive = hearthActive,
+            isWinterSnow = isWinterSnow,
+            maxPointLights = maxPointLights,
+            includeDirectionalLight = includeDirectionalLight,
+            excludeSelf = excludeSelf,
+            clipToShelterInterior = clipToShelterInterior,
+            lengthMultiplier = lengthMultiplier,
+            contactRadiusScale = contactRadiusScale,
+            rainLenScale = rainLenScale,
+            rainSoftBoost = rainSoftBoost
+        )
+    }
+
+    private fun emitAtlasCellEntityShadows(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        sheet: ImageBitmap,
+        srcX: Int,
+        srcY: Int,
+        srcW: Int,
+        srcH: Int,
+        worldLeft: Float,
+        worldTop: Float,
+        worldW: Float,
+        worldH: Float,
+        anchorWorldX: Float,
+        anchorWorldY: Float,
+        flipXSign: Float,
+        receiverGroundY: Float,
+        hearthActive: Boolean,
+        isWinterSnow: Boolean,
+        maxPointLights: Int,
+        includeDirectionalLight: Boolean,
+        excludeSelf: Boolean,
+        clipToShelterInterior: Boolean,
+        lengthMultiplier: Float,
+        contactRadiusScale: Float,
+        rainLenScale: Float,
+        rainSoftBoost: Float
+    ) {
+        val zone = world.zoneBounds.zoneAtWorldX(anchorWorldX)
+        val groundClearance = (receiverGroundY - anchorWorldY).coerceAtLeast(0f)
+        val midY = worldTop + worldH * 0.52f
+
         DirectionalShadowMath.solveShadowLights(
-            occluderCenterX = worldX,
-            occluderMidY = entityFeetY - casterHeightWorld * 0.44f,
-            groundClearanceWorld = clearance,
+            occluderCenterX = anchorWorldX,
+            occluderMidY = midY,
+            groundClearanceWorld = groundClearance,
             zone = zone,
             sunAngleRad = ctx.sunAngleRad,
             sunElev = ctx.sunElev,
             rainIntensity = ctx.weatherRainIntensity,
             isWinterSnow = isWinterSnow,
             torches = world.torches,
-            hearthLightActive = isSnowstormActive,
+            hearthLightActive = hearthActive,
             hearthLightX = world.hearthBotX,
-            hearthLightY = world.hearthBotY,
+            hearthLightY = world.hearthBotY - 12f,
             maxPointLights = maxPointLights,
             out = scratchLights,
             torchLitStates = ctx.torchLitStates,
             includeDirectionalLight = includeDirectionalLight
         )
-        if (!scratchLights.dirActive && scratchLights.pointCount == 0) return
 
         DirectionalShadowMath.resolveMultiplyAmbientTint(
             zone = zone,
@@ -1472,343 +1410,1196 @@ class DirectionalShadowRenderer(
             isWinterSnow = isWinterSnow,
             outRgb = scratchAmbientRgb
         )
-        resolveSoftGroundClip(world, worldX, receiverGroundY, ctx, scratchClipScreen)
 
-        val clearanceFade = exp((-clearance / 136f).toDouble()).toFloat().coerceIn(0f, 1f)
-        val contactStrength = (1f - (clearance / 24f)).coerceIn(0f, 1f) * 0.92f
-        val airShrink = (1f - (clearance / 180f).coerceIn(0f, 0.35f))
+        val scale = ctx.worldScale.coerceAtLeast(0.25f)
+        val camX = ctx.cameraOriginX
+        val camY = ctx.cameraOriginY
+        val bMinX = (worldLeft - camX) * scale
+        val bMinY = (worldTop - camY) * scale
+        val bW = worldW * scale
+        val bH = worldH * scale
+        val anchorScreenX = (anchorWorldX - camX) * scale
+        val receiverScreenY = (receiverGroundY - camY) * scale
+        val groundStripScale = GROUND_STRIP_WORLD_PX * scale
+        val featherPx = PLATFORM_FEATHER_WORLD_PX * scale
 
-        // 1. Bayangan permukaan lantai untuk cahaya arah global (Matahari / Bulan / Sinar Zona).
-        if (scratchLights.dirActive) {
-            val originShiftWorldX = (clearance * scratchLights.dirSlopeX * 0.36f * rainLenScale).coerceIn(-88f, 88f)
-            val castLenWorldX = (scratchLights.dirSlopeX * casterHeightWorld * 0.88f * rainLenScale)
-                .coerceIn(-casterHeightWorld * 1.55f, casterHeightWorld * 1.55f)
-            drawGroundPatchWithFallback(
-                drawScope = drawScope,
-                originX = footScreenX + originShiftWorldX * scale,
-                originY = receiverScreenY + 1.4f * scale,
-                castVecX = castLenWorldX * scale,
-                castVecY = 0f,
-                baseRadiusX = baseRadiusWorldX * airShrink * scale,
-                baseRadiusY = baseRadiusWorldY * airShrink * scale,
-                tipWidthScale = 0.84f,
-                softness = scratchLights.dirSoftness,
-                softClipLeft = scratchClipScreen[0],
-                softClipRight = scratchClipScreen[1],
-                clipFeatherPx = 14f * scale,
-                contactCoreStrength = contactStrength,
-                alpha = (scratchLights.dirAlpha * tierMul).coerceIn(0.05f, 0.74f),
-                ambientR = scratchAmbientRgb[0],
-                ambientG = scratchAmbientRgb[1],
-                ambientB = scratchAmbientRgb[2]
-            )
-        }
-
-        // 2. Bayangan permukaan lantai radial untuk tiap obor / Hearth Bot menyala terdekat.
-        drawPointLightGroundPatches(
-            drawScope = drawScope,
-            ctx = ctx,
+        val isFloating = DirectionalShadowMath.findFloatingPlatformBounds(
             world = world,
-            worldX = worldX,
+            worldX = anchorWorldX,
             receiverGroundY = receiverGroundY,
-            casterHeightWorld = casterHeightWorld,
-            baseRadiusWorldX = baseRadiusWorldX * airShrink,
-            baseRadiusWorldY = baseRadiusWorldY * airShrink,
-            tipWidthScale = 0.82f,
-            contactCoreStrength = contactStrength * 0.72f,
-            tierMul = tierMul,
-            rainLenScale = rainLenScale,
-            clearanceFade = clearanceFade,
-            clearanceWorld = clearance
+            outBounds = scratchPlatBounds
         )
+        val platLeftPx = if (isFloating) (scratchPlatBounds[0] - camX) * scale else UNBOUNDED_CLIP_LEFT
+        val platRightPx = if (isFloating) (scratchPlatBounds[1] - camX) * scale else UNBOUNDED_CLIP_RIGHT
 
-        // 3. Bayangan siluet dinding fisik (HANYA bila berdiri di depan dinding nyata: Gubuk, bata Neraka, batang Yggdrasil!).
-        val wallKind = if (loaded != null && clearance < 84f) {
-            DirectionalShadowMath.findVerticalWallReceiver(world, worldX, entityFeetY, scratchWallRect)
+        val elevFactor = 1f + (1f - ctx.sunElev.coerceIn(0f, 1f)) * 0.85f
+        val maxDirectionalCastPx = (bH * lengthMultiplier * elevFactor * rainLenScale)
+            .coerceIn(MIN_CAST_LEN_WORLD * scale, MAX_CAST_LEN_WORLD * scale)
+
+        val shelterClip = if (clipToShelterInterior) {
+            val s = world.nestShelter
+            scratchShelterWall[0] = (s.leftWallX + 4f - camX) * scale
+            scratchShelterWall[1] = (s.roofPeakY + 4f - camY) * scale
+            scratchShelterWall[2] = (s.rightWallX - 4f - camX) * scale
+            scratchShelterWall[3] = (s.floorY + groundStripScale - camY) * scale
+            scratchShelterWall
         } else {
-            DirectionalShadowMath.WALL_RECEIVER_NONE
+            null
         }
-        if (wallKind != DirectionalShadowMath.WALL_RECEIVER_NONE && loaded != null) {
-            val bridge = agslBridge ?: return
-            val wallLeftPx = (scratchWallRect[0] - ctx.cameraOriginX) * scale
-            val wallTopPx = (scratchWallRect[1] - ctx.cameraOriginY) * scale
-            val wallRightPx = (scratchWallRect[2] - ctx.cameraOriginX) * scale
-            val wallBottomPx = (scratchWallRect[3] - ctx.cameraOriginY) * scale
-            if (wallRightPx <= wallLeftPx + 2f || wallBottomPx <= wallTopPx + 2f) return
 
-            val atlas = loaded.atlas
-            val clip = atlas.animations[animName]
-                ?: atlas.animations["idle"]
-                ?: atlas.animations.values.firstOrNull()
-            val frameIndex = if (clip != null) {
-                SpriteAtlasParser.resolveAnimationFrame(clip, animElapsedMs)
-            } else {
-                0
-            }
-            val col = frameIndex % atlas.columns
-            val row = frameIndex / atlas.columns
-            val srcLeft = col * atlas.frameWidth
-            val srcTop = row * atlas.frameHeight
-            val anchorScreenX = ((worldX - ctx.cameraOriginX) * scale).roundToInt().toFloat()
-            val anchorScreenY = ((entityFeetY - ctx.cameraOriginY) * scale).roundToInt().toFloat()
-            val spriteW = (atlas.frameWidth * scale).coerceAtLeast(1f)
-            val spriteH = (atlas.frameHeight * scale).coerceAtLeast(1f)
-            val spriteLeftPx = if (facingRight) {
-                anchorScreenX - atlas.anchor.x * scale
-            } else {
-                anchorScreenX - (atlas.frameWidth - atlas.anchor.x) * scale
-            }
-            val spriteTopPx = anchorScreenY - atlas.anchor.y * scale
-            val bitmap = loaded.bodySheet.asAndroidBitmap()
-            val wallFeatherPx = 12f * scale
-            val wallIntensityBoost = when (wallKind) {
-                DirectionalShadowMath.WALL_RECEIVER_SHELTER -> 1.00f
-                DirectionalShadowMath.WALL_RECEIVER_HELL_BRICK -> 0.96f
-                else -> 0.88f
-            }
-
-            // 3a. Siluet dinding dari cahaya arah global (tidak digambar di pass pasca-cahaya obor).
-            if (!excludeSelfOnWall && scratchLights.dirActive) {
-                val offsetX = (scratchLights.dirX * 20f * rainLenScale).coerceIn(-26f, 26f) * scale
-                val offsetY = (scratchLights.dirY * 4f).coerceIn(-4f, 8f) * scale
-                val blurPx = (2.4f + scratchLights.dirSoftness * 3.6f) * scale
-                val wallAlpha = (scratchLights.dirAlpha * wallIntensityBoost * clearanceFade * tierMul)
-                    .coerceIn(0.06f, 0.66f)
-                bridge.drawWallCastShadow(
-                    drawScope = drawScope,
-                    spriteBitmap = bitmap,
-                    srcLeft = srcLeft,
-                    srcTop = srcTop,
-                    srcW = atlas.frameWidth,
-                    srcH = atlas.frameHeight,
-                    spriteLeftPx = spriteLeftPx,
-                    spriteTopPx = spriteTopPx,
-                    spriteWidthPx = spriteW,
-                    spriteHeightPx = spriteH,
-                    wallLeftPx = wallLeftPx,
-                    wallTopPx = wallTopPx,
-                    wallRightPx = wallRightPx,
-                    wallBottomPx = wallBottomPx,
-                    offsetPxX = offsetX,
-                    offsetPxY = offsetY,
-                    blurPx = blurPx,
-                    facingRight = facingRight,
-                    alpha = wallAlpha,
-                    wallFeatherPx = wallFeatherPx,
-                    excludeSelf = false,
-                    verticalStretch = 0.94f,
-                    ambientR = scratchAmbientRgb[0],
-                    ambientG = scratchAmbientRgb[1],
-                    ambientB = scratchAmbientRgb[2]
+        val executor = agslExecutor
+        if (executor != null && executor.isReady) {
+            if (scratchLights.dirActive && scratchLights.dirAlpha > 0.01f) {
+                val softness = (scratchLights.dirSoftness + rainSoftBoost).coerceIn(0.10f, 0.95f)
+                computeDirectionalSweepBounds(
+                    bMinX = bMinX,
+                    bMinY = bMinY,
+                    bW = bW,
+                    bH = bH,
+                    rayDirX = scratchLights.dirX,
+                    rayDirY = scratchLights.dirY,
+                    maxCastLenPx = maxDirectionalCastPx,
+                    groundScreenY = receiverScreenY,
+                    groundStripScale = groundStripScale,
+                    padPx = MAX_CONE_PAD_WORLD * scale,
+                    viewportW = ctx.viewportW,
+                    viewportH = ctx.viewportH,
+                    outBounds = scratchSweepBounds
                 )
-            }
-
-            // 3b. Siluet dinding dari obor / Hearth Bot menyala terdekat (menjauh radial dari api obor).
-            if (scratchLights.pointCount > 0) {
-                val pl = scratchLights.point0
-                if (pl.active) {
-                    val dxWorld = worldX - pl.lightWorldX
-                    val dyWorld = (entityFeetY - casterHeightWorld * 0.44f) - pl.lightWorldY
-                    val distWorld = sqrt((dxWorld * dxWorld + dyWorld * dyWorld).toDouble()).toFloat().coerceAtLeast(16f)
-                    val offsetX = ((dxWorld / distWorld) * 26f).coerceIn(-28f, 28f) * scale
-                    val offsetY = ((dyWorld / distWorld) * 8f).coerceIn(-10f, 6f) * scale
-                    val blurPx = (2.2f + pl.softness * 3.6f) * scale
-                    val wallAlpha = (pl.alpha * wallIntensityBoost * 1.10f * clearanceFade * tierMul)
-                        .coerceIn(0.06f, 0.68f)
-                    bridge.drawWallCastShadow(
+                if (scratchSweepBounds[2] > scratchSweepBounds[0] + 1f &&
+                    scratchSweepBounds[3] > scratchSweepBounds[1] + 1f
+                ) {
+                    executor.drawVolumetricSpriteShadow(
                         drawScope = drawScope,
-                        spriteBitmap = bitmap,
-                        srcLeft = srcLeft,
-                        srcTop = srcTop,
-                        srcW = atlas.frameWidth,
-                        srcH = atlas.frameHeight,
-                        spriteLeftPx = spriteLeftPx,
-                        spriteTopPx = spriteTopPx,
-                        spriteWidthPx = spriteW,
-                        spriteHeightPx = spriteH,
-                        wallLeftPx = wallLeftPx,
-                        wallTopPx = wallTopPx,
-                        wallRightPx = wallRightPx,
-                        wallBottomPx = wallBottomPx,
-                        offsetPxX = offsetX,
-                        offsetPxY = offsetY,
-                        blurPx = blurPx,
-                        facingRight = facingRight,
-                        alpha = wallAlpha,
-                        wallFeatherPx = wallFeatherPx,
-                        excludeSelf = excludeSelfOnWall,
-                        verticalStretch = 0.96f,
-                        ambientR = scratchAmbientRgb[0],
-                        ambientG = scratchAmbientRgb[1],
-                        ambientB = scratchAmbientRgb[2]
+                        sheet = sheet,
+                        srcX = srcX.toFloat(),
+                        srcY = srcY.toFloat(),
+                        srcW = srcW.toFloat(),
+                        srcH = srcH.toFloat(),
+                        bMinX = bMinX,
+                        bMinY = bMinY,
+                        bW = bW,
+                        bH = bH,
+                        lightVecX = scratchLights.dirX,
+                        lightVecY = scratchLights.dirY,
+                        maxCastLenPx = maxDirectionalCastPx,
+                        groundScreenY = receiverScreenY,
+                        isRadial = false,
+                        minTFloorPx = if (excludeSelf) 1.5f * scale else 0f,
+                        flipXSign = flipXSign,
+                        excludeSelf = excludeSelf,
+                        baseAlpha = scratchLights.dirAlpha,
+                        softness = softness,
+                        lightRadiusPx = maxDirectionalCastPx,
+                        worldScale = scale,
+                        platLeftPx = platLeftPx,
+                        platRightPx = platRightPx,
+                        featherPx = featherPx,
+                        groundStripScale = groundStripScale,
+                        ambientRgb = scratchAmbientRgb,
+                        drawBounds = scratchSweepBounds,
+                        shelterClip = shelterClip
+                    )
+                }
+
+                // Oklusi kontak halus tepat di telapak agar entitas terasa menapak lantai solid.
+                if (groundClearance < MAX_CONTACT_CLEARANCE_WORLD) {
+                    val contactFactor = 1f - (groundClearance / MAX_CONTACT_CLEARANCE_WORLD).coerceIn(0f, 1f)
+                    val rx = max(bW * contactRadiusScale, 12f * scale)
+                    val ry = max(rx * 0.28f, 4.5f * scale)
+                    val castVecX = scratchLights.dirSlopeX * 14f * scale
+                    val castVecY = 3.5f * scale
+                    val contactAlpha = (scratchLights.dirAlpha * 0.62f * contactFactor).coerceIn(0f, 0.68f)
+                    drawContactAoPatch(
+                        drawScope = drawScope,
+                        executor = executor,
+                        originX = anchorScreenX,
+                        originY = receiverScreenY,
+                        castVecX = castVecX,
+                        castVecY = castVecY,
+                        rx = rx,
+                        ry = ry,
+                        softness = softness,
+                        alpha = contactAlpha,
+                        ambientRgb = scratchAmbientRgb,
+                        platLeftPx = platLeftPx,
+                        platRightPx = platRightPx,
+                        isFloating = isFloating,
+                        viewportW = ctx.viewportW,
+                        viewportH = ctx.viewportH
                     )
                 }
             }
+
+            // Proyeksi radial sumber cahaya lokal (Obor menyala & Api Unggun Hearth Bot).
+            drawPointLightsForSprite(
+                drawScope = drawScope,
+                executor = executor,
+                lights = scratchLights,
+                sheet = sheet,
+                srcX = srcX.toFloat(),
+                srcY = srcY.toFloat(),
+                srcW = srcW.toFloat(),
+                srcH = srcH.toFloat(),
+                bMinX = bMinX,
+                bMinY = bMinY,
+                bW = bW,
+                bH = bH,
+                camX = camX,
+                camY = camY,
+                scale = scale,
+                groundScreenY = receiverScreenY,
+                flipXSign = flipXSign,
+                excludeSelf = excludeSelf,
+                platLeftPx = platLeftPx,
+                platRightPx = platRightPx,
+                featherPx = featherPx,
+                groundStripScale = groundStripScale,
+                ambientRgb = scratchAmbientRgb,
+                viewportW = ctx.viewportW,
+                viewportH = ctx.viewportH,
+                shelterClip = shelterClip
+            )
+            return
         }
+
+        // Jalur fallback Canvas (API < 33 atau shader unavailable): BlendMode.Multiply murni.
+        if (scratchLights.dirActive && scratchLights.dirAlpha > 0.01f) {
+            drawFallbackVolumetricWedge(
+                drawScope = drawScope,
+                bMinX = bMinX,
+                bMinY = bMinY,
+                bW = bW,
+                bH = bH,
+                dirX = scratchLights.dirX,
+                dirY = scratchLights.dirY,
+                castLenPx = maxDirectionalCastPx,
+                groundScreenY = receiverScreenY,
+                alpha = scratchLights.dirAlpha,
+                ambientRgb = scratchAmbientRgb,
+                platLeftPx = platLeftPx,
+                platRightPx = platRightPx,
+                isFloating = isFloating,
+                scale = scale
+            )
+        }
+        drawFallbackPointLights(
+            drawScope = drawScope,
+            lights = scratchLights,
+            bMinX = bMinX,
+            bMinY = bMinY,
+            bW = bW,
+            bH = bH,
+            camX = camX,
+            camY = camY,
+            groundScreenY = receiverScreenY,
+            ambientRgb = scratchAmbientRgb,
+            platLeftPx = platLeftPx,
+            platRightPx = platRightPx,
+            isFloating = isFloating,
+            scale = scale
+        )
     }
 
-    private fun drawPointLightGroundPatches(
+    private fun emitBoxEntityShadows(
         drawScope: DrawScope,
         ctx: HdFrameContext,
         world: RealmWorld,
-        worldX: Float,
+        boxLeftWorld: Float,
+        boxTopWorld: Float,
+        boxWWorld: Float,
+        boxHWorld: Float,
         receiverGroundY: Float,
-        casterHeightWorld: Float,
-        baseRadiusWorldX: Float,
-        baseRadiusWorldY: Float,
-        tipWidthScale: Float,
-        contactCoreStrength: Float,
-        tierMul: Float,
+        hearthActive: Boolean,
+        isWinterSnow: Boolean,
+        maxPointLights: Int,
+        includeDirectionalLight: Boolean,
+        excludeSelf: Boolean,
+        clipToShelterInterior: Boolean,
+        lengthMultiplier: Float,
         rainLenScale: Float,
-        clearanceFade: Float,
-        clearanceWorld: Float = 0f
+        rainSoftBoost: Float
     ) {
-        if (scratchLights.pointCount <= 0) return
-        val scale = ctx.worldScale
-        val footScreenX = (worldX - ctx.cameraOriginX) * scale
-        val receiverScreenY = (receiverGroundY - ctx.cameraOriginY) * scale
-        resolveSoftGroundClip(world, worldX, receiverGroundY, ctx, scratchClipScreen)
+        val centerX = boxLeftWorld + boxWWorld * 0.5f
+        val botY = boxTopWorld + boxHWorld
+        val midY = boxTopWorld + boxHWorld * 0.5f
+        val zone = world.zoneBounds.zoneAtWorldX(centerX)
+        val groundClearance = (receiverGroundY - botY).coerceAtLeast(0f)
 
-        for (pIdx in 0 until scratchLights.pointCount) {
-            val pl = if (pIdx == 0) scratchLights.point0 else scratchLights.point1
-            if (!pl.active) continue
-            val dx = worldX - pl.lightWorldX
-            val lightHeight = (receiverGroundY - pl.lightWorldY).coerceAtLeast(24f)
-            val torchSlopeX = (dx / lightHeight).coerceIn(-1.65f, 1.65f)
-            val originShiftWorldX = (clearanceWorld * torchSlopeX * 0.34f).coerceIn(-80f, 80f)
-            val castLenWorldX = (torchSlopeX * casterHeightWorld * 0.74f * (0.75f + 0.25f * rainLenScale))
-                .coerceIn(-casterHeightWorld * 1.45f, casterHeightWorld * 1.45f)
-            val ptAlpha = (pl.alpha * clearanceFade * tierMul).coerceIn(0.05f, 0.72f)
-            drawGroundPatchWithFallback(
+        DirectionalShadowMath.solveShadowLights(
+            occluderCenterX = centerX,
+            occluderMidY = midY,
+            groundClearanceWorld = groundClearance,
+            zone = zone,
+            sunAngleRad = ctx.sunAngleRad,
+            sunElev = ctx.sunElev,
+            rainIntensity = ctx.weatherRainIntensity,
+            isWinterSnow = isWinterSnow,
+            torches = world.torches,
+            hearthLightActive = hearthActive,
+            hearthLightX = world.hearthBotX,
+            hearthLightY = world.hearthBotY - 12f,
+            maxPointLights = maxPointLights,
+            out = scratchLights,
+            torchLitStates = ctx.torchLitStates,
+            includeDirectionalLight = includeDirectionalLight
+        )
+
+        DirectionalShadowMath.resolveMultiplyAmbientTint(
+            zone = zone,
+            sunElev = ctx.sunElev,
+            isWinterSnow = isWinterSnow,
+            outRgb = scratchAmbientRgb
+        )
+
+        val scale = ctx.worldScale.coerceAtLeast(0.25f)
+        val camX = ctx.cameraOriginX
+        val camY = ctx.cameraOriginY
+        val bMinX = (boxLeftWorld - camX) * scale
+        val bMinY = (boxTopWorld - camY) * scale
+        val bW = boxWWorld * scale
+        val bH = boxHWorld * scale
+        val anchorScreenX = (centerX - camX) * scale
+        val receiverScreenY = (receiverGroundY - camY) * scale
+        val groundStripScale = GROUND_STRIP_WORLD_PX * scale
+        val featherPx = PLATFORM_FEATHER_WORLD_PX * scale
+
+        val isFloating = DirectionalShadowMath.findFloatingPlatformBounds(
+            world = world,
+            worldX = centerX,
+            receiverGroundY = receiverGroundY,
+            outBounds = scratchPlatBounds
+        )
+        val platLeftPx = if (isFloating) (scratchPlatBounds[0] - camX) * scale else UNBOUNDED_CLIP_LEFT
+        val platRightPx = if (isFloating) (scratchPlatBounds[1] - camX) * scale else UNBOUNDED_CLIP_RIGHT
+
+        val elevFactor = 1f + (1f - ctx.sunElev.coerceIn(0f, 1f)) * 0.85f
+        val maxDirectionalCastPx = (max(bH, 42f * scale) * lengthMultiplier * elevFactor * rainLenScale)
+            .coerceIn(MIN_CAST_LEN_WORLD * scale, MAX_CAST_LEN_WORLD * scale)
+
+        val shelterClip = if (clipToShelterInterior) {
+            val s = world.nestShelter
+            scratchShelterWall[0] = (s.leftWallX + 4f - camX) * scale
+            scratchShelterWall[1] = (s.roofPeakY + 4f - camY) * scale
+            scratchShelterWall[2] = (s.rightWallX - 4f - camX) * scale
+            scratchShelterWall[3] = (s.floorY + groundStripScale - camY) * scale
+            scratchShelterWall
+        } else {
+            null
+        }
+
+        val executor = agslExecutor
+        if (executor != null && executor.isReady) {
+            if (scratchLights.dirActive && scratchLights.dirAlpha > 0.01f) {
+                val softness = (scratchLights.dirSoftness + rainSoftBoost).coerceIn(0.10f, 0.95f)
+                computeDirectionalSweepBounds(
+                    bMinX = bMinX,
+                    bMinY = bMinY,
+                    bW = bW,
+                    bH = bH,
+                    rayDirX = scratchLights.dirX,
+                    rayDirY = scratchLights.dirY,
+                    maxCastLenPx = maxDirectionalCastPx,
+                    groundScreenY = receiverScreenY,
+                    groundStripScale = groundStripScale,
+                    padPx = MAX_CONE_PAD_WORLD * scale,
+                    viewportW = ctx.viewportW,
+                    viewportH = ctx.viewportH,
+                    outBounds = scratchSweepBounds
+                )
+                if (scratchSweepBounds[2] > scratchSweepBounds[0] + 1f &&
+                    scratchSweepBounds[3] > scratchSweepBounds[1] + 1f
+                ) {
+                    executor.drawVolumetricBoxShadow(
+                        drawScope = drawScope,
+                        bMinX = bMinX,
+                        bMinY = bMinY,
+                        bW = bW,
+                        bH = bH,
+                        lightVecX = scratchLights.dirX,
+                        lightVecY = scratchLights.dirY,
+                        maxCastLenPx = maxDirectionalCastPx,
+                        groundScreenY = receiverScreenY,
+                        isRadial = false,
+                        minTFloorPx = if (excludeSelf) 1.5f * scale else 0f,
+                        excludeSelf = excludeSelf,
+                        baseAlpha = scratchLights.dirAlpha,
+                        softness = softness,
+                        lightRadiusPx = maxDirectionalCastPx,
+                        worldScale = scale,
+                        platLeftPx = platLeftPx,
+                        platRightPx = platRightPx,
+                        featherPx = featherPx,
+                        groundStripScale = groundStripScale,
+                        ambientRgb = scratchAmbientRgb,
+                        drawBounds = scratchSweepBounds,
+                        shelterClip = shelterClip
+                    )
+                }
+
+                if (groundClearance < MAX_CONTACT_CLEARANCE_WORLD) {
+                    val contactFactor = 1f - (groundClearance / MAX_CONTACT_CLEARANCE_WORLD).coerceIn(0f, 1f)
+                    val rx = max(bW * 0.48f, 12f * scale)
+                    val ry = max(4.5f * scale, min(bW * 0.14f, 10f * scale))
+                    val contactAlpha = (scratchLights.dirAlpha * 0.56f * contactFactor).coerceIn(0f, 0.65f)
+                    drawContactAoPatch(
+                        drawScope = drawScope,
+                        executor = executor,
+                        originX = anchorScreenX,
+                        originY = receiverScreenY,
+                        castVecX = scratchLights.dirSlopeX * 14f * scale,
+                        castVecY = 3.5f * scale,
+                        rx = rx,
+                        ry = ry,
+                        softness = softness,
+                        alpha = contactAlpha,
+                        ambientRgb = scratchAmbientRgb,
+                        platLeftPx = platLeftPx,
+                        platRightPx = platRightPx,
+                        isFloating = isFloating,
+                        viewportW = ctx.viewportW,
+                        viewportH = ctx.viewportH
+                    )
+                }
+            }
+
+            drawPointLightsForBox(
                 drawScope = drawScope,
-                originX = footScreenX + originShiftWorldX * scale,
-                originY = receiverScreenY + 1.4f * scale,
-                castVecX = castLenWorldX * scale,
-                castVecY = 0f,
-                baseRadiusX = baseRadiusWorldX * scale,
-                baseRadiusY = baseRadiusWorldY * scale,
-                tipWidthScale = tipWidthScale,
-                softness = pl.softness,
-                softClipLeft = scratchClipScreen[0],
-                softClipRight = scratchClipScreen[1],
-                clipFeatherPx = 14f * scale,
-                contactCoreStrength = contactCoreStrength,
-                alpha = ptAlpha,
-                ambientR = scratchAmbientRgb[0],
-                ambientG = scratchAmbientRgb[1],
-                ambientB = scratchAmbientRgb[2]
+                executor = executor,
+                lights = scratchLights,
+                bMinX = bMinX,
+                bMinY = bMinY,
+                bW = bW,
+                bH = bH,
+                camX = camX,
+                camY = camY,
+                scale = scale,
+                groundScreenY = receiverScreenY,
+                excludeSelf = excludeSelf,
+                platLeftPx = platLeftPx,
+                platRightPx = platRightPx,
+                featherPx = featherPx,
+                groundStripScale = groundStripScale,
+                ambientRgb = scratchAmbientRgb,
+                viewportW = ctx.viewportW,
+                viewportH = ctx.viewportH,
+                shelterClip = shelterClip
+            )
+            return
+        }
+
+        if (scratchLights.dirActive && scratchLights.dirAlpha > 0.01f) {
+            drawFallbackVolumetricWedge(
+                drawScope = drawScope,
+                bMinX = bMinX,
+                bMinY = bMinY,
+                bW = bW,
+                bH = bH,
+                dirX = scratchLights.dirX,
+                dirY = scratchLights.dirY,
+                castLenPx = maxDirectionalCastPx,
+                groundScreenY = receiverScreenY,
+                alpha = scratchLights.dirAlpha,
+                ambientRgb = scratchAmbientRgb,
+                platLeftPx = platLeftPx,
+                platRightPx = platRightPx,
+                isFloating = isFloating,
+                scale = scale
+            )
+        }
+        drawFallbackPointLights(
+            drawScope = drawScope,
+            lights = scratchLights,
+            bMinX = bMinX,
+            bMinY = bMinY,
+            bW = bW,
+            bH = bH,
+            camX = camX,
+            camY = camY,
+            groundScreenY = receiverScreenY,
+            ambientRgb = scratchAmbientRgb,
+            platLeftPx = platLeftPx,
+            platRightPx = platRightPx,
+            isFloating = isFloating,
+            scale = scale
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun drawPointLightsForSprite(
+        drawScope: DrawScope,
+        executor: AgslVolumetricExecutor,
+        lights: ResolvedShadowLights,
+        sheet: ImageBitmap,
+        srcX: Float,
+        srcY: Float,
+        srcW: Float,
+        srcH: Float,
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        camX: Float,
+        camY: Float,
+        scale: Float,
+        groundScreenY: Float,
+        flipXSign: Float,
+        excludeSelf: Boolean,
+        platLeftPx: Float,
+        platRightPx: Float,
+        featherPx: Float,
+        groundStripScale: Float,
+        ambientRgb: FloatArray,
+        viewportW: Float,
+        viewportH: Float,
+        shelterClip: FloatArray?
+    ) {
+        if (lights.pointCount <= 0) return
+        drawSinglePointLightSprite(
+            drawScope, executor, lights.point0, sheet, srcX, srcY, srcW, srcH,
+            bMinX, bMinY, bW, bH, camX, camY, scale, groundScreenY, flipXSign, excludeSelf,
+            platLeftPx, platRightPx, featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+        )
+        if (lights.pointCount >= 2) {
+            drawSinglePointLightSprite(
+                drawScope, executor, lights.point1, sheet, srcX, srcY, srcW, srcH,
+                bMinX, bMinY, bW, bH, camX, camY, scale, groundScreenY, flipXSign, excludeSelf,
+                platLeftPx, platRightPx, featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
             )
         }
     }
 
-    private fun resolveSoftGroundClip(
-        world: RealmWorld,
-        worldX: Float,
-        receiverGroundY: Float,
-        ctx: HdFrameContext,
-        outScreenLeftRight: FloatArray
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun drawSinglePointLightSprite(
+        drawScope: DrawScope,
+        executor: AgslVolumetricExecutor,
+        pt: ResolvedPointLight,
+        sheet: ImageBitmap,
+        srcX: Float,
+        srcY: Float,
+        srcW: Float,
+        srcH: Float,
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        camX: Float,
+        camY: Float,
+        scale: Float,
+        groundScreenY: Float,
+        flipXSign: Float,
+        excludeSelf: Boolean,
+        platLeftPx: Float,
+        platRightPx: Float,
+        featherPx: Float,
+        groundStripScale: Float,
+        ambientRgb: FloatArray,
+        viewportW: Float,
+        viewportH: Float,
+        shelterClip: FloatArray?
     ) {
-        if (DirectionalShadowMath.findFloatingPlatformBounds(world, worldX, receiverGroundY, scratchPlatformBounds)) {
-            val scale = ctx.worldScale
-            val feather = 14f * scale
-            outScreenLeftRight[0] = (scratchPlatformBounds[0] - ctx.cameraOriginX) * scale - feather * 0.25f
-            outScreenLeftRight[1] = (scratchPlatformBounds[1] - ctx.cameraOriginX) * scale + feather * 0.25f
-        } else {
-            outScreenLeftRight[0] = -1e5f
-            outScreenLeftRight[1] = 1e5f
+        if (!pt.active || pt.alpha <= 0.01f) return
+        val lx = (pt.lightWorldX - camX) * scale
+        val ly = (pt.lightWorldY - camY) * scale
+        val lightRadiusPx = max(pt.radiusWorld * scale, 36f * scale)
+        val maxCastLenPx = min(lightRadiusPx * 0.92f, max(bH * 1.40f, 110f * scale))
+        computeRadialSweepBounds(
+            bMinX = bMinX,
+            bMinY = bMinY,
+            bW = bW,
+            bH = bH,
+            lightX = lx,
+            lightY = ly,
+            lightRadiusPx = lightRadiusPx,
+            maxCastLenPx = maxCastLenPx,
+            groundScreenY = groundScreenY,
+            groundStripScale = groundStripScale,
+            padPx = MAX_CONE_PAD_WORLD * scale,
+            viewportW = viewportW,
+            viewportH = viewportH,
+            outBounds = scratchSweepBounds
+        )
+        if (scratchSweepBounds[2] <= scratchSweepBounds[0] + 1f ||
+            scratchSweepBounds[3] <= scratchSweepBounds[1] + 1f
+        ) {
+            return
+        }
+        executor.drawVolumetricSpriteShadow(
+            drawScope = drawScope,
+            sheet = sheet,
+            srcX = srcX,
+            srcY = srcY,
+            srcW = srcW,
+            srcH = srcH,
+            bMinX = bMinX,
+            bMinY = bMinY,
+            bW = bW,
+            bH = bH,
+            lightVecX = lx,
+            lightVecY = ly,
+            maxCastLenPx = maxCastLenPx,
+            groundScreenY = groundScreenY,
+            isRadial = true,
+            minTFloorPx = 0f,
+            flipXSign = flipXSign,
+            excludeSelf = excludeSelf,
+            baseAlpha = pt.alpha,
+            softness = pt.softness,
+            lightRadiusPx = lightRadiusPx,
+            worldScale = scale,
+            platLeftPx = platLeftPx,
+            platRightPx = platRightPx,
+            featherPx = featherPx,
+            groundStripScale = groundStripScale,
+            ambientRgb = ambientRgb,
+            drawBounds = scratchSweepBounds,
+            shelterClip = shelterClip
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun drawPointLightsForBox(
+        drawScope: DrawScope,
+        executor: AgslVolumetricExecutor,
+        lights: ResolvedShadowLights,
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        camX: Float,
+        camY: Float,
+        scale: Float,
+        groundScreenY: Float,
+        excludeSelf: Boolean,
+        platLeftPx: Float,
+        platRightPx: Float,
+        featherPx: Float,
+        groundStripScale: Float,
+        ambientRgb: FloatArray,
+        viewportW: Float,
+        viewportH: Float,
+        shelterClip: FloatArray?
+    ) {
+        if (lights.pointCount <= 0) return
+        drawSinglePointLightBox(
+            drawScope, executor, lights.point0, bMinX, bMinY, bW, bH,
+            camX, camY, scale, groundScreenY, excludeSelf, platLeftPx, platRightPx,
+            featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+        )
+        if (lights.pointCount >= 2) {
+            drawSinglePointLightBox(
+                drawScope, executor, lights.point1, bMinX, bMinY, bW, bH,
+                camX, camY, scale, groundScreenY, excludeSelf, platLeftPx, platRightPx,
+                featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+            )
         }
     }
 
-    private fun drawGroundPatchWithFallback(
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun drawSinglePointLightBox(
         drawScope: DrawScope,
+        executor: AgslVolumetricExecutor,
+        pt: ResolvedPointLight,
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        camX: Float,
+        camY: Float,
+        scale: Float,
+        groundScreenY: Float,
+        excludeSelf: Boolean,
+        platLeftPx: Float,
+        platRightPx: Float,
+        featherPx: Float,
+        groundStripScale: Float,
+        ambientRgb: FloatArray,
+        viewportW: Float,
+        viewportH: Float,
+        shelterClip: FloatArray?
+    ) {
+        if (!pt.active || pt.alpha <= 0.01f) return
+        val lx = (pt.lightWorldX - camX) * scale
+        val ly = (pt.lightWorldY - camY) * scale
+        val lightRadiusPx = max(pt.radiusWorld * scale, 36f * scale)
+        val maxCastLenPx = min(lightRadiusPx * 0.92f, max(bH * 1.40f, 110f * scale))
+        computeRadialSweepBounds(
+            bMinX = bMinX,
+            bMinY = bMinY,
+            bW = bW,
+            bH = bH,
+            lightX = lx,
+            lightY = ly,
+            lightRadiusPx = lightRadiusPx,
+            maxCastLenPx = maxCastLenPx,
+            groundScreenY = groundScreenY,
+            groundStripScale = groundStripScale,
+            padPx = MAX_CONE_PAD_WORLD * scale,
+            viewportW = viewportW,
+            viewportH = viewportH,
+            outBounds = scratchSweepBounds
+        )
+        if (scratchSweepBounds[2] <= scratchSweepBounds[0] + 1f ||
+            scratchSweepBounds[3] <= scratchSweepBounds[1] + 1f
+        ) {
+            return
+        }
+        executor.drawVolumetricBoxShadow(
+            drawScope = drawScope,
+            bMinX = bMinX,
+            bMinY = bMinY,
+            bW = bW,
+            bH = bH,
+            lightVecX = lx,
+            lightVecY = ly,
+            maxCastLenPx = maxCastLenPx,
+            groundScreenY = groundScreenY,
+            isRadial = true,
+            minTFloorPx = 0f,
+            excludeSelf = excludeSelf,
+            baseAlpha = pt.alpha,
+            softness = pt.softness,
+            lightRadiusPx = lightRadiusPx,
+            worldScale = scale,
+            platLeftPx = platLeftPx,
+            platRightPx = platRightPx,
+            featherPx = featherPx,
+            groundStripScale = groundStripScale,
+            ambientRgb = ambientRgb,
+            drawBounds = scratchSweepBounds,
+            shelterClip = shelterClip
+        )
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun drawContactAoPatch(
+        drawScope: DrawScope,
+        executor: AgslVolumetricExecutor,
         originX: Float,
         originY: Float,
         castVecX: Float,
         castVecY: Float,
-        baseRadiusX: Float,
-        baseRadiusY: Float,
-        tipWidthScale: Float,
+        rx: Float,
+        ry: Float,
         softness: Float,
-        softClipLeft: Float,
-        softClipRight: Float,
-        clipFeatherPx: Float,
-        contactCoreStrength: Float,
         alpha: Float,
-        ambientR: Float,
-        ambientG: Float,
-        ambientB: Float
+        ambientRgb: FloatArray,
+        platLeftPx: Float,
+        platRightPx: Float,
+        isFloating: Boolean,
+        viewportW: Float,
+        viewportH: Float
     ) {
-        val bridge = agslBridge
-        if (bridge != null) {
-            val ok = bridge.drawGroundCastShadow(
-                drawScope = drawScope,
-                originX = originX,
-                originY = originY,
-                castVecX = castVecX,
-                castVecY = castVecY,
-                baseRadiusX = baseRadiusX,
-                baseRadiusY = baseRadiusY,
-                tipWidthScale = tipWidthScale,
-                softness = softness,
-                softClipLeft = softClipLeft,
-                softClipRight = softClipRight,
-                clipFeatherPx = clipFeatherPx,
-                contactCoreStrength = contactCoreStrength,
-                alpha = alpha,
-                ambientR = ambientR,
-                ambientG = ambientG,
-                ambientB = ambientB
-            )
-            if (ok) return
+        if (alpha <= 0.01f) return
+        val padX = rx * 1.8f + abs(castVecX)
+        val padY = ry * 2.2f + abs(castVecY)
+        var left = (originX - padX).coerceIn(0f, viewportW)
+        var right = (originX + padX).coerceIn(0f, viewportW)
+        if (isFloating) {
+            left = max(left, platLeftPx + 2f)
+            right = min(right, platRightPx - 2f)
         }
+        val top = (originY - padY).coerceIn(0f, viewportH)
+        val bottom = (originY + padY).coerceIn(0f, viewportH)
+        if (right <= left + 1f || bottom <= top + 1f) return
 
-        // Fallback Canvas lembut API 29–32 memakai BlendMode.Multiply (0 kotak keras di langit/dinding!).
-        val tintColor = Color(
-            red = ambientR.coerceIn(0f, 1f),
-            green = ambientG.coerceIn(0f, 1f),
-            blue = ambientB.coerceIn(0f, 1f),
-            alpha = 1f
+        executor.drawContactAo(
+            drawScope = drawScope,
+            originX = originX,
+            originY = originY,
+            castVecX = castVecX,
+            castVecY = castVecY,
+            rx = rx,
+            ry = ry,
+            softness = softness,
+            alpha = alpha,
+            ambientRgb = ambientRgb,
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom
         )
-        val castAbs = abs(castVecX)
-        val midX = (originX + castVecX * 0.48f).coerceIn(softClipLeft, softClipRight)
-        val penW = min(baseRadiusX * (2.05f + softness * 0.4f) + castAbs * 0.95f, max(softClipRight - softClipLeft, 16f))
-        val penH = baseRadiusY * (2.15f + softness * 0.70f)
-        drawScope.drawOval(
-            color = tintColor,
-            topLeft = Offset(midX - penW * 0.5f, originY - penH * 0.5f),
-            size = Size(penW, penH),
-            alpha = (alpha * 0.36f).coerceIn(0.02f, 0.30f),
-            blendMode = BlendMode.Multiply
-        )
+    }
 
-        val midUmbraX = (originX + castVecX * 0.28f).coerceIn(softClipLeft, softClipRight)
-        val umbW = min(baseRadiusX * 1.80f + castAbs * 0.58f, max(softClipRight - softClipLeft, 12f))
-        val umbH = baseRadiusY * 1.70f
-        drawScope.drawOval(
-            color = tintColor,
-            topLeft = Offset(midUmbraX - umbW * 0.5f, originY - umbH * 0.5f),
-            size = Size(umbW, umbH),
-            alpha = (alpha * 0.52f).coerceIn(0.03f, 0.42f),
-            blendMode = BlendMode.Multiply
-        )
-
-        if (contactCoreStrength > 0.05f) {
-            val coreX = originX.coerceIn(softClipLeft, softClipRight)
-            val coreW = baseRadiusX * 1.65f
-            val coreH = baseRadiusY * 1.40f
-            drawScope.drawOval(
-                color = tintColor,
-                topLeft = Offset(coreX - coreW * 0.5f, originY - coreH * 0.5f),
-                size = Size(coreW, coreH),
-                alpha = (alpha * contactCoreStrength * 0.55f).coerceIn(0.03f, 0.44f),
-                blendMode = BlendMode.Multiply
+    private fun drawFallbackPointLights(
+        drawScope: DrawScope,
+        lights: ResolvedShadowLights,
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        camX: Float,
+        camY: Float,
+        groundScreenY: Float,
+        ambientRgb: FloatArray,
+        platLeftPx: Float,
+        platRightPx: Float,
+        isFloating: Boolean,
+        scale: Float
+    ) {
+        if (lights.pointCount <= 0) return
+        val pts = arrayOf(lights.point0, lights.point1)
+        val count = min(lights.pointCount, 2)
+        for (i in 0 until count) {
+            val pt = pts[i]
+            if (!pt.active || pt.alpha <= 0.01f) continue
+            val lightScreenX = (pt.lightWorldX - camX) * scale
+            val lightScreenY = (pt.lightWorldY - camY) * scale
+            val centerX = bMinX + bW * 0.5f
+            val centerY = bMinY + bH * 0.55f
+            val dx = centerX - lightScreenX
+            val dy = centerY - lightScreenY
+            val len = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+            if (len <= 2f) continue
+            val castLen = min(pt.radiusWorld * scale * 0.85f, max(bH * 1.25f, 90f * scale))
+            drawFallbackVolumetricWedge(
+                drawScope = drawScope,
+                bMinX = bMinX,
+                bMinY = bMinY,
+                bW = bW,
+                bH = bH,
+                dirX = dx / len,
+                dirY = dy / len,
+                castLenPx = castLen,
+                groundScreenY = groundScreenY,
+                alpha = pt.alpha,
+                ambientRgb = ambientRgb,
+                platLeftPx = platLeftPx,
+                platRightPx = platRightPx,
+                isFloating = isFloating,
+                scale = scale
             )
         }
     }
 
-    private fun resolveTierIntensityScale(tier: Int): Float = when (tier) {
-        1 -> 0.86f
-        2 -> 0.98f
-        else -> 1.08f
+    private fun drawFallbackVolumetricWedge(
+        drawScope: DrawScope,
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        dirX: Float,
+        dirY: Float,
+        castLenPx: Float,
+        groundScreenY: Float,
+        alpha: Float,
+        ambientRgb: FloatArray,
+        platLeftPx: Float,
+        platRightPx: Float,
+        isFloating: Boolean,
+        scale: Float
+    ) {
+        val clampedAlpha = alpha.coerceIn(0f, 0.72f)
+        if (clampedAlpha <= 0.01f) return
+        val cx = bMinX + bW * 0.5f
+        val topY = bMinY + bH * 0.20f
+        val baseY = min(bMinY + bH, groundScreenY)
+        val endDx = dirX * castLenPx
+        val endDy = dirY * castLenPx
+
+        val baseColorOuter = Color(ambientRgb[0], ambientRgb[1], ambientRgb[2], clampedAlpha * 0.24f)
+        val baseColorInner = Color(ambientRgb[0], ambientRgb[1], ambientRgb[2], clampedAlpha * 0.42f)
+
+        // Lapis penumbra terluar yang melunak tanpa tepi kotak keras.
+        scratchFallbackPath.reset()
+        scratchFallbackPath.moveTo(cx - bW * 0.34f, baseY)
+        scratchFallbackPath.lineTo(cx + bW * 0.34f, baseY)
+        scratchFallbackPath.lineTo(cx + endDx + bW * 0.46f, min(groundScreenY + 12f * scale, topY + endDy + bH * 0.78f))
+        scratchFallbackPath.lineTo(cx + endDx * 0.72f - bW * 0.40f, max(topY, topY + endDy * 0.72f))
+        scratchFallbackPath.close()
+        drawScope.drawPath(
+            path = scratchFallbackPath,
+            color = baseColorOuter,
+            blendMode = BlendMode.Multiply
+        )
+
+        // Lapis inti bayangan di dekat siluet occluder.
+        scratchFallbackPath.reset()
+        scratchFallbackPath.moveTo(cx - bW * 0.24f, baseY)
+        scratchFallbackPath.lineTo(cx + bW * 0.24f, baseY)
+        scratchFallbackPath.lineTo(cx + endDx * 0.52f + bW * 0.30f, min(groundScreenY + 8f * scale, baseY + endDy * 0.52f))
+        scratchFallbackPath.lineTo(cx + endDx * 0.42f - bW * 0.26f, max(topY + bH * 0.2f, baseY + endDy * 0.42f))
+        scratchFallbackPath.close()
+        drawScope.drawPath(
+            path = scratchFallbackPath,
+            color = baseColorInner,
+            blendMode = BlendMode.Multiply
+        )
+
+        drawSingleCastPatch(
+            drawScope = drawScope,
+            centerX = cx + endDx * 0.16f,
+            groundScreenY = groundScreenY,
+            radiusX = max(bW * 0.32f, 12f * scale),
+            radiusY = max(5f * scale, bW * 0.09f),
+            alpha = clampedAlpha * 0.52f,
+            ambientRgb = ambientRgb,
+            platLeftPx = platLeftPx,
+            platRightPx = platRightPx,
+            isFloating = isFloating
+        )
+    }
+
+    private fun drawSingleCastPatch(
+        drawScope: DrawScope,
+        centerX: Float,
+        groundScreenY: Float,
+        radiusX: Float,
+        radiusY: Float,
+        alpha: Float,
+        ambientRgb: FloatArray,
+        platLeftPx: Float,
+        platRightPx: Float,
+        isFloating: Boolean
+    ) {
+        var left = centerX - radiusX
+        var right = centerX + radiusX
+        if (isFloating) {
+            left = max(left, platLeftPx + 2f)
+            right = min(right, platRightPx - 2f)
+        }
+        val w = right - left
+        if (w <= 2f || alpha <= 0.01f) return
+        drawScope.drawOval(
+            color = Color(ambientRgb[0], ambientRgb[1], ambientRgb[2], alpha.coerceIn(0f, 0.72f)),
+            topLeft = Offset(left, groundScreenY - radiusY * 0.65f),
+            size = Size(w, radiusY * 1.35f),
+            blendMode = BlendMode.Multiply
+        )
+    }
+
+    private fun computeDirectionalSweepBounds(
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        rayDirX: Float,
+        rayDirY: Float,
+        maxCastLenPx: Float,
+        groundScreenY: Float,
+        groundStripScale: Float,
+        padPx: Float,
+        viewportW: Float,
+        viewportH: Float,
+        outBounds: FloatArray
+    ) {
+        val len = hypot(rayDirX.toDouble(), rayDirY.toDouble()).toFloat().coerceAtLeast(0.0001f)
+        val dx = (rayDirX / len) * maxCastLenPx
+        val dy = (rayDirY / len) * maxCastLenPx
+        val bMaxX = bMinX + bW
+        val bMaxY = bMinY + bH
+        val minX = min(bMinX, bMinX + dx) - padPx
+        val maxX = max(bMaxX, bMaxX + dx) + padPx
+        val minY = min(bMinY, bMinY + dy) - padPx
+        val maxY = max(max(bMaxY, bMaxY + dy) + padPx, groundScreenY + groundStripScale)
+
+        outBounds[0] = minX.coerceIn(0f, viewportW)
+        outBounds[1] = minY.coerceIn(0f, viewportH)
+        outBounds[2] = maxX.coerceIn(0f, viewportW)
+        outBounds[3] = min(viewportH, min(maxY, groundScreenY + groundStripScale + 2f)).coerceAtLeast(0f)
+    }
+
+    private fun computeRadialSweepBounds(
+        bMinX: Float,
+        bMinY: Float,
+        bW: Float,
+        bH: Float,
+        lightX: Float,
+        lightY: Float,
+        lightRadiusPx: Float,
+        maxCastLenPx: Float,
+        groundScreenY: Float,
+        groundStripScale: Float,
+        padPx: Float,
+        viewportW: Float,
+        viewportH: Float,
+        outBounds: FloatArray
+    ) {
+        val boxL = bMinX - padPx
+        val boxT = bMinY - padPx
+        val boxR = bMinX + bW + padPx
+        val boxB = bMinY + bH + padPx
+
+        var minX = boxL
+        var minY = boxT
+        var maxX = boxR
+        var maxY = boxB
+
+        for (c in 0..3) {
+            val cx = if ((c and 1) == 0) boxL else boxR
+            val cy = if ((c and 2) == 0) boxT else boxB
+            val vx = cx - lightX
+            val vy = cy - lightY
+            val d = sqrt((vx * vx + vy * vy).toDouble()).toFloat().coerceAtLeast(1f)
+            val push = min(maxCastLenPx, max(lightRadiusPx - d + padPx, 16f))
+            val px = cx + (vx / d) * push
+            val py = cy + (vy / d) * push
+            if (px < minX) minX = px
+            if (py < minY) minY = py
+            if (px > maxX) maxX = px
+            if (py > maxY) maxY = py
+        }
+
+        val reach = lightRadiusPx * 1.10f + padPx
+        minX = max(minX, lightX - reach)
+        maxX = min(maxX, lightX + reach)
+        minY = max(minY, lightY - reach)
+        maxY = min(maxY, min(lightY + reach, groundScreenY + groundStripScale + 2f))
+
+        outBounds[0] = minX.coerceIn(0f, viewportW)
+        outBounds[1] = minY.coerceIn(0f, viewportH)
+        outBounds[2] = maxX.coerceIn(0f, viewportW)
+        outBounds[3] = maxY.coerceIn(0f, viewportH)
+    }
+
+    private fun selectAnimation(
+        atlas: com.roxymayford.roxterm.ui.world.render.CharacterAtlas,
+        requestedName: String
+    ): com.roxymayford.roxterm.ui.world.render.AtlasAnimation? {
+        val anims = atlas.animations
+        anims[requestedName]?.let { return it }
+        return when (requestedName) {
+            "working" -> anims["walk"] ?: anims["idle"]
+            "waiting_input" -> anims["waiting_approval"] ?: anims["action"] ?: anims["idle"]
+            "disconnected" -> anims["offline"] ?: anims["idle"]
+            "error" -> anims["action"] ?: anims["idle"]
+            "jump_up", "fall", "land", "action" -> anims["idle"]
+            else -> anims["idle"] ?: anims.values.firstOrNull()
+        }
+    }
+
+    /**
+     * Eksekutor AGSL API 33+ terisolasi untuk `VOLUMETRIC_2D_SPRITE_SHADOW_AGSL`,
+     * `VOLUMETRIC_2D_BOX_SHADOW_AGSL`, dan `DIRECTIONAL_SHADOW_AGSL` dengan `AndroidBlendMode.MULTIPLY`.
+     */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private class AgslVolumetricExecutor {
+        private val spriteShader: RuntimeShader? = compileShader(
+            "volumetric_2d_sprite_shadow",
+            HdShaderSources.VOLUMETRIC_2D_SPRITE_SHADOW_AGSL
+        )
+        private val boxShader: RuntimeShader? = compileShader(
+            "volumetric_2d_box_shadow",
+            HdShaderSources.VOLUMETRIC_2D_BOX_SHADOW_AGSL
+        )
+        private val contactAoShader: RuntimeShader? = compileShader(
+            "directional_contact_ao",
+            HdShaderSources.DIRECTIONAL_SHADOW_AGSL
+        )
+
+        private val multiplyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            blendMode = AndroidBlendMode.MULTIPLY
+        }
+
+        private val bitmapShaderCache = IdentityHashMap<ImageBitmap, BitmapShader>(32)
+        private val bitmapShaderOrder = ArrayDeque<ImageBitmap>(32)
+
+        val isReady: Boolean
+            get() = spriteShader != null && boxShader != null
+
+        fun clearCaches() {
+            bitmapShaderCache.clear()
+            bitmapShaderOrder.clear()
+        }
+
+        fun drawVolumetricSpriteShadow(
+            drawScope: DrawScope,
+            sheet: ImageBitmap,
+            srcX: Float,
+            srcY: Float,
+            srcW: Float,
+            srcH: Float,
+            bMinX: Float,
+            bMinY: Float,
+            bW: Float,
+            bH: Float,
+            lightVecX: Float,
+            lightVecY: Float,
+            maxCastLenPx: Float,
+            groundScreenY: Float,
+            isRadial: Boolean,
+            minTFloorPx: Float,
+            flipXSign: Float,
+            excludeSelf: Boolean,
+            baseAlpha: Float,
+            softness: Float,
+            lightRadiusPx: Float,
+            worldScale: Float,
+            platLeftPx: Float,
+            platRightPx: Float,
+            featherPx: Float,
+            groundStripScale: Float,
+            ambientRgb: FloatArray,
+            drawBounds: FloatArray,
+            shelterClip: FloatArray?
+        ) {
+            val shader = spriteShader ?: return
+            val texShader = getOrCreateBitmapShader(sheet)
+            shader.setInputShader("iSprite", texShader)
+            shader.setFloatUniform("iSrcRect", srcX, srcY, srcW, srcH)
+            shader.setFloatUniform("iSpriteScreen", bMinX, bMinY, bW, bH)
+            shader.setFloatUniform("iLightVec", lightVecX, lightVecY, maxCastLenPx, groundScreenY)
+            shader.setFloatUniform(
+                "iLightMode",
+                if (isRadial) 1f else 0f,
+                minTFloorPx,
+                flipXSign,
+                if (excludeSelf) 1f else 0f
+            )
+            shader.setFloatUniform("iShadowStyle", baseAlpha, softness, lightRadiusPx, worldScale)
+            shader.setFloatUniform("iPlatformClip", platLeftPx, platRightPx, featherPx, groundStripScale)
+            shader.setFloatUniform("iAmbientRgb", ambientRgb[0], ambientRgb[1], ambientRgb[2])
+
+            multiplyPaint.shader = shader
+            val nativeCanvas = drawScope.drawContext.canvas.nativeCanvas
+            if (shelterClip != null) {
+                val saveCount = nativeCanvas.save()
+                try {
+                    nativeCanvas.clipRect(shelterClip[0], shelterClip[1], shelterClip[2], shelterClip[3])
+                    nativeCanvas.drawRect(drawBounds[0], drawBounds[1], drawBounds[2], drawBounds[3], multiplyPaint)
+                } finally {
+                    nativeCanvas.restoreToCount(saveCount)
+                }
+            } else {
+                nativeCanvas.drawRect(drawBounds[0], drawBounds[1], drawBounds[2], drawBounds[3], multiplyPaint)
+            }
+        }
+
+        fun drawVolumetricBoxShadow(
+            drawScope: DrawScope,
+            bMinX: Float,
+            bMinY: Float,
+            bW: Float,
+            bH: Float,
+            lightVecX: Float,
+            lightVecY: Float,
+            maxCastLenPx: Float,
+            groundScreenY: Float,
+            isRadial: Boolean,
+            minTFloorPx: Float,
+            excludeSelf: Boolean,
+            baseAlpha: Float,
+            softness: Float,
+            lightRadiusPx: Float,
+            worldScale: Float,
+            platLeftPx: Float,
+            platRightPx: Float,
+            featherPx: Float,
+            groundStripScale: Float,
+            ambientRgb: FloatArray,
+            drawBounds: FloatArray,
+            shelterClip: FloatArray?
+        ) {
+            val shader = boxShader ?: return
+            shader.setFloatUniform("iBoxRect", bMinX, bMinY, bW, bH)
+            shader.setFloatUniform("iLightVec", lightVecX, lightVecY, maxCastLenPx, groundScreenY)
+            shader.setFloatUniform(
+                "iLightMode",
+                if (isRadial) 1f else 0f,
+                minTFloorPx,
+                0f,
+                if (excludeSelf) 1f else 0f
+            )
+            shader.setFloatUniform("iShadowStyle", baseAlpha, softness, lightRadiusPx, worldScale)
+            shader.setFloatUniform("iPlatformClip", platLeftPx, platRightPx, featherPx, groundStripScale)
+            shader.setFloatUniform("iAmbientRgb", ambientRgb[0], ambientRgb[1], ambientRgb[2])
+
+            multiplyPaint.shader = shader
+            val nativeCanvas = drawScope.drawContext.canvas.nativeCanvas
+            if (shelterClip != null) {
+                val saveCount = nativeCanvas.save()
+                try {
+                    nativeCanvas.clipRect(shelterClip[0], shelterClip[1], shelterClip[2], shelterClip[3])
+                    nativeCanvas.drawRect(drawBounds[0], drawBounds[1], drawBounds[2], drawBounds[3], multiplyPaint)
+                } finally {
+                    nativeCanvas.restoreToCount(saveCount)
+                }
+            } else {
+                nativeCanvas.drawRect(drawBounds[0], drawBounds[1], drawBounds[2], drawBounds[3], multiplyPaint)
+            }
+        }
+
+        fun drawContactAo(
+            drawScope: DrawScope,
+            originX: Float,
+            originY: Float,
+            castVecX: Float,
+            castVecY: Float,
+            rx: Float,
+            ry: Float,
+            softness: Float,
+            alpha: Float,
+            ambientRgb: FloatArray,
+            left: Float,
+            top: Float,
+            right: Float,
+            bottom: Float
+        ) {
+            val shader = contactAoShader ?: return
+            shader.setFloatUniform("iOrigin", originX, originY)
+            shader.setFloatUniform("iCastVec", castVecX, castVecY)
+            shader.setFloatUniform("iBaseRadii", rx, ry)
+            shader.setFloatUniform("iSoftness", softness)
+            shader.setFloatUniform("iAlpha", alpha)
+            shader.setFloatUniform("iShadowTint", ambientRgb[0], ambientRgb[1], ambientRgb[2])
+
+            multiplyPaint.shader = shader
+            drawScope.drawContext.canvas.nativeCanvas.drawRect(left, top, right, bottom, multiplyPaint)
+        }
+
+        private fun getOrCreateBitmapShader(image: ImageBitmap): BitmapShader {
+            val existing = bitmapShaderCache[image]
+            if (existing != null) return existing
+
+            val created = BitmapShader(
+                image.asAndroidBitmap(),
+                Shader.TileMode.CLAMP,
+                Shader.TileMode.CLAMP
+            ).apply {
+                filterMode = BitmapShader.FILTER_MODE_LINEAR
+            }
+            if (bitmapShaderOrder.size >= MAX_CACHED_BITMAP_SHADERS) {
+                val evicted = bitmapShaderOrder.pollFirst()
+                if (evicted != null) {
+                    bitmapShaderCache.remove(evicted)
+                }
+            }
+            bitmapShaderCache[image] = created
+            bitmapShaderOrder.addLast(image)
+            return created
+        }
+
+        private fun compileShader(name: String, source: String): RuntimeShader? {
+            return try {
+                RuntimeShader(source)
+            } catch (error: RuntimeException) {
+                SafeLogger.w(TAG, "Gagal kompilasi AGSL '$name', jatuh ke BlendMode.Multiply fallback", error)
+                null
+            }
+        }
+    }
+
+    private companion object {
+        private const val TAG = "DirectionalShadowRenderer"
+        private const val MAX_CACHED_BITMAP_SHADERS = 48
+
+        private const val BOOTH_LEFT_OFFSET_WORLD = 48f
+        private const val BOOTH_RIGHT_OFFSET_WORLD = 176f
+        private const val BOOTH_WIDTH_WORLD = BOOTH_LEFT_OFFSET_WORLD + BOOTH_RIGHT_OFFSET_WORLD
+        private const val BOOTH_SLAB_THICKNESS_WORLD = 32f
+
+        private const val SHADOW_CULL_PAD_WORLD = 260f
+        private const val TREE_CULL_PAD_WORLD = 480f
+        private const val SANCTUARY_CULL_PAD_WORLD = 360f
+
+        private const val GROUND_STRIP_WORLD_PX = 28f
+        private const val PLATFORM_FEATHER_WORLD_PX = 14f
+        private const val MAX_CONE_PAD_WORLD = 36f
+        private const val MIN_CAST_LEN_WORLD = 42f
+        private const val MAX_CAST_LEN_WORLD = 440f
+        private const val MAX_CONTACT_CLEARANCE_WORLD = 44f
+
+        private const val UNBOUNDED_CLIP_LEFT = -100_000f
+        private const val UNBOUNDED_CLIP_RIGHT = 100_000f
     }
 }
