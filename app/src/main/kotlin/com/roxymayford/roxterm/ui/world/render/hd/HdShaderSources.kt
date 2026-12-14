@@ -1507,8 +1507,11 @@ object HdShaderSources {
                 rd = dirLen > 1e-4 ? (-dir / dirLen) : float2(0.0, -1.0);
             }
 
-            float maxConeR = clamp(maxCastLen * (0.055 + softness * 0.130) + 3.2 * worldScale, 3.2 * worldScale, 34.0 * worldScale);
-            float padScale = tier >= 2.5 ? 1.25 : 1.0;
+            float maxConeCap = tier >= 2.5 ? 54.0 * worldScale : (tier >= 1.5 ? 48.0 * worldScale : 16.0 * worldScale);
+            float minCone = tier >= 2.5 ? 6.2 * worldScale : (tier >= 1.5 ? 5.5 * worldScale : 1.8 * worldScale);
+            float coneSlope = tier >= 2.5 ? (0.105 + softness * 0.215) : (tier >= 1.5 ? (0.095 + softness * 0.195) : (0.025 + softness * 0.055));
+            float maxConeR = min(maxConeCap, max(minCone, maxCastLen * coneSlope + minCone));
+            float padScale = tier >= 2.5 ? 1.20 : 1.0;
             float2 boxMin = bMin - float2(maxConeR * padScale, maxConeR * padScale);
             float2 boxMax = bMin + bSize + float2(maxConeR * padScale, maxConeR * padScale);
             float2 safeRd = float2(
@@ -1525,7 +1528,7 @@ object HdShaderSources {
                 return half4(0.0);
             }
 
-            int stepCount = tier >= 2.5 ? 20 : (tier >= 1.5 ? 16 : 12);
+            int stepCount = tier >= 2.5 ? 18 : (tier >= 1.5 ? 14 : 10);
             float invSteps = 1.0 / float(stepCount);
             float ds = (tExit - tEnter) * invSteps;
             float lambda = 12.0 * worldScale;
@@ -1535,15 +1538,15 @@ object HdShaderSources {
             float weightSum = 0.0;
             float totalWeight = 0.0;
 
-            for (int i = 0; i < 20; i++) {
+            for (int i = 0; i < 18; i++) {
                 if (i >= stepCount) {
                     break;
                 }
                 float u = clamp((float(i) + 0.5 + jitter) * invSteps, 0.0, 1.0);
                 float s = mix(tEnter, tExit, u);
                 float2 pt = traceOrigin + rd * s;
-                float coneR = clamp(s * (0.055 + softness * 0.130) + 2.8 * worldScale, 2.8 * worldScale, maxConeR);
-                float alongBlur = min(ds * 0.34, coneR * 0.75);
+                float coneR = min(maxConeR, s * coneSlope + minCone);
+                float alongBlur = min(ds * 0.34, coneR * 0.72);
 
                 float tap0 = sampleSpriteTexel(pt, bMin, bSize, flipX);
                 float tap1 = sampleSpriteTexel(pt + perp * coneR, bMin, bSize, flipX);
@@ -1553,10 +1556,10 @@ object HdShaderSources {
                 float a = tap0 * 0.34 + (tap1 + tap2) * 0.21 + (tap3 + tap4) * 0.12;
 
                 if (tier >= 2.5) {
-                    float wideR = min(coneR * 1.55, maxConeR * 1.25);
+                    float wideR = min(maxConeR * padScale, coneR * 1.55);
                     float tap5 = sampleSpriteTexel(pt + perp * wideR, bMin, bSize, flipX);
                     float tap6 = sampleSpriteTexel(pt - perp * wideR, bMin, bSize, flipX);
-                    a = a * 0.78 + (tap5 + tap6) * 0.11;
+                    a = a * 0.76 + (tap5 + tap6) * 0.12;
                 }
 
                 if (a > 0.004) {
@@ -1572,39 +1575,45 @@ object HdShaderSources {
 
             float hitS = clamp(weightSum / totalWeight, 0.0, maxCastLen);
             float normDist = clamp(hitS / maxCastLen, 0.0, 1.0);
-            float occ = smoothstep(0.04, 0.80, 1.0 - exp(-tau));
-            float coreDarkness = exp(-normDist * 1.95);
+            float occ = smoothstep(0.03, 0.76, 1.0 - exp(-tau));
+            float coreDarkness = exp(-normDist * 1.80);
             float safeD = max(normDist, 0.0001);
             float midBodyGrad = mix(1.0, 0.28, pow(safeD, 0.76));
-            float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.46, 0.0, 1.15);
+            float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.48, 0.0, 1.18);
 
+            float airWeight = tier >= 2.5 ? 1.02 : (tier >= 1.5 ? 0.94 : 0.62);
+            float floorWeight = tier >= 2.5 ? 1.56 : (tier >= 1.5 ? 1.48 : 0.90);
             float surfaceWeight = 0.0;
             if (groundDepth > 0.0) {
                 float gf = clamp(groundDepth / groundStripScale, 0.0, 1.0);
-                surfaceWeight = 1.16 * (1.0 - smoothstep(0.18, 1.0, gf)) *
-                    (1.0 - smoothstep(0.72, 1.0, normDist));
-                if (tier >= 2.5) {
-                    float rootAo = (1.0 - smoothstep(0.0, 0.30, gf)) * (1.0 - smoothstep(0.0, 0.32, normDist));
-                    surfaceWeight += rootAo * occ * 0.28;
+                surfaceWeight = floorWeight * (1.0 - smoothstep(0.18, 1.0, gf)) *
+                    (1.0 - smoothstep(0.74, 1.0, normDist));
+                if (tier >= 1.5) {
+                    float rootBoost = tier >= 2.5 ? 0.48 : 0.32;
+                    float rootAo = (1.0 - smoothstep(0.0, 0.34, gf)) * (1.0 - smoothstep(0.0, 0.35, normDist));
+                    surfaceWeight += rootAo * occ * rootBoost;
                 }
             } else {
-                surfaceWeight = 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
-                if (tier >= 2.5) {
-                    float rayCoord = dot(fragCoord - bMin, perp) / max(worldScale, 0.25);
-                    float mistWave = 0.5 + 0.5 * sin(rayCoord * 0.085 + hitS / max(worldScale * 22.0, 4.0) - timeSec * 0.25);
-                    surfaceWeight *= mix(0.91, 1.09, mistWave);
+                surfaceWeight = airWeight * (1.0 - smoothstep(0.58, 1.0, normDist));
+                if (tier >= 2.5 && isRadial < 0.5 && (bSize.y / worldScale) >= 140.0) {
+                    float2 boxCenter = bMin + bSize * 0.5;
+                    float rayCoord = dot(fragCoord - boxCenter, perp) / worldScale;
+                    float ribbon = 0.5 + 0.5 * sin(rayCoord * 0.145 + 0.4 + timeSec * 0.12) * cos(rayCoord * 0.062);
+                    float shaftCarve = 0.54 + 0.46 * smoothstep(0.18, 0.85, ribbon);
+                    float carveBlend = smoothstep(0.08, 0.45, normDist);
+                    surfaceWeight *= mix(1.0, shaftCarve, carveBlend);
                 }
             }
 
-            float maxOutA = tier >= 2.5 ? 0.86 : (tier >= 1.5 ? 0.82 : 0.78);
+            float maxOutA = tier >= 2.5 ? 0.88 : (tier >= 1.5 ? 0.84 : 0.68);
             float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, maxOutA);
             if (outA <= 0.004) {
                 return half4(0.0);
             }
 
-            float penumbraFrac = clamp(normDist * 0.62 + (1.0 - occ) * 0.58, 0.0, 1.0);
-            float3 coreRgb = clamp(iAmbientRgb * float3(0.84, 0.88, 0.96), float3(0.08), float3(1.0));
-            float3 edgeRgb = clamp(iAmbientRgb * float3(1.22, 1.14, 1.02) + float3(0.04, 0.03, 0.01), float3(0.10), float3(1.0));
+            float penumbraFrac = clamp(normDist * 0.60 + (1.0 - occ) * 0.55, 0.0, 1.0);
+            float3 coreRgb = clamp(iAmbientRgb * float3(0.78, 0.84, 0.96), float3(0.06, 0.06, 0.08), float3(1.0));
+            float3 edgeRgb = clamp(iAmbientRgb * float3(1.24, 1.15, 1.02) + float3(0.05, 0.03, 0.01), float3(0.10), float3(1.0));
             float3 finalRgb = mix(iAmbientRgb, mix(coreRgb, edgeRgb, penumbraFrac), chromaShift);
             return half4(finalRgb * outA, outA);
         }
@@ -1615,7 +1624,7 @@ object HdShaderSources {
      * (*Pure-2D Tier-Scaled Analytic SDF Box Volumetric Shadow AGSL* — `BlendMode.MULTIPLY`).
      * - Murni koordinat 2D `(x, y)` untuk booth melayang Neraka, pedestal DirtLock, dermaga, rak pancing, & meja makan.
      * - Skalabel per tier (`8/12/16` langkah SDF Beer-Lambert + *IGN dithering* + *chromatic penumbra shift* +
-     *   *ground contact AO boost* pada MAX).
+     *   *ground contact AO boost* pada EXTREME & MAX).
      */
     const val VOLUMETRIC_2D_BOX_SHADOW_AGSL: String = """
         uniform float4 iBoxRect;
@@ -1690,7 +1699,7 @@ object HdShaderSources {
                 rd = -toP / distP;
                 tExitMax = min(maxCastLen, max(distP - 2.0, 0.0));
                 float lightRadius = max(iShadowStyle.z, 16.0);
-                lightRangeFade = 1.0 - smoothstep(lightRadius * 0.45, lightRadius * 1.08, distP);
+                lightRangeFade = 1.0 - smoothstep(lightRadius * 0.42, lightRadius * 1.08, distP);
                 if (lightRangeFade <= 0.004) {
                     return half4(0.0);
                 }
@@ -1700,8 +1709,11 @@ object HdShaderSources {
                 rd = dirLen > 1e-4 ? (-dir / dirLen) : float2(0.0, -1.0);
             }
 
-            float maxBlurR = clamp(maxCastLen * (0.055 + softness * 0.145) + 3.5 * worldScale, 3.5 * worldScale, 38.0 * worldScale);
-            float padScale = tier >= 2.5 ? 1.22 : 1.0;
+            float maxBlurCap = tier >= 2.5 ? 54.0 * worldScale : (tier >= 1.5 ? 48.0 * worldScale : 16.0 * worldScale);
+            float minBlur = tier >= 2.5 ? 6.2 * worldScale : (tier >= 1.5 ? 5.5 * worldScale : 1.8 * worldScale);
+            float blurSlope = tier >= 2.5 ? (0.105 + softness * 0.215) : (tier >= 1.5 ? (0.095 + softness * 0.195) : (0.025 + softness * 0.055));
+            float maxBlurR = min(maxBlurCap, max(minBlur, maxCastLen * blurSlope + minBlur));
+            float padScale = tier >= 2.5 ? 1.20 : 1.0;
             float2 boxMin = bMin - float2(maxBlurR * padScale, maxBlurR * padScale);
             float2 boxMax = bMax + float2(maxBlurR * padScale, maxBlurR * padScale);
             float2 safeRd = float2(
@@ -1725,7 +1737,6 @@ object HdShaderSources {
             float ds = (tExit - tEnter) * invSteps;
             float lambda = 12.0 * worldScale;
             float jitter = (ign(fragCoord) - 0.5) * ditherStrength;
-            float blurMult = tier >= 2.5 ? 1.15 : 1.0;
             float tau = 0.0;
             float weightSum = 0.0;
             float totalWeight = 0.0;
@@ -1737,7 +1748,7 @@ object HdShaderSources {
                 float u = clamp((float(i) + 0.5 + jitter) * invSteps, 0.0, 1.0);
                 float s = mix(tEnter, tExit, u);
                 float2 pt = traceOrigin + rd * s;
-                float blurR = clamp((s * (0.055 + softness * 0.145) + 3.5 * worldScale) * blurMult, 3.5 * worldScale, maxBlurR * padScale);
+                float blurR = min(maxBlurR * padScale, s * blurSlope + minBlur);
                 float2 dBox = abs(pt - boxCenter) - boxHalf;
                 float boxDist = length(max(dBox, float2(0.0, 0.0))) + min(max(dBox.x, dBox.y), 0.0);
                 float a = 1.0 - smoothstep(-blurR * 0.22, blurR * 1.05, boxDist);
@@ -1755,36 +1766,102 @@ object HdShaderSources {
 
             float hitS = clamp(weightSum / totalWeight, 0.0, maxCastLen);
             float normDist = clamp(hitS / maxCastLen, 0.0, 1.0);
-            float occ = smoothstep(0.04, 0.80, 1.0 - exp(-tau));
-            float coreDarkness = exp(-normDist * 1.95);
+            float occ = smoothstep(0.03, 0.76, 1.0 - exp(-tau));
+            float coreDarkness = exp(-normDist * 1.80);
             float safeD = max(normDist, 0.0001);
             float midBodyGrad = mix(1.0, 0.28, pow(safeD, 0.76));
-            float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.46, 0.0, 1.15);
+            float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.48, 0.0, 1.18);
 
+            float airWeight = tier >= 2.5 ? 1.02 : (tier >= 1.5 ? 0.94 : 0.62);
+            float floorWeight = tier >= 2.5 ? 1.56 : (tier >= 1.5 ? 1.48 : 0.90);
             float surfaceWeight = 0.0;
             if (groundDepth > 0.0) {
                 float gf = clamp(groundDepth / groundStripScale, 0.0, 1.0);
-                surfaceWeight = 1.16 * (1.0 - smoothstep(0.18, 1.0, gf)) *
-                    (1.0 - smoothstep(0.72, 1.0, normDist));
-                if (tier >= 2.5) {
-                    float rootAo = (1.0 - smoothstep(0.0, 0.30, gf)) * (1.0 - smoothstep(0.0, 0.32, normDist));
-                    surfaceWeight += rootAo * occ * 0.28;
+                surfaceWeight = floorWeight * (1.0 - smoothstep(0.18, 1.0, gf)) *
+                    (1.0 - smoothstep(0.74, 1.0, normDist));
+                if (tier >= 1.5) {
+                    float rootBoost = tier >= 2.5 ? 0.48 : 0.32;
+                    float rootAo = (1.0 - smoothstep(0.0, 0.34, gf)) * (1.0 - smoothstep(0.0, 0.35, normDist));
+                    surfaceWeight += rootAo * occ * rootBoost;
                 }
             } else {
-                surfaceWeight = 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+                surfaceWeight = airWeight * (1.0 - smoothstep(0.58, 1.0, normDist));
             }
 
-            float maxOutA = tier >= 2.5 ? 0.86 : (tier >= 1.5 ? 0.82 : 0.78);
+            float maxOutA = tier >= 2.5 ? 0.88 : (tier >= 1.5 ? 0.84 : 0.68);
             float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, maxOutA);
             if (outA <= 0.004) {
                 return half4(0.0);
             }
 
-            float penumbraFrac = clamp(normDist * 0.62 + (1.0 - occ) * 0.58, 0.0, 1.0);
-            float3 coreRgb = clamp(iAmbientRgb * float3(0.84, 0.88, 0.96), float3(0.08), float3(1.0));
-            float3 edgeRgb = clamp(iAmbientRgb * float3(1.22, 1.14, 1.02) + float3(0.04, 0.03, 0.01), float3(0.10), float3(1.0));
+            float penumbraFrac = clamp(normDist * 0.60 + (1.0 - occ) * 0.55, 0.0, 1.0);
+            float3 coreRgb = clamp(iAmbientRgb * float3(0.78, 0.84, 0.96), float3(0.06, 0.06, 0.08), float3(1.0));
+            float3 edgeRgb = clamp(iAmbientRgb * float3(1.24, 1.15, 1.02) + float3(0.05, 0.03, 0.01), float3(0.10), float3(1.0));
             float3 finalRgb = mix(iAmbientRgb, mix(coreRgb, edgeRgb, penumbraFrac), chromaShift);
             return half4(finalRgb * outA, outA);
+        }
+    """
+
+    /**
+     * Pass 18 (khusus `MAX`, API 33+): Berkas Sinar Keemasan Krepuskular 2D RDR2-Style
+     * (*Pure-2D Crepuscular Golden Sunbeams AGSL* — `BlendMode.SCREEN`).
+     * - Murni koordinat 2D `(x, y)` tanpa variabel 3D `z`: merender berkas sinar matahari keemasan hangat
+     *   yang menyelinap menembus sisi atas & celah kanopi Yggdrasil berdampingan dengan bayangan volumetrik
+     *   biru-indigo, lalu mencium lembut rerumputan di bawahnya.
+     * - Mengembalikan warna *premultiplied* (`half4(iBeamRgb * outA, outA)`) untuk `AndroidBlendMode.SCREEN`.
+     */
+    const val VOLUMETRIC_2D_SUNBEAM_AGSL: String = """
+        uniform float4 iCanopyCenter;
+        uniform float4 iRayParams;
+        uniform float3 iBeamRgb;
+
+        half4 main(float2 fragCoord) {
+            float beamIntensity = clamp(iRayParams.z, 0.0, 0.85);
+            if (beamIntensity <= 0.004) {
+                return half4(0.0);
+            }
+
+            float worldScale = max(iCanopyCenter.z, 0.25);
+            float groundY = iCanopyCenter.w;
+            float groundFadeH = 22.0 * worldScale;
+            if (fragCoord.y >= groundY + groundFadeH) {
+                return half4(0.0);
+            }
+
+            float vFade = 1.0;
+            if (fragCoord.y > groundY) {
+                vFade = 1.0 - smoothstep(0.0, groundFadeH, fragCoord.y - groundY);
+            }
+
+            float2 dir = iRayParams.xy;
+            float dl = length(dir);
+            float2 u = dl > 1e-4 ? (dir / dl) : float2(0.56, 0.83);
+            float2 perp = float2(-u.y, u.x);
+
+            float2 rel = (fragCoord - iCanopyCenter.xy) / worldScale;
+            float along = dot(rel, u);
+            float perpC = dot(rel, perp);
+            float timeSec = iRayParams.w;
+
+            float corridor = smoothstep(-95.0, -15.0, along) * (1.0 - smoothstep(135.0, 310.0, along));
+            float spanMask = 1.0 - smoothstep(65.0, 185.0, abs(perpC));
+            if (corridor <= 0.004 || spanMask <= 0.004) {
+                return half4(0.0);
+            }
+
+            float skyHeightW = 0.62 + 0.38 * smoothstep(groundY + 10.0, 12.0, fragCoord.y);
+            float lane1 = smoothstep(0.28, 0.92, 0.5 + 0.5 * sin(-perpC * 0.145 - 0.4 + 3.14159265 + timeSec * 0.12));
+            float lane2 = smoothstep(0.20, 0.95, 0.5 + 0.5 * cos(perpC * 0.055 + 0.8 - timeSec * 0.08));
+            float sunSide = u.x >= 0.0 ? 1.0 : -1.0;
+            float rimGraze = 1.0 - smoothstep(15.0, 95.0, abs(perpC + 48.0 * sunSide));
+            float beamPattern = max(lane1 * 0.72 + lane2 * 0.28, rimGraze * 0.85);
+
+            float shadowBreakMask = 0.48 + 0.52 * smoothstep(0.20, 0.88, 0.5 + 0.5 * cos(perpC * 0.145 + 0.4 + timeSec * 0.12));
+            float outA = clamp(corridor * spanMask * shadowBreakMask * beamPattern * skyHeightW * vFade * beamIntensity, 0.0, 0.42);
+            if (outA <= 0.004) {
+                return half4(0.0);
+            }
+            return half4(iBeamRgb * outA, outA);
         }
     """
 

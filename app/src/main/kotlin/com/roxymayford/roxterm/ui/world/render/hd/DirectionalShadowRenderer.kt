@@ -63,6 +63,7 @@ class DirectionalShadowRenderer(
     private val scratchLights = ResolvedShadowLights()
     private val scratchPlatBounds = FloatArray(2)
     private val scratchAmbientRgb = FloatArray(3)
+    private val scratchBeamRgb = FloatArray(3)
     private val scratchQualityParams = FloatArray(4)
     private val scratchSweepBounds = FloatArray(4)
     private val scratchShelterWall = FloatArray(4)
@@ -280,6 +281,53 @@ class DirectionalShadowRenderer(
                     rainLenScale = rainLenScale,
                     rainSoftBoost = rainSoftBoost
                 )
+            }
+            val executor = agslExecutor
+            if (tier >= 3 &&
+                executor != null &&
+                executor.isReady &&
+                scratchLights.dirActive &&
+                ctx.sunElev > 0.04f &&
+                ctx.weatherRainIntensity < 0.85f
+            ) {
+                val elevFade = ((ctx.sunElev - 0.04f) / 0.22f).coerceIn(0f, 1f)
+                val rainFade = (1f - ctx.weatherRainIntensity * 0.75f).coerceIn(0f, 1f)
+                val beamIntensity = (0.34f * elevFade * rainFade).coerceIn(0f, 0.36f)
+                if (beamIntensity > 0.01f) {
+                    resolveCrepuscularBeamColor(ctx = ctx, outRgb = scratchBeamRgb)
+                    val camY = ctx.cameraOriginY
+                    val canopyCenterX = (world.yggdrasilX + 4f - camX) * scale
+                    val canopyCenterY = (world.yggdrasilY - 158f - camY) * scale
+                    val groundScreenY = (receiverY - camY) * scale
+                    val sunLeft = (canopyCenterX - 360f * scale).coerceIn(0f, viewportW)
+                    val sunTop = 0f
+                    val sunRight = (canopyCenterX + 360f * scale).coerceIn(0f, viewportW)
+                    val sunBottom = min(viewportH, groundScreenY + 24f * scale).coerceAtLeast(0f)
+                    if (sunRight > sunLeft + 2f && sunBottom > sunTop + 2f) {
+                        scratchSweepBounds[0] = sunLeft
+                        scratchSweepBounds[1] = sunTop
+                        scratchSweepBounds[2] = sunRight
+                        scratchSweepBounds[3] = sunBottom
+                        val timeSec = if (ctx.features.allowPulsingEffects) {
+                            (ctx.elapsedMs % 600_000L) * 0.001f
+                        } else {
+                            0f
+                        }
+                        executor.drawCrepuscularSunbeams(
+                            drawScope = drawScope,
+                            canopyCenterX = canopyCenterX,
+                            canopyCenterY = canopyCenterY,
+                            worldScale = scale,
+                            groundScreenY = groundScreenY,
+                            rayDirX = scratchLights.dirX,
+                            rayDirY = scratchLights.dirY,
+                            beamIntensity = beamIntensity,
+                            timeSec = timeSec,
+                            beamRgb = scratchBeamRgb,
+                            drawBounds = scratchSweepBounds
+                        )
+                    }
+                }
             }
         }
 
@@ -1421,7 +1469,13 @@ class DirectionalShadowRenderer(
         val bH = worldH * scale
         val anchorScreenX = (anchorWorldX - camX) * scale
         val receiverScreenY = (receiverGroundY - camY) * scale
-        val groundStripScale = GROUND_STRIP_WORLD_PX * scale
+        val tier = ctx.features.shadowQualityTier
+        resolveQualityParams(ctx = ctx, tier = tier, outParams = scratchQualityParams)
+        applyTierAmbientRichness(tier = tier, outRgb = scratchAmbientRgb)
+        val tierReachScale = tierReachMultiplier(tier)
+        val conePadScale = tierConePadMultiplier(tier)
+        val alphaMult = tierAlphaMultiplier(tier)
+        val groundStripScale = tierGroundStripWorld(tier) * scale
         val featherPx = PLATFORM_FEATHER_WORLD_PX * scale
 
         val isFloating = DirectionalShadowMath.findFloatingPlatformBounds(
@@ -1432,11 +1486,6 @@ class DirectionalShadowRenderer(
         )
         val platLeftPx = if (isFloating) (scratchPlatBounds[0] - camX) * scale else UNBOUNDED_CLIP_LEFT
         val platRightPx = if (isFloating) (scratchPlatBounds[1] - camX) * scale else UNBOUNDED_CLIP_RIGHT
-
-        val tier = ctx.features.shadowQualityTier
-        resolveQualityParams(ctx = ctx, tier = tier, outParams = scratchQualityParams)
-        val tierReachScale = tierReachMultiplier(tier)
-        val conePadScale = tierConePadMultiplier(tier)
 
         val elevFactor = 1f + (1f - ctx.sunElev.coerceIn(0f, 1f)) * 0.85f
         val maxDirectionalCastPx = (bH * lengthMultiplier * elevFactor * rainLenScale * tierReachScale)
@@ -1494,7 +1543,7 @@ class DirectionalShadowRenderer(
                         minTFloorPx = if (excludeSelf) 1.5f * scale else 0f,
                         flipXSign = flipXSign,
                         excludeSelf = excludeSelf,
-                        baseAlpha = scratchLights.dirAlpha,
+                        baseAlpha = (scratchLights.dirAlpha * alphaMult).coerceIn(0f, 0.94f),
                         softness = softness,
                         lightRadiusPx = maxDirectionalCastPx,
                         worldScale = scale,
@@ -1516,7 +1565,8 @@ class DirectionalShadowRenderer(
                     val ry = max(rx * 0.28f, 4.5f * scale)
                     val castVecX = scratchLights.dirSlopeX * 14f * scale
                     val castVecY = 3.5f * scale
-                    val contactAlpha = (scratchLights.dirAlpha * 0.62f * contactFactor).coerceIn(0f, 0.68f)
+                    val contactAlpha = (scratchLights.dirAlpha * tierContactAoFactor(tier) * contactFactor)
+                        .coerceIn(0f, 0.78f)
                     drawContactAoPatch(
                         drawScope = drawScope,
                         executor = executor,
@@ -1671,7 +1721,13 @@ class DirectionalShadowRenderer(
         val bH = boxHWorld * scale
         val anchorScreenX = (centerX - camX) * scale
         val receiverScreenY = (receiverGroundY - camY) * scale
-        val groundStripScale = GROUND_STRIP_WORLD_PX * scale
+        val tier = ctx.features.shadowQualityTier
+        resolveQualityParams(ctx = ctx, tier = tier, outParams = scratchQualityParams)
+        applyTierAmbientRichness(tier = tier, outRgb = scratchAmbientRgb)
+        val tierReachScale = tierReachMultiplier(tier)
+        val conePadScale = tierConePadMultiplier(tier)
+        val alphaMult = tierAlphaMultiplier(tier)
+        val groundStripScale = tierGroundStripWorld(tier) * scale
         val featherPx = PLATFORM_FEATHER_WORLD_PX * scale
 
         val isFloating = DirectionalShadowMath.findFloatingPlatformBounds(
@@ -1682,11 +1738,6 @@ class DirectionalShadowRenderer(
         )
         val platLeftPx = if (isFloating) (scratchPlatBounds[0] - camX) * scale else UNBOUNDED_CLIP_LEFT
         val platRightPx = if (isFloating) (scratchPlatBounds[1] - camX) * scale else UNBOUNDED_CLIP_RIGHT
-
-        val tier = ctx.features.shadowQualityTier
-        resolveQualityParams(ctx = ctx, tier = tier, outParams = scratchQualityParams)
-        val tierReachScale = tierReachMultiplier(tier)
-        val conePadScale = tierConePadMultiplier(tier)
 
         val elevFactor = 1f + (1f - ctx.sunElev.coerceIn(0f, 1f)) * 0.85f
         val maxDirectionalCastPx = (max(bH, 42f * scale) * lengthMultiplier * elevFactor * rainLenScale * tierReachScale)
@@ -1738,7 +1789,7 @@ class DirectionalShadowRenderer(
                         isRadial = false,
                         minTFloorPx = if (excludeSelf) 1.5f * scale else 0f,
                         excludeSelf = excludeSelf,
-                        baseAlpha = scratchLights.dirAlpha,
+                        baseAlpha = (scratchLights.dirAlpha * alphaMult).coerceIn(0f, 0.94f),
                         softness = softness,
                         lightRadiusPx = maxDirectionalCastPx,
                         worldScale = scale,
@@ -1757,7 +1808,8 @@ class DirectionalShadowRenderer(
                     val contactFactor = 1f - (groundClearance / MAX_CONTACT_CLEARANCE_WORLD).coerceIn(0f, 1f)
                     val rx = max(bW * 0.48f, 12f * scale)
                     val ry = max(4.5f * scale, min(bW * 0.14f, 10f * scale))
-                    val contactAlpha = (scratchLights.dirAlpha * 0.56f * contactFactor).coerceIn(0f, 0.65f)
+                    val contactAlpha = (scratchLights.dirAlpha * tierContactAoFactor(tier) * 0.92f * contactFactor)
+                        .coerceIn(0f, 0.74f)
                     drawContactAoPatch(
                         drawScope = drawScope,
                         executor = executor,
@@ -1970,7 +2022,7 @@ class DirectionalShadowRenderer(
             minTFloorPx = 0f,
             flipXSign = flipXSign,
             excludeSelf = excludeSelf,
-            baseAlpha = pt.alpha,
+            baseAlpha = (pt.alpha * tierAlphaMultiplier(qualityParams[0].toInt())).coerceIn(0f, 0.94f),
             softness = pt.softness,
             lightRadiusPx = lightRadiusPx,
             worldScale = scale,
@@ -2093,7 +2145,7 @@ class DirectionalShadowRenderer(
             isRadial = true,
             minTFloorPx = 0f,
             excludeSelf = excludeSelf,
-            baseAlpha = pt.alpha,
+            baseAlpha = (pt.alpha * tierAlphaMultiplier(qualityParams[0].toInt())).coerceIn(0f, 0.94f),
             softness = pt.softness,
             lightRadiusPx = lightRadiusPx,
             worldScale = scale,
@@ -2414,14 +2466,14 @@ class DirectionalShadowRenderer(
                     0f
                 }
                 outParams[0] = 3f
-                outParams[1] = 0.85f
-                outParams[2] = 0.90f
+                outParams[1] = 0.90f
+                outParams[2] = 0.95f
                 outParams[3] = timeSec
             }
             tier == 2 -> {
                 outParams[0] = 2f
-                outParams[1] = 0.65f
-                outParams[2] = 0.55f
+                outParams[1] = 0.75f
+                outParams[2] = 0.65f
                 outParams[3] = 0f
             }
             else -> {
@@ -2434,20 +2486,68 @@ class DirectionalShadowRenderer(
     }
 
     private fun tierReachMultiplier(tier: Int): Float = when {
-        tier >= 3 -> 1.16f
+        tier >= 3 -> 1.22f
         tier == 2 -> 1.08f
-        else -> 1.00f
+        else -> 0.92f
     }
 
     private fun tierConePadMultiplier(tier: Int): Float = when {
-        tier >= 3 -> 1.28f
-        tier == 2 -> 1.12f
-        else -> 1.00f
+        tier >= 3 -> 1.65f
+        tier == 2 -> 1.45f
+        else -> 0.80f
+    }
+
+    private fun tierGroundStripWorld(tier: Int): Float = when {
+        tier >= 3 -> 33f
+        tier == 2 -> 30f
+        else -> 20f
+    }
+
+    private fun tierAlphaMultiplier(tier: Int): Float = when {
+        tier >= 3 -> 1.16f
+        tier == 2 -> 1.08f
+        else -> 0.78f
+    }
+
+    private fun tierContactAoFactor(tier: Int): Float = when {
+        tier >= 3 -> 0.76f
+        tier == 2 -> 0.62f
+        else -> 0.42f
+    }
+
+    private fun applyTierAmbientRichness(tier: Int, outRgb: FloatArray) {
+        for (i in 0..2) {
+            val c = outRgb[i]
+            val refined = when {
+                tier >= 3 -> c * 0.66f
+                tier == 2 -> c * 0.72f
+                else -> c + (0.55f - c) * 0.22f
+            }
+            outRgb[i] = refined.coerceIn(0.12f, 0.95f)
+        }
+    }
+
+    private fun resolveCrepuscularBeamColor(ctx: HdFrameContext, outRgb: FloatArray) {
+        val sunset = ctx.sunsetFactor.coerceIn(0f, 1f)
+        val dawn = ctx.dawnFactor.coerceIn(0f, 1f)
+        val r = 1.00f
+        var g = 0.92f
+        var b = 0.68f
+        if (sunset > 0.01f) {
+            g += (0.76f - g) * sunset
+            b += (0.44f - b) * sunset
+        } else if (dawn > 0.01f) {
+            g += (0.82f - g) * dawn
+            b += (0.66f - b) * dawn
+        }
+        outRgb[0] = r
+        outRgb[1] = g
+        outRgb[2] = b
     }
 
     /**
      * Eksekutor AGSL API 33+ terisolasi untuk `VOLUMETRIC_2D_SPRITE_SHADOW_AGSL`,
-     * `VOLUMETRIC_2D_BOX_SHADOW_AGSL`, dan `DIRECTIONAL_SHADOW_AGSL` dengan `AndroidBlendMode.MULTIPLY`.
+     * `VOLUMETRIC_2D_BOX_SHADOW_AGSL`, `VOLUMETRIC_2D_SUNBEAM_AGSL`, dan `DIRECTIONAL_SHADOW_AGSL`.
      */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private class AgslVolumetricExecutor {
@@ -2459,6 +2559,10 @@ class DirectionalShadowRenderer(
             "volumetric_2d_box_shadow",
             HdShaderSources.VOLUMETRIC_2D_BOX_SHADOW_AGSL
         )
+        private val sunbeamShader: RuntimeShader? = compileShader(
+            "volumetric_2d_sunbeam",
+            HdShaderSources.VOLUMETRIC_2D_SUNBEAM_AGSL
+        )
         private val contactAoShader: RuntimeShader? = compileShader(
             "directional_contact_ao",
             HdShaderSources.DIRECTIONAL_SHADOW_AGSL
@@ -2466,6 +2570,9 @@ class DirectionalShadowRenderer(
 
         private val multiplyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             blendMode = AndroidBlendMode.MULTIPLY
+        }
+        private val screenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            blendMode = AndroidBlendMode.SCREEN
         }
 
         private val bitmapShaderCache = IdentityHashMap<ImageBitmap, BitmapShader>(32)
@@ -2640,6 +2747,34 @@ class DirectionalShadowRenderer(
             drawScope.drawContext.canvas.nativeCanvas.drawRect(left, top, right, bottom, multiplyPaint)
         }
 
+        fun drawCrepuscularSunbeams(
+            drawScope: DrawScope,
+            canopyCenterX: Float,
+            canopyCenterY: Float,
+            worldScale: Float,
+            groundScreenY: Float,
+            rayDirX: Float,
+            rayDirY: Float,
+            beamIntensity: Float,
+            timeSec: Float,
+            beamRgb: FloatArray,
+            drawBounds: FloatArray
+        ) {
+            val shader = sunbeamShader ?: return
+            shader.setFloatUniform("iCanopyCenter", canopyCenterX, canopyCenterY, worldScale, groundScreenY)
+            shader.setFloatUniform("iRayParams", rayDirX, rayDirY, beamIntensity, timeSec)
+            shader.setFloatUniform("iBeamRgb", beamRgb[0], beamRgb[1], beamRgb[2])
+
+            screenPaint.shader = shader
+            drawScope.drawContext.canvas.nativeCanvas.drawRect(
+                drawBounds[0],
+                drawBounds[1],
+                drawBounds[2],
+                drawBounds[3],
+                screenPaint
+            )
+        }
+
         private fun getOrCreateBitmapShader(image: ImageBitmap): BitmapShader {
             val existing = bitmapShaderCache[image]
             if (existing != null) return existing
@@ -2685,7 +2820,6 @@ class DirectionalShadowRenderer(
         private const val TREE_CULL_PAD_WORLD = 480f
         private const val SANCTUARY_CULL_PAD_WORLD = 360f
 
-        private const val GROUND_STRIP_WORLD_PX = 28f
         private const val PLATFORM_FEATHER_WORLD_PX = 14f
         private const val MAX_CONE_PAD_WORLD = 36f
         private const val MIN_CAST_LEN_WORLD = 42f
