@@ -1463,9 +1463,10 @@ object HdShaderSources {
             }
 
             // Redaman jarak alami bergaya film: pekat di pangkal kaki, memudar lembut ke ujung bayangan.
-            float distFade = mix(1.0, 0.24, pow(hf, 0.76)) * (1.0 - smoothstep(0.84, 1.06, heightFrac));
+            float safeHf = max(hf, 0.0001);
+            float distFade = mix(1.0, 0.30, pow(safeHf, 0.76)) * (1.0 - smoothstep(0.86, 1.06, heightFrac));
             float footFade = smoothstep(-2.5 * worldScale, 0.8 * worldScale, upPx);
-            float outA = clamp(aSum * distFade * footFade * baseAlpha, 0.0, 0.68);
+            float outA = clamp(aSum * distFade * footFade * baseAlpha, 0.0, 0.74);
             if (outA <= 0.004) {
                 return half4(0.0);
             }

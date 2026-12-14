@@ -277,9 +277,36 @@ class HdShaderPipeline(
     }
 
     /**
-     * Menggambar bayangan proyeksi 2D dinamis berlawanan arah sumber cahaya (`ULTRA` -> `EXTREME` -> `MAX`).
+     * Pass 1 bayangan (sebelum prop latar): bayangan arsitektural paralel (platform bilik, World Lock,
+     * kanopi Yggdrasil) & bayangan seluruh properti latar (Pohon, Gubuk, Meja, Dermaga, Rak, Pintu, Obor).
      */
-    fun drawDynamicCastShadows(
+    fun drawEnvironmentAndPropShadows(
+        drawScope: DrawScope,
+        world: RealmWorld,
+        spriteBundle: WorldSpriteBundle?,
+        isSnowstormActive: Boolean,
+        isWinterSnow: Boolean,
+        elapsedMs: Long
+    ) {
+        if (!frameContext.features.dynamicCastShadows) return
+        directionalShadowRenderer.drawEnvironmentAndPropShadows(
+            drawScope = drawScope,
+            ctx = frameContext,
+            world = world,
+            spriteBundle = spriteBundle,
+            isSnowstormActive = isSnowstormActive,
+            isWinterSnow = isWinterSnow,
+            elapsedMs = elapsedMs
+        )
+    }
+
+    /**
+     * Pass 2 bayangan (**SETELAH seluruh prop latar `yggdrasil`, dinding kayu `npc_nest_shelter`,
+     * `npc_nest`, `npc_dining`, `lake_dock`, & pintu; SEBELUM karakter & NPC**):
+     * agar bayangan Devil, Naga, Kucing, Butler, Erebus, & Bot jatuh nyata DI ATAS dinding kayu Gubuk,
+     * batang Pohon Yggdrasil, Meja Makan, dan Pintu!
+     */
+    fun drawCharacterAndEntityShadows(
         drawScope: DrawScope,
         world: RealmWorld,
         spriteBundle: WorldSpriteBundle?,
@@ -293,7 +320,7 @@ class HdShaderPipeline(
         elapsedMs: Long
     ) {
         if (!frameContext.features.dynamicCastShadows) return
-        directionalShadowRenderer.drawAllShadows(
+        directionalShadowRenderer.drawCharacterAndEntityShadows(
             drawScope = drawScope,
             ctx = frameContext,
             world = world,

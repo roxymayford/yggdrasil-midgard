@@ -319,16 +319,15 @@ class DirectionalShadowRenderer(
         agslBridge?.clearCaches()
     }
 
-    fun drawAllShadows(
+    /**
+     * Pass 1 (sebelum prop latar): bayangan arsitektural paralel (platform bilik, World Lock, kanopi Yggdrasil)
+     * serta bayangan seluruh properti latar (Yggdrasil, Gubuk, Meja Makan, Dermaga, Rak, Pintu, Obor, Semak).
+     */
+    fun drawEnvironmentAndPropShadows(
         drawScope: DrawScope,
         ctx: HdFrameContext,
         world: RealmWorld,
         spriteBundle: WorldSpriteBundle?,
-        playerPose: WorldPlayerPose,
-        isHoldingDefaultSwords: Boolean,
-        agentNodes: List<WorldAgentNode>,
-        animalNpcs: List<AmbientAnimalNpc>,
-        snowmen: List<SnowmanEntity>,
         isSnowstormActive: Boolean,
         isWinterSnow: Boolean,
         elapsedMs: Long
@@ -336,7 +335,7 @@ class DirectionalShadowRenderer(
         val tier = ctx.features.shadowQualityTier
         if (tier <= 0) return
 
-        val useAgsl = tier >= 2 && agslBridge != null
+        val useAgsl = agslBridge != null
         val allowDualShadow = tier >= 2
         val drawAnchoredSilhouettes = spriteBundle != null
         val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
@@ -357,7 +356,7 @@ class DirectionalShadowRenderer(
         // B. BAYANGAN PROPERTI & STRUKTUR DUNIA (Pohon, Gubuk, Meja, Dermaga, Rak, Pintu, Obor, Semak)
         // =========================================================================
 
-        // 1. Pohon Raksasa Yggdrasil (bayangan akar kontak + siluet kanopi PCSS miring berlawanan cahaya).
+        // 1. Pohon Raksasa Yggdrasil (bereaksi terhadap Matahari, Bulan, maupun obor Sanctuary di sampingnya!).
         drawEntityShadow(
             drawScope = drawScope,
             ctx = ctx,
@@ -365,24 +364,25 @@ class DirectionalShadowRenderer(
             worldX = world.yggdrasilX,
             entityFeetY = world.yggdrasilY,
             receiverGroundY = world.yggdrasilY,
-            casterHeightWorld = 156f,
-            baseRadiusWorldX = 48f,
-            baseRadiusWorldY = 5.4f,
+            casterHeightWorld = 164f,
+            baseRadiusWorldX = 50f,
+            baseRadiusWorldY = 5.6f,
             isSnowstormActive = isSnowstormActive,
             isWinterSnow = isWinterSnow,
             useAgslPenumbra = useAgsl,
-            allowDualShadow = false,
-            useArchitecturalParallelSlope = true,
+            allowDualShadow = allowDualShadow,
+            useArchitecturalParallelSlope = false,
+            allowPhysicalWallBoost = false,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.yggdrasilAtlas else null,
             silhouetteFacingRight = true,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs,
-            silhouetteVertScale = 0.34f,
-            silhouetteAlphaBoost = 0.85f,
-            silhouetteBlurTexels = 3.8f
+            silhouetteVertScale = 0.52f,
+            silhouetteAlphaBoost = 1.20f,
+            silhouetteBlurTexels = 3.6f
         )
 
-        // 2. Gubuk Kayu Sarang NPC (bayangan lantai lebar meluas berlawanan arah Matahari/Bulan).
+        // 2. Gubuk Kayu Sarang NPC (bayangan lantai lebar meluas berlawanan arah Matahari/Bulan/obor).
         drawEntityShadow(
             drawScope = drawScope,
             ctx = ctx,
@@ -392,12 +392,13 @@ class DirectionalShadowRenderer(
             receiverGroundY = world.nestY,
             casterHeightWorld = 96f,
             baseRadiusWorldX = 104f,
-            baseRadiusWorldY = 5.2f,
+            baseRadiusWorldY = 5.4f,
             isSnowstormActive = isSnowstormActive,
             isWinterSnow = isWinterSnow,
             useAgslPenumbra = useAgsl,
             allowDualShadow = false,
             useArchitecturalParallelSlope = true,
+            allowPhysicalWallBoost = false,
             silhouetteAtlas = null,
             silhouetteFacingRight = true,
             silhouetteAnimName = "back_normal",
@@ -420,12 +421,13 @@ class DirectionalShadowRenderer(
             useAgslPenumbra = useAgsl,
             allowDualShadow = allowDualShadow,
             useArchitecturalParallelSlope = false,
+            allowPhysicalWallBoost = false,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.npcDiningAtlas else null,
             silhouetteFacingRight = true,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs,
-            silhouetteVertScale = 0.36f,
-            silhouetteAlphaBoost = 0.82f,
+            silhouetteVertScale = 0.40f,
+            silhouetteAlphaBoost = 0.90f,
             silhouetteBlurTexels = 2.6f
         )
 
@@ -445,12 +447,13 @@ class DirectionalShadowRenderer(
             useAgslPenumbra = useAgsl,
             allowDualShadow = false,
             useArchitecturalParallelSlope = false,
+            allowPhysicalWallBoost = false,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.lakeDockAtlas else null,
             silhouetteFacingRight = true,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs,
-            silhouetteVertScale = 0.34f,
-            silhouetteAlphaBoost = 0.78f,
+            silhouetteVertScale = 0.36f,
+            silhouetteAlphaBoost = 0.85f,
             silhouetteBlurTexels = 2.4f
         )
         drawEntityShadow(
@@ -468,12 +471,13 @@ class DirectionalShadowRenderer(
             useAgslPenumbra = useAgsl,
             allowDualShadow = false,
             useArchitecturalParallelSlope = false,
+            allowPhysicalWallBoost = false,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.fishingRackAtlas else null,
             silhouetteFacingRight = true,
             silhouetteAnimName = "with_rod",
             silhouetteElapsedMs = elapsedMs,
-            silhouetteVertScale = 0.38f,
-            silhouetteAlphaBoost = 0.80f,
+            silhouetteVertScale = 0.42f,
+            silhouetteAlphaBoost = 0.85f,
             silhouetteBlurTexels = 2.2f
         )
 
@@ -539,12 +543,38 @@ class DirectionalShadowRenderer(
                 isWinterSnow = isWinterSnow
             )
         }
+    }
 
-        // =========================================================================
-        // C. BAYANGAN KARAKTER, BOT, NPC, & SNOWMAN (Dengan PCSS Terjangkar + Raycast Anti-Double-Jump!)
-        // =========================================================================
+    /**
+     * Pass 2 (**SETELAH seluruh prop latar `yggdrasil`, dinding kayu `npc_nest_shelter`, `npc_nest`,
+     * `npc_dining`, `lake_dock`, & pintu; SEBELUM karakter, NPC, & Snowman**):
+     * Menjamin bayangan Devil, Naga, Kucing, Butler, Erebus, & Bot benar-benar jatuh **DI ATAS** dinding
+     * kayu Gubuk, batang Pohon Yggdrasil, Meja Makan, Pintu, dan permukaan lantai — tidak pernah tertimpa
+     * dinding latar di belakangnya!
+     */
+    fun drawCharacterAndEntityShadows(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        spriteBundle: WorldSpriteBundle?,
+        playerPose: WorldPlayerPose,
+        isHoldingDefaultSwords: Boolean,
+        agentNodes: List<WorldAgentNode>,
+        animalNpcs: List<AmbientAnimalNpc>,
+        snowmen: List<SnowmanEntity>,
+        isSnowstormActive: Boolean,
+        isWinterSnow: Boolean,
+        elapsedMs: Long
+    ) {
+        val tier = ctx.features.shadowQualityTier
+        if (tier <= 0) return
 
-        // 7. NPC Butler Ratatoskr & Erebus.
+        val useAgsl = agslBridge != null
+        val allowDualShadow = tier >= 2
+        val drawAnchoredSilhouettes = spriteBundle != null
+        val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+
+        // 7. NPC Butler Ratatoskr & Erebus (bayangan Butler kini jatuh langsung ke batang Yggdrasil!).
         drawEntityShadow(
             drawScope = drawScope,
             ctx = ctx,
@@ -560,12 +590,13 @@ class DirectionalShadowRenderer(
             useAgslPenumbra = useAgsl,
             allowDualShadow = allowDualShadow,
             useArchitecturalParallelSlope = false,
+            allowPhysicalWallBoost = true,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.butlerAtlas else null,
             silhouetteFacingRight = playerPose.x >= world.butlerX,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs,
-            silhouetteVertScale = 0.40f,
-            silhouetteAlphaBoost = 0.90f,
+            silhouetteVertScale = 0.44f,
+            silhouetteAlphaBoost = 0.96f,
             silhouetteBlurTexels = 2.6f
         )
         drawEntityShadow(
@@ -583,16 +614,17 @@ class DirectionalShadowRenderer(
             useAgslPenumbra = useAgsl,
             allowDualShadow = allowDualShadow,
             useArchitecturalParallelSlope = false,
+            allowPhysicalWallBoost = false,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.erebusAtlas else null,
             silhouetteFacingRight = playerPose.x >= world.erebusX,
             silhouetteAnimName = "idle",
             silhouetteElapsedMs = elapsedMs,
-            silhouetteVertScale = 0.42f,
-            silhouetteAlphaBoost = 0.92f,
+            silhouetteVertScale = 0.44f,
+            silhouetteAlphaBoost = 0.96f,
             silhouetteBlurTexels = 2.8f
         )
 
-        // 8. Hearth Bot (saat badai salju aktif).
+        // 8. Hearth Bot (saat badai salju aktif — jatuh langsung ke dinding kayu Gubuk!).
         if (isSnowstormActive) {
             drawEntityShadow(
                 drawScope = drawScope,
@@ -609,12 +641,13 @@ class DirectionalShadowRenderer(
                 useAgslPenumbra = useAgsl,
                 allowDualShadow = false,
                 useArchitecturalParallelSlope = false,
+                allowPhysicalWallBoost = true,
                 silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.hearthBotAtlas else null,
                 silhouetteFacingRight = true,
                 silhouetteAnimName = "idle",
                 silhouetteElapsedMs = elapsedMs,
-                silhouetteVertScale = 0.38f,
-                silhouetteAlphaBoost = 0.85f,
+                silhouetteVertScale = 0.42f,
+                silhouetteAlphaBoost = 0.92f,
                 silhouetteBlurTexels = 2.5f
             )
         }
@@ -639,17 +672,18 @@ class DirectionalShadowRenderer(
                 useAgslPenumbra = useAgsl,
                 allowDualShadow = allowDualShadow,
                 useArchitecturalParallelSlope = false,
+                allowPhysicalWallBoost = false,
                 silhouetteAtlas = if (drawAnchoredSilhouettes) botAtlas else null,
                 silhouetteFacingRight = playerPose.x >= node.pedestalX,
                 silhouetteAnimName = botAnim,
                 silhouetteElapsedMs = elapsedMs,
-                silhouetteVertScale = 0.42f,
-                silhouetteAlphaBoost = 0.92f,
+                silhouetteVertScale = 0.44f,
+                silhouetteAlphaBoost = 0.96f,
                 silhouetteBlurTexels = 2.8f
             )
         }
 
-        // 10. Seluruh Hewan NPC Roaming (Naga, Kucing, dll — bayangan di-raycast ke lantai nyata!).
+        // 10. Seluruh Hewan NPC Roaming (Naga, Kucing, dll — kini jatuh di dinding kayu Gubuk & Meja Makan!).
         for (i in animalNpcs.indices) {
             val npc = animalNpcs[i]
             val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
@@ -662,6 +696,7 @@ class DirectionalShadowRenderer(
             val npcHeight = if (isDragon) 44f else 28f
             val npcRadius = if (isDragon) 16f else 10f
             val npcAtlas = spriteBundle?.ambientAnimalAtlas(npc.spriteId)
+            val inShelter = world.nestShelter.isInsideShelter(npc.x, npc.y - 6f)
             drawEntityShadow(
                 drawScope = drawScope,
                 ctx = ctx,
@@ -675,14 +710,15 @@ class DirectionalShadowRenderer(
                 isSnowstormActive = isSnowstormActive,
                 isWinterSnow = isWinterSnow,
                 useAgslPenumbra = useAgsl,
-                allowDualShadow = allowDualShadow && tier >= 3,
+                allowDualShadow = allowDualShadow || inShelter,
                 useArchitecturalParallelSlope = false,
+                allowPhysicalWallBoost = true,
                 silhouetteAtlas = if (drawAnchoredSilhouettes) npcAtlas else null,
                 silhouetteFacingRight = npc.facingRight,
                 silhouetteAnimName = npc.animName,
                 silhouetteElapsedMs = npc.animElapsedMs,
-                silhouetteVertScale = if (isDragon) 0.44f else 0.40f,
-                silhouetteAlphaBoost = 0.95f,
+                silhouetteVertScale = if (isDragon) 0.46f else 0.42f,
+                silhouetteAlphaBoost = 1.00f,
                 silhouetteBlurTexels = if (isDragon) 3.0f else 2.2f
             )
         }
@@ -709,6 +745,7 @@ class DirectionalShadowRenderer(
                 useAgslPenumbra = useAgsl,
                 allowDualShadow = allowDualShadow,
                 useArchitecturalParallelSlope = false,
+                allowPhysicalWallBoost = false,
                 silhouetteAtlas = null,
                 silhouetteFacingRight = true,
                 silhouetteAnimName = "idle",
@@ -716,7 +753,7 @@ class DirectionalShadowRenderer(
             )
         }
 
-        // 12. Pemain Devil — Raycast ke lantai/platform nyata (anti-bug double jump!) + PCSS sinematik.
+        // 12. Pemain Devil — jatuh langsung ke dinding Gubuk kayu, batang Yggdrasil, Meja Makan, Pintu, & Lantai!
         val submergedInLiquidLake = !ctx.isLakeFrozen &&
             world.lakeWidthTiles > 0 &&
             playerPose.x in world.lakeLeftWorldX..world.lakeRightWorldX &&
@@ -734,6 +771,7 @@ class DirectionalShadowRenderer(
             }
             val devilKey = if (isHoldingDefaultSwords) "devil" else "devil_unarmed"
             val devilAtlas = spriteBundle?.characters?.get(devilKey) ?: spriteBundle?.characters?.get("devil")
+            val inShelter = world.nestShelter.isInsideShelter(playerPose.x, playerPose.y - 8f)
             drawEntityShadow(
                 drawScope = drawScope,
                 ctx = ctx,
@@ -747,15 +785,16 @@ class DirectionalShadowRenderer(
                 isSnowstormActive = isSnowstormActive,
                 isWinterSnow = isWinterSnow,
                 useAgslPenumbra = useAgsl,
-                allowDualShadow = allowDualShadow,
+                allowDualShadow = allowDualShadow || inShelter,
                 useArchitecturalParallelSlope = false,
+                allowPhysicalWallBoost = true,
                 silhouetteAtlas = if (drawAnchoredSilhouettes) devilAtlas else null,
                 silhouetteFacingRight = playerPose.facingRight,
                 silhouetteAnimName = playerPose.animName,
                 silhouetteElapsedMs = playerPose.animElapsedMs,
-                silhouetteVertScale = 0.46f,
-                silhouetteAlphaBoost = 1.05f,
-                silhouetteBlurTexels = 3.0f
+                silhouetteVertScale = 0.48f,
+                silhouetteAlphaBoost = 1.12f,
+                silhouetteBlurTexels = 2.8f
             )
         }
     }
@@ -1463,6 +1502,7 @@ class DirectionalShadowRenderer(
         useAgslPenumbra: Boolean,
         allowDualShadow: Boolean,
         useArchitecturalParallelSlope: Boolean,
+        allowPhysicalWallBoost: Boolean,
         silhouetteAtlas: LoadedCharacterAtlas?,
         silhouetteFacingRight: Boolean,
         silhouetteAnimName: String,
@@ -1533,70 +1573,109 @@ class DirectionalShadowRenderer(
 
         // =========================================================================
         // 1. SILUET PROYEKSI TERJANGKAR PCSS (Kaki terkunci di `receiverScreenY`!)
-        //    Ber-blur halus makin lembut ke ujung & memudar alami bergaya film,
-        //    di-clip hanya di tepi platform (horizontal) dan di garis bawah lantai (tidak tumpah ke tanah bawah!).
+        //    - Di dalam Gubuk kayu fisik: meninggi penuh (`0.90x`) & ter-clip ketat ke dinding papan kayu!
+        //    - Di depan batang Pohon Yggdrasil: memanjat ke kulit kayu Yggdrasil (`0.68x`)!
+        //    - Di ruang terbuka: miring anggun (`0.42..0.52x`) tanpa bocor ke blok tanah bawah!
         // =========================================================================
         if (silhouetteAtlas != null && clearance < 140f) {
+            val shelter = world.nestShelter
+            val onShelterWall = allowPhysicalWallBoost && shelter.isInsideShelter(worldX, entityFeetY - 8f)
+            val onYggdrasilBark = allowPhysicalWallBoost &&
+                !onShelterWall &&
+                abs(worldX - world.yggdrasilX) <= 78f &&
+                receiverGroundY >= world.yggdrasilY - 8f
+
+            val effectiveVertScale = when {
+                onShelterWall -> maxOf(silhouetteVertScale, 0.90f)
+                onYggdrasilBark -> maxOf(silhouetteVertScale, 0.68f)
+                else -> silhouetteVertScale
+            }
+            val wallContrastMul = when {
+                onShelterWall -> 1.38f
+                onYggdrasilBark -> 1.22f
+                else -> 1.0f
+            }
+            val silClipLeft = if (onShelterWall) {
+                maxOf(clipLeft, (shelter.leftWallX + 4f - ctx.cameraOriginX) * scale)
+            } else {
+                clipLeft
+            }
+            val silClipRight = if (onShelterWall) {
+                minOf(clipRight, (shelter.rightWallX - 4f - ctx.cameraOriginX) * scale)
+            } else {
+                clipRight
+            }
+            val silClipTop = if (onShelterWall) {
+                ((shelter.roofEavesY - ctx.cameraOriginY) * scale).coerceAtLeast(0f)
+            } else {
+                0f
+            }
+
             val airFade = exp((-clearance / 108f).toDouble()).toFloat().coerceIn(0f, 1f)
-            val silSkew = (scratchProjection.primarySlopeX * 0.92f).coerceIn(-1.55f, 1.55f)
-            val silAlpha = (scratchProjection.primaryAlpha * 1.18f * silhouetteAlphaBoost * airFade)
-                .coerceIn(0.05f, 0.56f)
+            val silSkew = (scratchProjection.primarySlopeX * if (onShelterWall) 0.72f else 0.92f)
+                .coerceIn(-1.55f, 1.55f)
+            val silAlpha = (scratchProjection.primaryAlpha * 1.24f * silhouetteAlphaBoost * wallContrastMul * airFade)
+                .coerceIn(0.06f, 0.68f)
             val dynamicBlur = silhouetteBlurTexels + (clearance / 64f) * 2.4f +
-                scratchProjection.primarySoftness * 1.6f
+                scratchProjection.primarySoftness * 1.5f
             val silFilter = resolveSilhouetteFilter(entityZone, isWinterSnow)
 
-            drawScope.clipRect(
-                left = clipLeft,
-                top = 0f,
-                right = clipRight,
-                bottom = receiverScreenY + 3.5f * scale
-            ) {
-                // Siluet sekunder lembut (dual-light EXTREME/MAX) saat diapit dua cahaya berlawanan!
-                if (scratchProjection.secondaryActive && useAgslPenumbra) {
-                    val secOriginX = footScreenX + scratchProjection.secondaryOriginShiftX * scale
-                    val secSkew = (scratchProjection.secondarySkewX * 1.45f).coerceIn(-1.45f, 1.45f)
-                    val secSilAlpha = (scratchProjection.secondaryAlpha * 0.95f * airFade).coerceIn(0.04f, 0.28f)
+            if (silClipRight > silClipLeft + 1f) {
+                drawScope.clipRect(
+                    left = silClipLeft,
+                    top = silClipTop,
+                    right = silClipRight,
+                    bottom = receiverScreenY + 3.5f * scale
+                ) {
+                    // Siluet sekunder lembut (dual-light) — amat dramatis saat diapit 2 obor di dinding Gubuk!
+                    if (scratchProjection.secondaryActive) {
+                        val secOriginX = footScreenX + scratchProjection.secondaryOriginShiftX * scale
+                        val secSkew = (scratchProjection.secondarySkewX * if (onShelterWall) 1.15f else 1.45f)
+                            .coerceIn(-1.45f, 1.45f)
+                        val secSilAlpha = (scratchProjection.secondaryAlpha * 1.15f * wallContrastMul * airFade)
+                            .coerceIn(0.05f, 0.44f)
+                        drawAnchoredSilhouette(
+                            drawScope = this,
+                            useAgsl = useAgslPenumbra,
+                            loaded = silhouetteAtlas,
+                            footScreenX = secOriginX,
+                            footScreenY = receiverScreenY + 0.5f * scale,
+                            scale = scale,
+                            facingRight = silhouetteFacingRight,
+                            animName = silhouetteAnimName,
+                            animElapsedMs = silhouetteElapsedMs,
+                            skewX = secSkew,
+                            vertScale = effectiveVertScale * 0.94f,
+                            maxBlurTexels = dynamicBlur + 1.2f,
+                            alpha = secSilAlpha,
+                            tintR = scratchProjection.primaryTintR,
+                            tintG = scratchProjection.primaryTintG,
+                            tintB = scratchProjection.primaryTintB,
+                            fallbackColorFilter = silFilter
+                        )
+                    }
+
+                    // Siluet primer terjangkar PCSS (tajam di kaki, lembut memudar ke ujung).
                     drawAnchoredSilhouette(
                         drawScope = this,
-                        useAgsl = true,
+                        useAgsl = useAgslPenumbra,
                         loaded = silhouetteAtlas,
-                        footScreenX = secOriginX,
+                        footScreenX = priOriginX,
                         footScreenY = receiverScreenY + 0.5f * scale,
                         scale = scale,
                         facingRight = silhouetteFacingRight,
                         animName = silhouetteAnimName,
                         animElapsedMs = silhouetteElapsedMs,
-                        skewX = secSkew,
-                        vertScale = silhouetteVertScale * 0.92f,
-                        maxBlurTexels = dynamicBlur + 1.4f,
-                        alpha = secSilAlpha,
+                        skewX = silSkew,
+                        vertScale = effectiveVertScale,
+                        maxBlurTexels = dynamicBlur,
+                        alpha = silAlpha,
                         tintR = scratchProjection.primaryTintR,
                         tintG = scratchProjection.primaryTintG,
                         tintB = scratchProjection.primaryTintB,
                         fallbackColorFilter = silFilter
                     )
                 }
-
-                // Siluet primer terjangkar PCSS (tajam di kaki, lembut memudar di ujung).
-                drawAnchoredSilhouette(
-                    drawScope = this,
-                    useAgsl = useAgslPenumbra,
-                    loaded = silhouetteAtlas,
-                    footScreenX = priOriginX,
-                    footScreenY = receiverScreenY + 0.5f * scale,
-                    scale = scale,
-                    facingRight = silhouetteFacingRight,
-                    animName = silhouetteAnimName,
-                    animElapsedMs = silhouetteElapsedMs,
-                    skewX = silSkew,
-                    vertScale = silhouetteVertScale,
-                    maxBlurTexels = dynamicBlur,
-                    alpha = silAlpha,
-                    tintR = scratchProjection.primaryTintR,
-                    tintG = scratchProjection.primaryTintG,
-                    tintB = scratchProjection.primaryTintB,
-                    fallbackColorFilter = silFilter
-                )
             }
         }
 

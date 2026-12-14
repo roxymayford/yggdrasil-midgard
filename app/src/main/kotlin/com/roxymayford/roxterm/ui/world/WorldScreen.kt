@@ -2428,18 +2428,12 @@ private fun WorldPlatformerViewport(
                 )
             }
 
-            // Bayangan sinematik 3-lapis (berkas volumetrik diagonal, bayangan dinding/backdrop 2.5D, & bayangan
-            // lantai/platform hasil raycast) digambar di belakang SELURUH prop (dermaga, pintu, pohon, gubuk, karakter)!
+            // Bayangan Pass 1 (sebelum prop latar): platform bilik, World Lock, Yggdrasil, Gubuk, Meja, Dermaga, Pintu.
             if (hdShaderEnabled) {
-                hdShaderPipeline.drawDynamicCastShadows(
+                hdShaderPipeline.drawEnvironmentAndPropShadows(
                     drawScope = this,
                     world = worldLayout,
                     spriteBundle = spriteBundle,
-                    playerPose = simulation.playerPose,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
-                    agentNodes = nodes,
-                    animalNpcs = simulation.animalNpcController.npcs,
-                    snowmen = simulation.snowmanController.snowmen,
                     isSnowstormActive = isSnowstormActiveNow,
                     isWinterSnow = isWinterNow || hasDynamicSnow,
                     elapsedMs = simulation.elapsedMs
@@ -2697,6 +2691,24 @@ private fun WorldPlatformerViewport(
                     cameraOriginX = effectiveCamX,
                     cameraOriginY = effectiveCamY,
                     worldScale = worldScale
+                )
+            }
+
+            // Bayangan Pass 2 (SETELAH prop latar Yggdrasil, dinding kayu Gubuk, Nest, Meja Makan, & Pintu;
+            // SEBELUM karakter & NPC): agar bayangan Devil, Naga, Butler, Erebus, & Bot jatuh nyata ke dinding & batang!
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawCharacterAndEntityShadows(
+                    drawScope = this,
+                    world = worldLayout,
+                    spriteBundle = spriteBundle,
+                    playerPose = simulation.playerPose,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    agentNodes = nodes,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    snowmen = simulation.snowmanController.snowmen,
+                    isSnowstormActive = isSnowstormActiveNow,
+                    isWinterSnow = isWinterNow || hasDynamicSnow,
+                    elapsedMs = simulation.elapsedMs
                 )
             }
 
