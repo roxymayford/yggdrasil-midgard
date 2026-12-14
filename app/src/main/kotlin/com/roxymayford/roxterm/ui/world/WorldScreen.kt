@@ -3196,6 +3196,18 @@ private fun WorldPlatformerViewport(
                 playerWorldY = simulation.playerPose.y
             )
 
+            // Oklusi bayangan pasca-cahaya obor agar pendaran jingga obor malam/Neraka tidak menghapus bayangan!
+            if (hdShaderEnabled) {
+                hdShaderPipeline.drawPostLightShadowOcclusion(
+                    drawScope = this,
+                    world = worldLayout,
+                    playerPose = simulation.playerPose,
+                    animalNpcs = simulation.animalNpcController.npcs,
+                    isSnowstormActive = isSnowstormActiveNow,
+                    isWinterSnow = isWinterNow || hasDynamicSnow
+                )
+            }
+
             // Pendaran api unggun hangat Hearth Bot & aura kehangatan Devil saat badai salju.
             if (simulation.seasonController.snowstormIntensity > 0.05f) {
                 ParallaxBackgroundRenderer.drawHearthWarmthGlow(

@@ -1396,4 +1396,126 @@ object HdShaderSources {
             return half4(outRgb * outA, outA);
         }
     """
+
+    /**
+     * Pass 18 (EXTREME & MAX, API 33+): Bayangan Siluet Terjangkar PCSS (*Contact-Hardening Cast Silhouette AGSL*).
+     * - Kaki bayangan **terkunci 100% di titik pijakan** (`iFootScreen`, nol bayangan hantu melayang terpisah!).
+     * - Miring terarah berlawanan sumber cahaya (`skewX`) dengan perspektif 2.5D sinematik.
+     * - **Contact-Hardening Penumbra (5-tap GPU ringan):** tajam & gelap di pangkal kaki (`heightFrac = 0`),
+     *   lalu melembut ter-blur halus & memudar alami menuju ujung kepala/sayap/kanopi seperti bayangan film.
+     */
+    const val CAST_SILHOUETTE_SHADOW_AGSL: String = """
+        uniform shader iSprite;
+        uniform float4 iSrcRect;
+        uniform float2 iAnchorTexel;
+        uniform float2 iFootScreen;
+        uniform float2 iScaleAndFlip;
+        uniform float4 iShadowParams;
+        uniform float3 iShadowTint;
+
+        float sampleFrameAlpha(float2 localTexel) {
+            if (localTexel.x < 0.0 || localTexel.y < 0.0 ||
+                localTexel.x >= iSrcRect.z || localTexel.y >= iSrcRect.w) {
+                return 0.0;
+            }
+            float2 atlasCoord = iSrcRect.xy + clamp(localTexel, float2(0.5, 0.5), max(iSrcRect.zw - float2(0.5, 0.5), float2(0.5, 0.5)));
+            return float(iSprite.eval(atlasCoord).a);
+        }
+
+        half4 main(float2 fragCoord) {
+            float worldScale = max(iScaleAndFlip.x, 0.5);
+            float flipSign = iScaleAndFlip.y;
+            float skewX = iShadowParams.x;
+            float vertScale = max(iShadowParams.y, 0.12);
+            float maxBlur = max(iShadowParams.z, 0.4);
+            float baseAlpha = iShadowParams.w;
+
+            float upPx = iFootScreen.y - fragCoord.y;
+            if (upPx < -2.5 * worldScale) {
+                return half4(0.0);
+            }
+            float upTexels = max(upPx, 0.0) / max(worldScale * vertScale, 0.05);
+            float anchorH = max(iAnchorTexel.y, 8.0);
+            float heightFrac = upTexels / anchorH;
+            if (heightFrac > 1.08) {
+                return half4(0.0);
+            }
+
+            float dxScreen = fragCoord.x - iFootScreen.x;
+            float unskewedScreenX = dxScreen - skewX * upTexels * worldScale;
+            float localTexelX = (unskewedScreenX / worldScale) * flipSign;
+            float2 baseTexel = float2(iAnchorTexel.x + localTexelX, iAnchorTexel.y - upTexels);
+
+            // PCSS Contact Hardening: tajam di kaki (t=0), penumbra lembut melebar halus ke ujung (t=1).
+            float hf = clamp(heightFrac, 0.0, 1.0);
+            float blur = maxBlur * (0.14 + 0.86 * hf * hf);
+            float bx = blur * 1.15;
+            float by = blur * 0.78;
+
+            float aSum = sampleFrameAlpha(baseTexel) * 0.36 +
+                sampleFrameAlpha(baseTexel + float2(bx, by)) * 0.16 +
+                sampleFrameAlpha(baseTexel + float2(-bx, by)) * 0.16 +
+                sampleFrameAlpha(baseTexel + float2(bx, -by)) * 0.16 +
+                sampleFrameAlpha(baseTexel + float2(-bx, -by)) * 0.16;
+
+            if (aSum <= 0.01) {
+                return half4(0.0);
+            }
+
+            // Redaman jarak alami bergaya film: pekat di pangkal kaki, memudar lembut ke ujung bayangan.
+            float distFade = mix(1.0, 0.24, pow(hf, 0.76)) * (1.0 - smoothstep(0.84, 1.06, heightFrac));
+            float footFade = smoothstep(-2.5 * worldScale, 0.8 * worldScale, upPx);
+            float outA = clamp(aSum * distFade * footFade * baseAlpha, 0.0, 0.68);
+            if (outA <= 0.004) {
+                return half4(0.0);
+            }
+            return half4(iShadowTint * outA, outA);
+        }
+    """
+
+    /**
+     * Pass 19 (EXTREME & MAX, API 33+): Pita Naungan Atmosfer Lembut (*Soft Atmospheric Shadow Beam AGSL*).
+     * Feather tepi proporsional terhadap lebar platform (24%..40%) sehingga menghasilkan tirai teduh
+     * sinematik yang amat lembut tanpa tepi kertas keras, 100% paralel mengikuti arah sinar zona.
+     */
+    const val SOFT_ATMOSPHERIC_SHADOW_BEAM_AGSL: String = """
+        uniform float4 iTopSpan;
+        uniform float iCastShiftX;
+        uniform float iAlpha;
+        uniform float iSoftness;
+        uniform float3 iShadowTint;
+
+        half4 main(float2 fragCoord) {
+            float topY = iTopSpan.z;
+            float bottomY = iTopSpan.w;
+            float spanH = max(bottomY - topY, 1.0);
+            if (fragCoord.y < topY || fragCoord.y > bottomY) {
+                return half4(0.0);
+            }
+            float t = clamp((fragCoord.y - topY) / spanH, 0.0, 1.0);
+            float spanW = max(iTopSpan.y - iTopSpan.x, 16.0);
+
+            float leftEdge = iTopSpan.x + iCastShiftX * t;
+            float rightEdge = iTopSpan.y + iCastShiftX * t;
+            // Feather sangat lembut proporsional terhadap lebar platform agar nol tepi potongan tajam!
+            float feather = max(24.0, spanW * (0.24 + iSoftness * 0.18)) * (0.48 + 0.82 * t);
+
+            float inLeft = smoothstep(leftEdge - feather * 0.65, leftEdge + feather * 0.55, fragCoord.x);
+            float inRight = 1.0 - smoothstep(rightEdge - feather * 0.55, rightEdge + feather * 0.65, fragCoord.x);
+            float horizMask = inLeft * inRight;
+            if (horizMask <= 0.004) {
+                return half4(0.0);
+            }
+
+            // Pekat lembut tepat di bawah pelat, lalu melunak seperti udara teduh sebelum mendarat di lantai.
+            float underAo = mix(1.0, 0.42, smoothstep(0.02, 0.34, t));
+            float topEntry = smoothstep(0.0, 0.05, t);
+            float bottomBlend = 1.0 - smoothstep(0.88, 1.0, t) * 0.25;
+            float alpha = clamp(horizMask * underAo * topEntry * bottomBlend * iAlpha, 0.0, 0.28);
+            if (alpha <= 0.004) {
+                return half4(0.0);
+            }
+            return half4(iShadowTint * alpha, alpha);
+        }
+    """
 }

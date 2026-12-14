@@ -74,6 +74,7 @@ class HdShaderPipeline(
     fun releaseMaxCaches() {
         normalMapCache.clear()
         maxRenderEffectBackend?.clearShaderCaches()
+        directionalShadowRenderer.clearCaches()
         botStatusRenderer.clearCaches()
     }
 
@@ -320,6 +321,30 @@ class HdShaderPipeline(
             drawScope = drawScope,
             ctx = frameContext,
             world = world,
+            isSnowstormActive = isSnowstormActive,
+            isWinterSnow = isWinterSnow
+        )
+    }
+
+    /**
+     * Mengukir kembali bayangan lantai tegas pasca-pendaran obor malam/Neraka agar cahaya obor tidak
+     * menghapus bayangan Devil dan NPC di dekatnya.
+     */
+    fun drawPostLightShadowOcclusion(
+        drawScope: DrawScope,
+        world: RealmWorld,
+        playerPose: WorldPlayerPose,
+        animalNpcs: List<AmbientAnimalNpc>,
+        isSnowstormActive: Boolean,
+        isWinterSnow: Boolean
+    ) {
+        if (!frameContext.features.dynamicCastShadows) return
+        directionalShadowRenderer.drawPostLightShadowOcclusion(
+            drawScope = drawScope,
+            ctx = frameContext,
+            world = world,
+            playerPose = playerPose,
+            animalNpcs = animalNpcs,
             isSnowstormActive = isSnowstormActive,
             isWinterSnow = isWinterSnow
         )
