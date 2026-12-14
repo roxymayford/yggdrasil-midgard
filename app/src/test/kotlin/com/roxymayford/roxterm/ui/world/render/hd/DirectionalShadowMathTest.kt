@@ -544,4 +544,82 @@ class DirectionalShadowMathTest {
         assertEquals(1, lights.pointCount, "Active Hearth Bot must cast radial shadow")
         assertTrue(lights.point0.rayDirX < -0.5f, "Hearth Bot on right must cast shadow left, got ${lights.point0.rayDirX}")
     }
+
+    @Test
+    fun `vertical wall receiver matches shelter hell brick wall and yggdrasil trunk strictly and rejects open sky`() {
+        val world = RealmLayout.build(agentCount = 6)
+        val wallRect = FloatArray(4)
+
+        // 1. Interior Gubuk Kayu -> WALL_RECEIVER_SHELTER.
+        val shelterKind = DirectionalShadowMath.findVerticalWallReceiver(
+            world = world,
+            worldX = world.nestShelter.centerX,
+            feetWorldY = world.nestShelter.floorY,
+            outWallRect = wallRect
+        )
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_SHELTER, shelterKind)
+        assertTrue(wallRect[0] < wallRect[2] && wallRect[1] < wallRect[3])
+
+        // 2. Dinding bata bilik Neraka -> WALL_RECEIVER_HELL_BRICK (baik di dekat pintu maupun di bilik bot).
+        val hellBooth = world.booths.first { it.zone == WorldZone.HELL }
+        val hellKindAtBot = DirectionalShadowMath.findVerticalWallReceiver(
+            world = world,
+            worldX = hellBooth.x,
+            feetWorldY = hellBooth.y,
+            outWallRect = wallRect
+        )
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_HELL_BRICK, hellKindAtBot)
+        val hellKindAtDoor = DirectionalShadowMath.findVerticalWallReceiver(
+            world = world,
+            worldX = hellBooth.doorX,
+            feetWorldY = hellBooth.y,
+            outWallRect = wallRect
+        )
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_HELL_BRICK, hellKindAtDoor)
+        assertTrue(wallRect[0] <= hellBooth.doorX && wallRect[2] >= hellBooth.x)
+
+        // 3. Batang Pohon Yggdrasil -> WALL_RECEIVER_YGGDRASIL_TRUNK.
+        val trunkKind = DirectionalShadowMath.findVerticalWallReceiver(
+            world = world,
+            worldX = world.yggdrasilX,
+            feetWorldY = world.yggdrasilY,
+            outWallRect = wallRect
+        )
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_YGGDRASIL_TRUNK, trunkKind)
+
+        // 4. Padang terbuka tanpa dinding di belakang -> WALL_RECEIVER_NONE (nol bayangan di langit!).
+        val openKind = DirectionalShadowMath.findVerticalWallReceiver(
+            world = world,
+            worldX = world.spawnX + 12f,
+            feetWorldY = world.spawnY,
+            outWallRect = wallRect
+        )
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_NONE, openKind)
+
+        // 5. Batas platform melayang mencakup pintu maupun bot pedestal secara presisi.
+        val groundY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+        val elevatedBooth = world.booths.first { it.y < groundY - 24f }
+        val platBounds = FloatArray(2)
+        assertTrue(DirectionalShadowMath.findFloatingPlatformBounds(world, elevatedBooth.doorX, elevatedBooth.y, platBounds))
+        assertTrue(platBounds[0] < elevatedBooth.doorX && platBounds[1] > elevatedBooth.x)
+    }
+
+    @Test
+    fun `multiply ambient tint and rain shadow length scale preserve rich shadow hues and overcast shortening`() {
+        val rgb = FloatArray(3)
+
+        DirectionalShadowMath.resolveMultiplyAmbientTint(WorldZone.EARTH, sunElev = 0.7f, isWinterSnow = false, outRgb = rgb)
+        assertTrue(rgb[2] > rgb[0] && rgb[2] > 0.45f, "Daylight Earth Multiply tint should favor cool blue-indigo")
+
+        DirectionalShadowMath.resolveMultiplyAmbientTint(WorldZone.HELL, sunElev = 0.7f, isWinterSnow = false, outRgb = rgb)
+        assertTrue(rgb[0] > rgb[1] && rgb[0] > 0.30f, "Hell Multiply tint should carry warm maroon undertone")
+
+        DirectionalShadowMath.resolveMultiplyAmbientTint(WorldZone.EARTH, sunElev = 0.7f, isWinterSnow = true, outRgb = rgb)
+        assertTrue(rgb[2] > 0.60f, "Winter Earth Multiply tint should keep crisp glacial blue")
+
+        val clearLen = DirectionalShadowMath.computeRainShadowLengthScale(0f)
+        val stormLen = DirectionalShadowMath.computeRainShadowLengthScale(1f)
+        assertEquals(1.0f, clearLen, 0.001f)
+        assertTrue(stormLen in 0.45f..0.60f, "Heavy rain should shorten directional cast shadows, got $stormLen")
+    }
 }

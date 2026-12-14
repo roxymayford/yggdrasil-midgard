@@ -1398,26 +1398,88 @@ object HdShaderSources {
     """
 
     /**
-     * Pass 18 (ULTRA/EXTREME/MAX, API 33+): Bayangan Volumetrik Ray-Marched 2D Sejati (*Volumetric Cast Shadow AGSL*).
-     * - Fisika optik 2D asli: setiap piksel `fragCoord` menembakkan sinar balik menuju sumber cahaya
-     *   (paralel `iLightVec = (Lx, Ly)` untuk Matahari/Bulan/Zona, mis. 120° → `(-0.5, +0.866)`, atau radial
-     *   menuju titik api `iLightVec = (Tx, Ty)` untuk Obor/Brazier/Hearth Bot) dan memotong siluet alpha sprite asli.
-     * - Menghasilkan **volume bayangan diagonal penuh (umbra core / "titik gelap bayangan")** tepat di belakang
-     *   pohon, rumah, karakter, maupun properti yang meluncur mulus sepanjang arah cahaya hingga ke tanah,
-     *   lengkap dengan **gradasi titik gelap** dan pelebaran penumbra optik (*contact-hardening*).
-     * - Terhubung kontinu ke pita bayangan permukaan tanah (`groundY..groundY + groundStripH`) sehingga garis
-     *   singgung kanopi/kepala bertemu ujung bayangan lantai secara presisi 100%.
+     * Pass 18 (ULTRA/EXTREME/MAX, API 33+): Bayangan Permukaan Lantai HD-2D (*Ground Cast Shadow AGSL* — `BlendMode.MULTIPLY`).
+     * - Merender kapsul meruncing halus C∞ di atas bidang tanah/platform mengikuti vektor proyeksi Matahari, Bulan,
+     *   maupun titik cahaya Obor dengan pelebaran penumbra *contact-hardening* & inti AO kontak pekat di kaki.
+     * - Menggunakan *soft horizontal feathering* (`iClipX`) agar bayangan di platform melayang memudar lembut
+     *   di tepi platform tanpa pernah menghasilkan garis potong kotak keras.
+     * - Mengembalikan warna *premultiplied* untuk `BlendMode.MULTIPLY` (`half4(iAmbientRgb * outA, outA)`).
      */
-    const val VOLUMETRIC_CAST_SHADOW_AGSL: String = """
+    const val GROUND_CAST_SHADOW_AGSL: String = """
+        uniform float2 iOrigin;
+        uniform float2 iCastVec;
+        uniform float4 iRadii;
+        uniform float4 iClipX;
+        uniform float iAlpha;
+        uniform float3 iAmbientRgb;
+
+        half4 main(float2 fragCoord) {
+            if (iAlpha <= 0.004) {
+                return half4(0.0);
+            }
+
+            float rx = max(iRadii.x, 1.5);
+            float ry = max(iRadii.y, 1.2);
+            float tipScale = clamp(iRadii.z, 0.35, 1.65);
+            float softness = clamp(iRadii.w, 0.10, 0.95);
+
+            float feather = max(iClipX.z, 1.0);
+            float clipMask = smoothstep(iClipX.x, iClipX.x + feather, fragCoord.x) *
+                (1.0 - smoothstep(iClipX.y - feather, iClipX.y, fragCoord.x));
+            if (clipMask <= 0.004) {
+                return half4(0.0);
+            }
+
+            float castLen = length(iCastVec);
+            float2 dir = castLen > 0.5 ? (iCastVec / castLen) : float2(1.0, 0.0);
+            float2 rel = fragCoord - iOrigin;
+            float along = dot(rel, dir);
+            float t = castLen > 0.5 ? clamp(along / castLen, 0.0, 1.0) : 0.0;
+
+            float2 closestPt = iOrigin + iCastVec * t;
+            float widthScale = mix(1.0, tipScale, t) * (1.0 + t * softness * 0.45);
+            float heightScale = 1.0 + t * (0.25 + softness * 0.55);
+
+            float dx = (fragCoord.x - closestPt.x) / max(rx * widthScale, 1.0);
+            float dy = (fragCoord.y - closestPt.y) / max(ry * heightScale, 1.0);
+            float dist = sqrt(dx * dx + dy * dy);
+
+            float edgeSoft = clamp(0.28 + softness * (0.26 + 0.54 * t), 0.20, 0.95);
+            float bodyMask = 1.0 - smoothstep(max(1.0 - edgeSoft, 0.02), 1.0 + edgeSoft * 0.65, dist);
+
+            float safeT = max(t, 0.0001);
+            float lenFade = mix(1.0, 0.28, pow(safeT, 0.78)) * (1.0 - smoothstep(0.68, 1.0, t));
+
+            float cdx = rel.x / max(rx * 0.94, 1.0);
+            float cdy = rel.y / max(ry * 0.84, 1.0);
+            float contactDist = sqrt(cdx * cdx + cdy * cdy);
+            float contactCore = (1.0 - smoothstep(0.18, 1.02, contactDist)) * clamp(iClipX.w, 0.0, 1.0);
+
+            float outA = clamp((bodyMask * lenFade + contactCore * 0.48) * clipMask * iAlpha, 0.0, 0.84);
+            if (outA <= 0.004) {
+                return half4(0.0);
+            }
+            return half4(iAmbientRgb * outA, outA);
+        }
+    """
+
+    /**
+     * Pass 19 (ULTRA/EXTREME/MAX, API 33+): Bayangan Siluet Dinding Fisik HD-2D (*Wall Cast Shadow AGSL* — `BlendMode.MULTIPLY`).
+     * - HANYA merender di atas permukaan dinding vertikal fisik nyata (`iWallRect`: dinding papan Gubuk,
+     *   dinding bata kastil bilik Neraka, atau batang Pohon Yggdrasil) dengan *feather* lembut — 0 bayangan di langit!
+     * - Menggunakan **9-tap Golden-Angle Poisson-Gaussian Disc Blur** dengan *contact-hardening* (tajam di kaki,
+     *   lembut meluas di atas) agar siluet karakter di dinding tampak halus seperti game HD-2D / AAA.
+     */
+    const val WALL_CAST_SHADOW_AGSL: String = """
         uniform shader iSprite;
         uniform float4 iSrcRect;
         uniform float4 iSpriteScreen;
-        uniform float2 iLightVec;
-        uniform float4 iLightMode;
-        uniform float4 iShadowStyle;
-        uniform float3 iShadowTint;
+        uniform float4 iWallRect;
+        uniform float4 iProjParams;
+        uniform float4 iStyle;
+        uniform float3 iAmbientRgb;
 
-        float sampleSpriteScreenAlpha(float2 screenPt, float2 bMin, float2 bSize, float flipX) {
+        float sampleSpriteTexel(float2 screenPt, float2 bMin, float2 bSize, float flipX) {
             float2 uv = (screenPt - bMin) / bSize;
             if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
                 return 0.0;
@@ -1431,318 +1493,60 @@ object HdShaderSources {
         }
 
         half4 main(float2 fragCoord) {
-            float isPoint = iLightMode.x;
-            float maxRayDist = max(iLightMode.y, 8.0);
-            float groundY = iLightMode.z;
-            float flipX = iLightMode.w;
+            float baseAlpha = iStyle.x;
+            float wallFeather = max(iStyle.y, 1.0);
+            float excludeSelf = iStyle.z;
+            float vertStretch = max(iStyle.w, 0.25);
+            if (baseAlpha <= 0.004) {
+                return half4(0.0);
+            }
 
-            float baseAlpha = iShadowStyle.x;
-            float softness = clamp(iShadowStyle.y, 0.12, 0.95);
-            float excludeSelf = iShadowStyle.z;
-            float lightRadius = max(iShadowStyle.w, 16.0);
+            float wallMask = smoothstep(iWallRect.x, iWallRect.x + wallFeather, fragCoord.x) *
+                (1.0 - smoothstep(iWallRect.z - wallFeather, iWallRect.z, fragCoord.x)) *
+                smoothstep(iWallRect.y, iWallRect.y + wallFeather, fragCoord.y) *
+                (1.0 - smoothstep(iWallRect.w - wallFeather * 0.35, iWallRect.w + 2.0, fragCoord.y));
+            if (wallMask <= 0.004) {
+                return half4(0.0);
+            }
 
             float2 bMin = iSpriteScreen.xy;
             float2 bSize = max(iSpriteScreen.zw, float2(1.0, 1.0));
-            float2 bMax = bMin + bSize;
-            float groundStripH = clamp(bSize.y * 0.11, 7.0, 20.0);
+            float flipX = iProjParams.w;
 
-            float groundDepth = fragCoord.y - groundY;
-            if (groundDepth > groundStripH || baseAlpha <= 0.004) {
-                return half4(0.0);
-            }
-
-            float2 evalCoord = groundDepth > 0.0 ? float2(fragCoord.x, groundY - 0.5) : fragCoord;
-
-            // Tentukan arah sinar (menunjuk DARI sumber cahaya KE piksel) & redaman jarak untuk obor.
-            float2 rayDir;
-            float pointFalloff = 1.0;
-            float distLimit = maxRayDist;
-
-            if (isPoint > 0.5) {
-                float2 fromLight = evalCoord - iLightVec;
-                float dLight = length(fromLight);
-                if (dLight < 2.0 || dLight > lightRadius) {
+            if (excludeSelf > 0.5) {
+                if (sampleSpriteTexel(fragCoord, bMin, bSize, flipX) > 0.15) {
                     return half4(0.0);
                 }
-                rayDir = fromLight / dLight;
-                float normLD = clamp(dLight / lightRadius, 0.0, 1.0);
-                pointFalloff = 1.0 - smoothstep(0.42, 1.0, normLD);
-                distLimit = min(maxRayDist, dLight - 1.5);
-                if (distLimit <= 0.5) {
-                    return half4(0.0);
-                }
-            } else {
-                float lLen = max(length(iLightVec), 0.0001);
-                rayDir = iLightVec / lLen;
             }
 
-            // Pada pass pasca-cahaya obor (`excludeSelf > 0.5`), kecualikan piksel sprite sendiri
-            // agar kerucut bayangan obor hanya menggelapkan pendaran di BELAKANG objek!
-            if (excludeSelf > 0.5 && groundDepth <= 0.0) {
-                if (evalCoord.x >= bMin.x && evalCoord.x <= bMax.x &&
-                    evalCoord.y >= bMin.y && evalCoord.y <= bMax.y) {
-                    if (sampleSpriteScreenAlpha(evalCoord, bMin, bSize, flipX) > 0.08) {
-                        return half4(0.0);
-                    }
-                }
-            }
+            float footY = bMin.y + bSize.y;
+            float heightFrac = clamp((footY - fragCoord.y) / max(bSize.y, 16.0), 0.0, 1.0);
+            float2 basePt = fragCoord - float2(iProjParams.x, iProjParams.y);
+            basePt.y = footY - (footY - basePt.y) / vertStretch;
 
-            // Potongan analitik sinar balik Q(s) = evalCoord - s * rayDir terhadap AABB sprite (+ margin penumbra).
-            float penPad = clamp(8.0 + softness * 16.0, 8.0, 24.0);
-            float2 padMin = bMin - float2(penPad, penPad);
-            float2 padMax = bMax + float2(penPad, penPad);
-            float tMin = 0.0;
-            float tMax = distLimit;
+            float blurR = max(iProjParams.z, 0.8) * (0.35 + 0.85 * heightFrac);
 
-            if (abs(rayDir.x) > 0.0001) {
-                float invRx = -1.0 / rayDir.x;
-                float tx1 = (padMin.x - evalCoord.x) * invRx;
-                float tx2 = (padMax.x - evalCoord.x) * invRx;
-                tMin = max(tMin, min(tx1, tx2));
-                tMax = min(tMax, max(tx1, tx2));
-            } else if (evalCoord.x < padMin.x || evalCoord.x > padMax.x) {
-                return half4(0.0);
-            }
+            // 9-tap Golden-Angle Vogel disc sampling untuk penumbra Gaussian isotropik nol-artefak.
+            float occ = sampleSpriteTexel(basePt, bMin, bSize, flipX) * 0.20;
+            occ += sampleSpriteTexel(basePt + float2(0.220, 0.120) * blurR, bMin, bSize, flipX) * 0.12;
+            occ += sampleSpriteTexel(basePt + float2(-0.340, 0.260) * blurR, bMin, bSize, flipX) * 0.12;
+            occ += sampleSpriteTexel(basePt + float2(0.050, -0.555) * blurR, bMin, bSize, flipX) * 0.12;
+            occ += sampleSpriteTexel(basePt + float2(0.490, 0.440) * blurR, bMin, bSize, flipX) * 0.12;
+            occ += sampleSpriteTexel(basePt + float2(-0.730, -0.180) * blurR, bMin, bSize, flipX) * 0.08;
+            occ += sampleSpriteTexel(basePt + float2(0.410, -0.735) * blurR, bMin, bSize, flipX) * 0.08;
+            occ += sampleSpriteTexel(basePt + float2(-0.180, 0.900) * blurR, bMin, bSize, flipX) * 0.08;
+            occ += sampleSpriteTexel(basePt + float2(0.890, -0.390) * blurR, bMin, bSize, flipX) * 0.08;
 
-            if (abs(rayDir.y) > 0.0001) {
-                float invRy = -1.0 / rayDir.y;
-                float ty1 = (padMin.y - evalCoord.y) * invRy;
-                float ty2 = (padMax.y - evalCoord.y) * invRy;
-                tMin = max(tMin, min(ty1, ty2));
-                tMax = min(tMax, max(ty1, ty2));
-            } else if (evalCoord.y < padMin.y || evalCoord.y > padMax.y) {
-                return half4(0.0);
-            }
-
-            if (tMax <= tMin + 0.25) {
-                return half4(0.0);
-            }
-
-            // Tahap 1: Ray-march 16 langkah sepanjang [tMin, tMax] + 4 iterasi binary search (bisection)
-            // menemukan permukaan siluet occluder dengan akurasi sub-piksel (< 0.5 px) -> 0 garis kontur & 0 zebra!
-            float hitLo = tMin;
-            float hitHi = tMin;
-            float hitFound = 0.0;
-            float prevS = tMin;
-            for (int i = 0; i < 16; ++i) {
-                float frac = (float(i) + 0.5) / 16.0;
-                float s = mix(tMin, tMax, frac);
-                if (hitFound < 0.5) {
-                    float a = sampleSpriteScreenAlpha(evalCoord - rayDir * s, bMin, bSize, flipX);
-                    if (a > 0.40) {
-                        hitLo = prevS;
-                        hitHi = s;
-                        hitFound = 1.0;
-                    }
-                }
-                prevS = s;
-            }
-
-            // Haluskan posisi tembusan siluet hingga akurasi sub-piksel dengan 4 langkah bisection.
-            if (hitFound > 0.5) {
-                for (int b = 0; b < 4; ++b) {
-                    float midS = 0.5 * (hitLo + hitHi);
-                    float midA = sampleSpriteScreenAlpha(evalCoord - rayDir * midS, bMin, bSize, flipX);
-                    if (midA > 0.40) {
-                        hitHi = midS;
-                    } else {
-                        hitLo = midS;
-                    }
-                }
-            }
-
-            // Tolak sisi yang menghadap cahaya: piksel hanya boleh menerima bayangan di hilir (+rayDir).
-            float2 bCenter = bMin + bSize * 0.5;
-            float sApproach = clamp(dot(evalCoord - bCenter, rayDir), tMin, tMax);
-            if (hitFound < 0.5 && sApproach <= 2.5) {
-                return half4(0.0);
-            }
-
-            float exactS = hitFound > 0.5 ? hitHi : sApproach;
-            float rawBlur = clamp(exactS * (0.036 + softness * 0.110) + 2.2, 2.2, 26.0);
-            float blurR = groundDepth > 0.0 ? max(rawBlur, 5.5) : rawBlur;
-            float2 perp = float2(-rayDir.y, rayDir.x);
-
-            // Evaluasi kernel penumbra Gaussian tegak-lurus 5-tap tepat 3 px DI DALAM siluet padat
-            // (menjamin inti umbra mulus 100%, tepi penumbra lembut, & kilau 1px mengambang tersaring habis!).
-            float sampleS = hitFound > 0.5 ? min(exactS + 3.0, tMax) : sApproach;
-            float2 qHit = evalCoord - rayDir * sampleS;
-            float p0 = sampleSpriteScreenAlpha(qHit, bMin, bSize, flipX);
-            float p1 = sampleSpriteScreenAlpha(qHit + perp * (blurR * 0.45), bMin, bSize, flipX);
-            float p2 = sampleSpriteScreenAlpha(qHit - perp * (blurR * 0.45), bMin, bSize, flipX);
-            float p3 = sampleSpriteScreenAlpha(qHit + perp * blurR, bMin, bSize, flipX);
-            float p4 = sampleSpriteScreenAlpha(qHit - perp * blurR, bMin, bSize, flipX);
-            float penumbraRaw = p0 * 0.30 + (p1 + p2) * 0.22 + (p3 + p4) * 0.13;
-
-            // Bila sinar luar tipis di zona penumbra tidak kena pusat, uji juga posisi 1/3 slab untuk tepi kanopi.
-            if (hitFound < 0.5 && penumbraRaw < 0.18) {
-                float sAlt = mix(tMin, tMax, 0.30);
-                if (sAlt > 2.5) {
-                    float altBlur = clamp(sAlt * (0.030 + softness * 0.100) + 1.2, 1.2, 24.0);
-                    float2 qAlt = evalCoord - rayDir * sAlt;
-                    float a0 = sampleSpriteScreenAlpha(qAlt, bMin, bSize, flipX);
-                    float a1 = sampleSpriteScreenAlpha(qAlt + perp * (altBlur * 0.45), bMin, bSize, flipX);
-                    float a2 = sampleSpriteScreenAlpha(qAlt - perp * (altBlur * 0.45), bMin, bSize, flipX);
-                    float a3 = sampleSpriteScreenAlpha(qAlt + perp * altBlur, bMin, bSize, flipX);
-                    float a4 = sampleSpriteScreenAlpha(qAlt - perp * altBlur, bMin, bSize, flipX);
-                    float altPen = a0 * 0.30 + (a1 + a2) * 0.22 + (a3 + a4) * 0.13;
-                    if (altPen > penumbraRaw) {
-                        penumbraRaw = altPen;
-                        exactS = sAlt;
-                    }
-                }
-            }
-
-            // Gate densitas halus: menyaring piksel kilau 1px di udara, menjaga siluet padat 100% utuh!
-            float occ = smoothstep(0.22, 0.72, penumbraRaw);
             if (occ <= 0.008) {
                 return half4(0.0);
             }
 
-            // Kurva fisika "gradasi titik gelap bayangan": umbra inti paling gelap tepat di belakang/bawah objek,
-            // lalu bergradasi mulus menjadi penumbra lembut sepanjang arah sinar cahaya hingga ke tanah.
-            float normDist = clamp(exactS / maxRayDist, 0.0, 1.0);
-            float coreDarkness = exp(-normDist * 2.15);
-            float safeNorm = max(normDist, 0.0001);
-            float midBodyGrad = mix(1.0, 0.26, pow(safeNorm, 0.72));
-            float distGrad = clamp(midBodyGrad * 0.66 + coreDarkness * 0.44, 0.0, 1.12);
-
-            float surfaceWeight;
-            if (groundDepth > 0.0) {
-                float stripT = clamp(groundDepth / groundStripH, 0.0, 1.0);
-                float groundFade = 1.0 - smoothstep(0.18, 1.0, stripT);
-                surfaceWeight = 1.16 * groundFade;
-            } else {
-                float heightFrac = clamp((groundY - fragCoord.y) / max(bSize.y, 16.0), 0.0, 1.0);
-                float groundApproach = mix(1.0, 0.84, heightFrac);
-                surfaceWeight = 0.90 * groundApproach * (1.0 - smoothstep(0.78, 1.0, normDist));
-            }
-
-            float outA = clamp(occ * distGrad * surfaceWeight * pointFalloff * baseAlpha, 0.0, 0.82);
+            float heightDecay = mix(1.0, 0.62, heightFrac);
+            float outA = clamp(occ * wallMask * heightDecay * baseAlpha, 0.0, 0.82);
             if (outA <= 0.004) {
                 return half4(0.0);
             }
-            return half4(iShadowTint * outA, outA);
-        }
-    """
-
-    /**
-     * Pass 19 (ULTRA/EXTREME/MAX, API 33+): Volume Bayangan Analitik Berbasis Sinar 2D (*Volumetric Box Shadow AGSL*).
-     * Nol tekstur (100% analitik cepat) untuk struktur solid (Platform Bilik Melayang, Blok Dirt Lock, Pintu Gerbang,
-     * Snowman, Semak, Tiang Obor) menggunakan fisika sinar arah & titik cahaya obor yang identik dengan Pass 18.
-     */
-    const val VOLUMETRIC_BOX_SHADOW_AGSL: String = """
-        uniform float4 iBoxRect;
-        uniform float2 iLightVec;
-        uniform float4 iLightMode;
-        uniform float4 iShadowStyle;
-        uniform float3 iShadowTint;
-
-        half4 main(float2 fragCoord) {
-            float isPoint = iLightMode.x;
-            float maxRayDist = max(iLightMode.y, 8.0);
-            float groundY = iLightMode.z;
-            float isRounded = iLightMode.w;
-
-            float baseAlpha = iShadowStyle.x;
-            float softness = clamp(iShadowStyle.y, 0.14, 0.95);
-            float excludeSelf = iShadowStyle.z;
-            float lightRadius = max(iShadowStyle.w, 16.0);
-
-            float2 bMin = iBoxRect.xy;
-            float2 bMax = iBoxRect.zw;
-            float2 bSize = max(bMax - bMin, float2(2.0, 2.0));
-            float2 bCenter = (bMin + bMax) * 0.5;
-            float2 bHalf = bSize * 0.5;
-            float groundStripH = clamp(bSize.y * 0.16, 6.0, 16.0);
-
-            float groundDepth = fragCoord.y - groundY;
-            if (groundDepth > groundStripH || baseAlpha <= 0.004) {
-                return half4(0.0);
-            }
-
-            float2 evalCoord = groundDepth > 0.0 ? float2(fragCoord.x, groundY - 0.5) : fragCoord;
-
-            if (excludeSelf > 0.5 && groundDepth <= 0.0 &&
-                evalCoord.x >= bMin.x && evalCoord.x <= bMax.x &&
-                evalCoord.y >= bMin.y && evalCoord.y <= bMax.y) {
-                return half4(0.0);
-            }
-
-            float2 rayDir;
-            float pointFalloff = 1.0;
-            float distLimit = maxRayDist;
-
-            if (isPoint > 0.5) {
-                float2 fromLight = evalCoord - iLightVec;
-                float dLight = length(fromLight);
-                if (dLight < 2.0 || dLight > lightRadius) {
-                    return half4(0.0);
-                }
-                rayDir = fromLight / dLight;
-                float normLD = clamp(dLight / lightRadius, 0.0, 1.0);
-                pointFalloff = 1.0 - smoothstep(0.42, 1.0, normLD);
-                distLimit = min(maxRayDist, dLight - 1.5);
-                if (distLimit <= 0.5) {
-                    return half4(0.0);
-                }
-            } else {
-                float lLen = max(length(iLightVec), 0.0001);
-                rayDir = iLightVec / lLen;
-            }
-
-            // Proyeksi posisi piksel ke kerangka lokal sejajar sinar (along >= 0 berarti di belakang occluder).
-            float2 rel = evalCoord - bCenter;
-            float along = dot(rel, rayDir);
-            float2 perp = float2(-rayDir.y, rayDir.x);
-            float across = abs(dot(rel, perp));
-
-            // Proyeksi setengah lebar & setengah panjang kotak occluder terhadap sumbu sinar.
-            float projHalfAlong = abs(rayDir.x) * bHalf.x + abs(rayDir.y) * bHalf.y;
-            float projHalfAcross = abs(perp.x) * bHalf.x + abs(perp.y) * bHalf.y;
-            if (isRounded > 0.5) {
-                projHalfAcross *= 0.88;
-                projHalfAlong *= 0.88;
-            }
-
-            // Piksel di sisi menghadap sumber cahaya (di depan occluder) tidak boleh menerima bayangan.
-            float distPastCenter = along + projHalfAlong * 0.25;
-            if (distPastCenter <= 0.0 || along > distLimit + projHalfAlong) {
-                return half4(0.0);
-            }
-
-            float hitS = max(along - projHalfAlong * 0.65, 0.0);
-            float blurR = clamp(hitS * (0.032 + softness * 0.115) + 1.8, 1.8, 28.0);
-            float edgeDist = across - projHalfAcross;
-            float penumbraOcc = 1.0 - smoothstep(-blurR * 0.42, blurR, edgeDist);
-            float entryMask = smoothstep(0.0, max(projHalfAlong * 0.65, 3.0), distPastCenter);
-            float occ = penumbraOcc * entryMask;
-            if (occ <= 0.008) {
-                return half4(0.0);
-            }
-
-            float normDist = clamp(hitS / maxRayDist, 0.0, 1.0);
-            float coreDarkness = exp(-normDist * 2.15);
-            float safeNorm = max(normDist, 0.0001);
-            float midBodyGrad = mix(1.0, 0.26, pow(safeNorm, 0.72));
-            float distGrad = clamp(midBodyGrad * 0.66 + coreDarkness * 0.44, 0.0, 1.12);
-
-            float surfaceWeight;
-            if (groundDepth > 0.0) {
-                float stripT = clamp(groundDepth / groundStripH, 0.0, 1.0);
-                float groundFade = 1.0 - smoothstep(0.18, 1.0, stripT);
-                surfaceWeight = 1.16 * groundFade;
-            } else {
-                float heightFrac = clamp((groundY - fragCoord.y) / max(bSize.y * 2.5, 24.0), 0.0, 1.0);
-                float groundApproach = mix(1.0, 0.84, heightFrac);
-                surfaceWeight = 0.88 * groundApproach * (1.0 - smoothstep(0.78, 1.0, normDist));
-            }
-
-            float outA = clamp(occ * distGrad * surfaceWeight * pointFalloff * baseAlpha, 0.0, 0.80);
-            if (outA <= 0.004) {
-                return half4(0.0);
-            }
-            return half4(iShadowTint * outA, outA);
+            return half4(iAmbientRgb * outA, outA);
         }
     """
 

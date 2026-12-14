@@ -174,6 +174,12 @@ object DirectionalShadowMath {
     private const val MIN_ELEVATION_FOR_SLOPE = 0.28f
     private const val CLEARANCE_FADE_HEIGHT = 148f
 
+    /** Konstanta jenis penerima dinding vertikal (*vertical wall receiver*) untuk bayangan siluet fisik. */
+    const val WALL_RECEIVER_NONE = 0
+    const val WALL_RECEIVER_SHELTER = 1
+    const val WALL_RECEIVER_HELL_BRICK = 2
+    const val WALL_RECEIVER_YGGDRASIL_TRUNK = 3
+
     /** Kemiringan cahaya zona Surga (sinar suci dari kanan atas → bayangan selalu ke KIRI). */
     const val HEAVEN_SUNBEAM_SLOPE_X = -0.82f
 
@@ -841,8 +847,8 @@ object DirectionalShadowMath {
     /**
      * Menemukan batas horizontal `[outBounds[0] = leftWorldX, outBounds[1] = rightWorldX]` dari platform
      * bilik melayang apabila [receiverGroundY] berada di atas permukaan lantai utama.
-     * Mengembalikan `true` jika bayangan mendarat pada platform melayang (sehingga wajib di-clip agar
-     * bayangan tidak pernah menjulur keluar ke udara kosong di tepi platform).
+     * Menggunakan geometri 7-ubin asli (`platformStartX = bayLeft + 1` → `doorX - 48f` hingga `doorX + 176f`).
+     * Mengembalikan `true` jika bayangan mendarat pada platform melayang.
      */
     fun findFloatingPlatformBounds(
         world: RealmWorld,
@@ -852,17 +858,124 @@ object DirectionalShadowMath {
     ): Boolean {
         val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
         if (receiverGroundY >= surfaceY - 12f) return false
-        val halfW = RealmLayout.BOOTH_FLOOR_WIDTH_TILES * RealmLayout.TILE_SIZE * 0.5f
         for (i in world.booths.indices) {
             val booth = world.booths[i]
-            if (abs(booth.y - receiverGroundY) <= 4f && abs(worldX - booth.x) <= halfW + 10f) {
-                outBounds[0] = booth.x - halfW
-                outBounds[1] = booth.x + halfW
+            val platformLeft = booth.doorX - 48f
+            val platformRight = booth.doorX + 176f
+            if (abs(booth.y - receiverGroundY) <= 4f && worldX in (platformLeft - 10f)..(platformRight + 10f)) {
+                outBounds[0] = platformLeft
+                outBounds[1] = platformRight
                 return true
             }
         }
         return false
     }
+
+    /**
+     * Menentukan apakah di belakang `(worldX, feetWorldY)` terdapat dinding vertikal fisik nyata
+     * yang berhak menerima bayangan siluet (*wall cast shadow*):
+     * - [WALL_RECEIVER_SHELTER]: dinding papan kayu interior Gubuk Sarang NPC.
+     * - [WALL_RECEIVER_HELL_BRICK]: dinding bata kastil (`TileType.BG_WALL`) di belakang bilik Neraka.
+     * - [WALL_RECEIVER_YGGDRASIL_TRUNK]: batang utama Pohon Dunia Yggdrasil.
+     * - [WALL_RECEIVER_NONE]: ruang terbuka/langit (dilarang menggambar bayangan dinding agar tak mengambang di udara!).
+     *
+     * Mengisi `[left, top, right, bottom]` dalam koordinat dunia ke [outWallRect] tanpa alokasi memori.
+     */
+    fun findVerticalWallReceiver(
+        world: RealmWorld,
+        worldX: Float,
+        feetWorldY: Float,
+        outWallRect: FloatArray
+    ): Int {
+        // 1. Dinding interior Gubuk Kayu Sarang NPC.
+        val shelter = world.nestShelter
+        if (shelter.isInsideShelter(worldX, feetWorldY - 8f)) {
+            outWallRect[0] = shelter.leftWallX + 4f
+            outWallRect[1] = shelter.roofEavesY
+            outWallRect[2] = shelter.rightWallX - 4f
+            outWallRect[3] = shelter.floorY
+            return WALL_RECEIVER_SHELTER
+        }
+
+        // 2. Dinding bata belakang bilik zona Neraka (5 ubin lebar × 3 ubin tinggi).
+        for (i in world.booths.indices) {
+            val booth = world.booths[i]
+            if (booth.zone != WorldZone.HELL) continue
+            val left = booth.doorX - 16f
+            val right = booth.doorX + 144f
+            val top = booth.y - 96f
+            val bottom = booth.y
+            if (worldX in (left - 12f)..(right + 12f) && feetWorldY in (top + 12f)..(bottom + 8f)) {
+                outWallRect[0] = left
+                outWallRect[1] = top
+                outWallRect[2] = right
+                outWallRect[3] = bottom
+                return WALL_RECEIVER_HELL_BRICK
+            }
+        }
+
+        // 3. Batang Pohon Dunia Yggdrasil (hanya selebar batang, tidak keluar ke udara kosong di kanan/kiri).
+        if (abs(worldX - world.yggdrasilX) <= 44f && feetWorldY >= world.yggdrasilY - 24f) {
+            outWallRect[0] = world.yggdrasilX - 38f
+            outWallRect[1] = world.yggdrasilY - 122f
+            outWallRect[2] = world.yggdrasilX + 38f
+            outWallRect[3] = world.yggdrasilY
+            return WALL_RECEIVER_YGGDRASIL_TRUNK
+        }
+
+        return WALL_RECEIVER_NONE
+    }
+
+    /**
+     * Menghasilkan warna target ambient untuk `BlendMode.Multiply` (`outRgb = [r, g, b]`) agar bayangan
+     * memperkaya warna lantai/dinding dengan nuansa sejuk alami (bukan abu-abu keruh) sesuai gaya HD-2D.
+     */
+    fun resolveMultiplyAmbientTint(
+        zone: WorldZone,
+        sunElev: Float,
+        isWinterSnow: Boolean,
+        outRgb: FloatArray
+    ) {
+        when {
+            isWinterSnow && zone == WorldZone.EARTH -> {
+                outRgb[0] = 0.30f
+                outRgb[1] = 0.44f
+                outRgb[2] = 0.72f
+            }
+            zone == WorldZone.HELL -> {
+                outRgb[0] = 0.42f
+                outRgb[1] = 0.14f
+                outRgb[2] = 0.24f
+            }
+            zone == WorldZone.HEAVEN -> {
+                outRgb[0] = 0.34f
+                outRgb[1] = 0.46f
+                outRgb[2] = 0.74f
+            }
+            sunElev <= 0.04f -> {
+                outRgb[0] = 0.22f
+                outRgb[1] = 0.28f
+                outRgb[2] = 0.52f
+            }
+            sunElev <= 0.24f -> {
+                outRgb[0] = 0.34f
+                outRgb[1] = 0.24f
+                outRgb[2] = 0.46f
+            }
+            else -> {
+                outRgb[0] = 0.26f
+                outRgb[1] = 0.34f
+                outRgb[2] = 0.56f
+            }
+        }
+    }
+
+    /**
+     * Mengembalikan skala pemendekan panjang bayangan saat hujan/mendung (`0.45f..1.0f`)
+     * karena cahaya langit tersebar difus dan tidak memancarkan bayangan tajam sangat panjang.
+     */
+    fun computeRainShadowLengthScale(rainIntensity: Float): Float =
+        (1f - rainIntensity.coerceIn(0f, 1f) * 0.48f).coerceIn(0.45f, 1f)
 
     /**
      * Menghitung faktor oklusi naungan atas (`0f` = cahaya langsung penuh, hingga `0.72f` = teduh pekat)
