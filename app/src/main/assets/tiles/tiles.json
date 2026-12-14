@@ -137,6 +137,11 @@
       "collision": "NONE",
       "alpha": true
     },
+    "torch_unlit": {
+      "index": 77,
+      "collision": "NONE",
+      "alpha": true
+    },
     "holy_lantern": {
       "frames": [
         71,

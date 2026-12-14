@@ -2077,7 +2077,7 @@ impl YggApp {
             let day_seconds = local_day_seconds();
             let schedule_phase = crate::world::schedule_phase_for(day_seconds);
             render::draw_background(&painter, &view, &self.world, assets, day_seconds, t);
-            render::draw_tiles(&painter, &view, &self.world, assets, t);
+            render::draw_tiles(&painter, &view, &self.world, assets, day_seconds, t);
 
             let w = &self.world;
             render::draw_prop(

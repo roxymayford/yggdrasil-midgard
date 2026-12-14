@@ -112,17 +112,26 @@ class ParallaxBackgroundMathTest {
         assertEquals(0.45f, CelestialOrbitMath.earthNightFactor(0f), 1e-5f)
 
         assertEquals(1f, CelestialOrbitMath.earthNightFactor(-1f), 1e-5f)
-        assertEquals(0.80f, CelestialOrbitMath.earthNightTintAlpha(-1f), 1e-5f)
-        assertEquals(0.50f, CelestialOrbitMath.earthWorldDarknessAlpha(-1f), 1e-5f)
+        assertEquals(0.88f, CelestialOrbitMath.earthNightTintAlpha(-1f), 1e-5f)
+        assertEquals(0.64f, CelestialOrbitMath.earthWorldDarknessAlpha(-1f), 1e-5f)
+        assertEquals(0.74f, CelestialOrbitMath.earthWorldDarknessAlpha(-1f, isUltraOrHigher = true), 1e-5f)
+        assertTrue(
+            CelestialOrbitMath.earthWorldDarknessAlpha(-1f, isUltraOrHigher = true) >
+                CelestialOrbitMath.earthWorldDarknessAlpha(-1f, isUltraOrHigher = false)
+        )
         assertEquals(0f, CelestialOrbitMath.earthTwilightTintAlpha(-1f), 1e-5f)
     }
 
     @Test
-    fun `torchLightIntensity strengthens on earth at dusk and night`() {
+    fun `torchLightIntensity is off in bright daytime and strengthens on earth when lit at dusk and night`() {
         val dayEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, 1f)
-        val duskEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, 0f)
-        val nightEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, -1f)
-        assertEquals(0.14f, dayEarth, 1e-5f)
+        val unlitNightEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, -1f, isLit = false)
+        val litEveningEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, 0.25f, isLit = true)
+        val duskEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, 0f, isLit = true)
+        val nightEarth = CelestialOrbitMath.torchLightIntensity(WorldZone.EARTH, -1f, isLit = true)
+        assertEquals(0f, dayEarth, 1e-5f)
+        assertEquals(0f, unlitNightEarth, 1e-5f)
+        assertTrue(litEveningEarth >= 0.55f)
         assertTrue(duskEarth > dayEarth && duskEarth < nightEarth)
         assertEquals(1.0f, nightEarth, 1e-5f)
         assertEquals(0.58f, CelestialOrbitMath.torchLightIntensity(WorldZone.HELL, 1f), 1e-5f)

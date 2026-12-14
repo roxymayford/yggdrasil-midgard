@@ -46,7 +46,7 @@ data class SettingsHubUiState(
     val effectiveHdShaderLevel: HdShaderLevel = HdShaderLevel.DEFAULT,
     val powerDowngradeReason: PowerDowngradeReason? = null,
     val activeSeason: WorldSeason = WorldSeason.DEFAULT,
-    val seasonRemainingDays: Int = 7,
+    val seasonRemainingDays: Int = WorldSeasonCalendar.SEASON_DURATION_DAYS,
     val hapticsEnabled: Boolean = true,
     val sfxEnabled: Boolean = true,
     val sfxVolumePercent: Int = RoxSoundController.DEFAULT_VOLUME_PERCENT,

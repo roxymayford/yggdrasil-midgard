@@ -60,6 +60,7 @@ class HdFrameContext {
     var yggdrasilScreenY: Float = 0f
 
     var currentZone: WorldZone = WorldZone.EARTH
+    var torchLitStates: BooleanArray? = null
     var features: HdShaderFeatureFlags = HdShaderFeatureResolver.resolve(
         requestedLevel = HdShaderLevel.OFF,
         effectiveLevel = HdShaderLevel.OFF,
@@ -130,7 +131,8 @@ class HdFrameContext {
         yggdrasilScreenX: Float,
         yggdrasilScreenY: Float,
         currentZone: WorldZone,
-        features: HdShaderFeatureFlags
+        features: HdShaderFeatureFlags,
+        torchLitStates: BooleanArray? = null
     ) {
         this.viewportW = viewportW
         this.viewportH = viewportH
@@ -164,6 +166,7 @@ class HdFrameContext {
         this.yggdrasilScreenX = yggdrasilScreenX
         this.yggdrasilScreenY = yggdrasilScreenY
         this.currentZone = currentZone
+        this.torchLitStates = torchLitStates
         this.features = features
         this.bloomCount = 0
         this.rimTargetCount = 0
@@ -219,6 +222,12 @@ class HdFrameContext {
         rimTargetCount = idx + 1
     }
 
+    /** Bernilai `true` bila obor indeks [index] sedang menyala (atau bila tidak ada mask jadwal). */
+    fun isTorchLit(index: Int): Boolean {
+        val states = torchLitStates ?: return true
+        return index !in states.indices || states[index]
+    }
+
     private fun computeColorGradeParameters() {
         val isUltraOrHigher = features.effectiveLevel.isUltraOrHigher
         val baseVignette = if (isUltraOrHigher) 0.22f else 0.16f
@@ -244,24 +253,28 @@ class HdFrameContext {
                 val night = nightFactor.coerceIn(0f, 1f)
                 val day = (1f - maxOf(night, maxOf(dawn, sunset))).coerceIn(0f, 1f)
 
-                // Subuh (rose-gold), Siang (hangat jernih), Sore (amber-oranye), Malam (indigo sejuk).
-                val r = day * 0.98f + dawn * 1.00f + sunset * 1.00f + night * 0.18f
-                val g = day * 0.95f + dawn * 0.64f + sunset * 0.50f + night * 0.26f
-                val b = day * 0.86f + dawn * 0.60f + sunset * 0.24f + night * 0.66f
+                // Subuh (rose-gold), Siang (hangat jernih), Sore (amber-oranye), Malam (indigo gelap pekat).
+                val r = day * 0.98f + dawn * 1.00f + sunset * 1.00f + night * 0.02f
+                val g = day * 0.95f + dawn * 0.64f + sunset * 0.50f + night * 0.04f
+                val b = day * 0.86f + dawn * 0.60f + sunset * 0.24f + night * 0.12f
                 val weightSum = (day + dawn + sunset + night).coerceAtLeast(0.001f)
                 gradeR = (r / weightSum).coerceIn(0f, 1f)
                 gradeG = (g / weightSum).coerceIn(0f, 1f)
                 gradeB = (b / weightSum).coerceIn(0f, 1f)
 
-                val dramaticBoost = maxOf(dawn * 0.16f, maxOf(sunset * 0.19f, night * 0.15f))
-                val baseDayTint = 0.05f
-                gradeAlpha = (baseDayTint + dramaticBoost) * (if (isUltraOrHigher) 1.15f else 0.92f)
-                vignetteStrength = baseVignette + night * 0.07f + sunset * 0.03f
+                val nightBoost = night * (if (isUltraOrHigher) 0.29f else 0.19f)
+                val dramaticBoost = maxOf(dawn * 0.16f, maxOf(sunset * 0.19f, nightBoost))
+                val baseDayTint = 0.05f * (1f - night * 0.7f)
+                val maxGradeAlpha = if (night > 0.25f && isUltraOrHigher) 0.36f else 0.24f
+                gradeAlpha = ((baseDayTint + dramaticBoost) * (if (isUltraOrHigher) 1.15f else 0.92f))
+                    .coerceIn(0f, maxGradeAlpha)
+                vignetteStrength = baseVignette + night * (if (isUltraOrHigher) 0.16f else 0.10f) + sunset * 0.03f
             }
         }
-        // Clamp aman agar pixel art dan HUD tetap tajam terbaca.
-        gradeAlpha = gradeAlpha.coerceIn(0f, 0.24f)
-        vignetteStrength = vignetteStrength.coerceIn(0.08f, 0.30f)
+        // Clamp aman agar pixel art dan HUD tetap tajam terbaca sekaligus malam Ultra..Max terasa gelap.
+        val globalMaxGrade = if (currentZone == WorldZone.EARTH && nightFactor > 0.25f) 0.36f else 0.24f
+        gradeAlpha = gradeAlpha.coerceIn(0f, globalMaxGrade)
+        vignetteStrength = vignetteStrength.coerceIn(0.08f, 0.40f)
     }
 
     /** Menghitung vektor arah cahaya ternormalisasi dari sumber terdekat ke karakter untuk rim-light. */
@@ -298,7 +311,7 @@ class HdFrameContext {
                     sunsetFactor > 0.05f -> 0.26f + sunsetFactor * 0.28f
                     dawnFactor > 0.05f -> 0.22f + dawnFactor * 0.24f
                     sunElev > 0.05f -> 0.16f + (1f - abs(sunElev - 0.55f)).coerceIn(0f, 1f) * 0.14f
-                    else -> 0.14f * nightFactor
+                    else -> 0.07f * nightFactor
                 }
                 (sunStrength * scale).coerceIn(0f, 0.52f)
             }

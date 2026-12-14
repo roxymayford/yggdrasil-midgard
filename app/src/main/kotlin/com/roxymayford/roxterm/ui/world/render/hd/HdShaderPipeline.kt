@@ -108,7 +108,10 @@ class HdShaderPipeline(
         isLakeFrozen: Boolean = false,
         isHoldingDefaultSwords: Boolean = true,
         weatherRainIntensity: Float = 0f,
-        weatherDawnFogIntensity: Float = 0f
+        weatherDawnFogIntensity: Float = 0f,
+        torchLitStates: BooleanArray? = null,
+        butlerWorldX: Float = world.butlerX,
+        butlerWorldY: Float = world.butlerY
     ): Boolean {
         val features = HdShaderFeatureResolver.resolve(
             requestedLevel = requestedLevel,
@@ -126,7 +129,7 @@ class HdShaderPipeline(
         val sunElev = sin(sunAngle.toDouble()).toFloat()
         val dawnFactor = CelestialOrbitMath.earthDawnFactor(sunAngle)
         val sunsetFactor = CelestialOrbitMath.earthSunsetFactor(sunAngle)
-        val nightFactor = CelestialOrbitMath.earthWorldDarknessAlpha(sunElev).coerceIn(0f, 1f)
+        val nightFactor = CelestialOrbitMath.earthNightFactor(sunElev).coerceIn(0f, 1f)
 
         val zoneBounds = world.zoneBounds
         val hellSeamScreenX = (zoneBounds.hellEndWorldX - cameraOriginX) * worldScale
@@ -180,7 +183,8 @@ class HdShaderPipeline(
             yggdrasilScreenX = yggScreenX,
             yggdrasilScreenY = yggScreenY,
             currentZone = currentZone,
-            features = features
+            features = features,
+            torchLitStates = torchLitStates
         )
 
         if (features.selectiveBloom) {
@@ -210,8 +214,8 @@ class HdShaderPipeline(
                 playerWorldX = playerWorldX,
                 playerWorldY = playerWorldY,
                 agentNodes = agentNodes,
-                butlerWorldX = world.butlerX,
-                butlerWorldY = world.butlerY,
+                butlerWorldX = butlerWorldX,
+                butlerWorldY = butlerWorldY,
                 erebusWorldX = world.erebusX,
                 erebusWorldY = world.erebusY,
                 hearthWorldX = if (isSnowstormActive) world.hearthBotX else Float.NaN,
@@ -317,7 +321,12 @@ class HdShaderPipeline(
         snowmen: List<SnowmanEntity>,
         isSnowstormActive: Boolean,
         isWinterSnow: Boolean,
-        elapsedMs: Long
+        elapsedMs: Long,
+        butlerWorldX: Float = world.butlerX,
+        butlerWorldY: Float = world.butlerY,
+        butlerFacingRight: Boolean = playerPose.x >= world.butlerX,
+        butlerAnimName: String = "idle",
+        butlerAnimElapsedMs: Long = elapsedMs
     ) {
         if (!frameContext.features.dynamicCastShadows) return
         directionalShadowRenderer.drawCharacterAndEntityShadows(
@@ -332,7 +341,12 @@ class HdShaderPipeline(
             snowmen = snowmen,
             isSnowstormActive = isSnowstormActive,
             isWinterSnow = isWinterSnow,
-            elapsedMs = elapsedMs
+            elapsedMs = elapsedMs,
+            butlerWorldX = butlerWorldX,
+            butlerWorldY = butlerWorldY,
+            butlerFacingRight = butlerFacingRight,
+            butlerAnimName = butlerAnimName,
+            butlerAnimElapsedMs = butlerAnimElapsedMs
         )
     }
 
@@ -587,11 +601,12 @@ class HdShaderPipeline(
             HdShaderLevel.OFF -> 0.90f
         }
 
-        // 1. Obor & lentera (halo bloom luar halus, ikut meredup bila tertutup badan pemain).
+        // 1. Obor & lentera (halo bloom luar halus, hanya untuk obor yang menyala & ikut meredup bila tertutup badan pemain).
         val torches = world.torches
         for (i in torches.indices) {
             val torch = torches[i]
-            val baseIntensity = CelestialOrbitMath.torchLightIntensity(torch.zone, sunElev)
+            val isLit = ctx.isTorchLit(i)
+            val baseIntensity = CelestialOrbitMath.torchLightIntensity(torch.zone, sunElev, isLit = isLit)
             if (baseIntensity <= 0.08f) continue
             val cover = TorchLightMath.playerOcclusionCover(
                 torchFlameX = torch.x,
@@ -696,15 +711,16 @@ class HdShaderPipeline(
             )
         }
 
-        // 4b. Kilau pantulan air atau kristal es lembut di permukaan Danau Bumi.
+        // 4b. Kilau pantulan air atau kristal es lembut di permukaan Danau Bumi (redup saat malam agar malam tetap gelap).
         if (world.lakeWidthTiles > 0) {
             val lakeMidSx = ((world.lakeLeftWorldX + world.lakeRightWorldX) * 0.5f - camX) * scale
             val lakeSurfSy = (world.lakeSurfaceWorldY + 6f - camY) * scale
+            val nightDim = (1f - ctx.nightFactor * 0.72f).coerceIn(0.25f, 1f)
             ctx.addBloomEmitter(
                 screenX = lakeMidSx,
                 screenY = lakeSurfSy,
                 radiusPx = 64f * scale,
-                alpha = (if (isLakeFrozen) 0.16f else 0.14f) * bloomBoost,
+                alpha = (if (isLakeFrozen) 0.16f else 0.14f) * bloomBoost * nightDim,
                 kind = if (isLakeFrozen) HdBloomKind.EYE_GLINT else HdBloomKind.PORTAL_ARCANA
             )
         }
@@ -818,11 +834,13 @@ class HdShaderPipeline(
         val rx = radiusWorldX * scale
         val ry = radiusWorldY * scale
 
-        // Cari obor terdekat dalam radius 220px dunia; jika tidak ada, gunakan arah Matahari/Bulan.
+        // Cari obor MENYALA terdekat dalam radius 220px dunia; jika tidak ada, gunakan arah Matahari/Bulan.
         var nearestTorch: TorchAnchor? = null
         var bestDistSq = 220f * 220f
         for (i in torches.indices) {
             val t = torches[i]
+            if (!ctx.isTorchLit(i)) continue
+            if (CelestialOrbitMath.torchLightIntensity(t.zone, ctx.sunElev, isLit = true) <= 0.08f) continue
             val dx = t.x - worldX
             val dy = (t.y - 10f) - worldY
             val dSq = dx * dx + dy * dy
@@ -870,10 +888,10 @@ class HdShaderPipeline(
                     baseIntensity = 0.32f
                 }
                 useMoon -> {
-                    rimR = 0.64f
-                    rimG = 0.78f
-                    rimB = 1.00f
-                    baseIntensity = 0.28f
+                    rimR = 0.42f
+                    rimG = 0.56f
+                    rimB = 0.84f
+                    baseIntensity = 0.16f
                 }
                 ctx.sunsetFactor > 0.12f -> {
                     rimR = 1.00f

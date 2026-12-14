@@ -529,6 +529,44 @@ class ParticlePool(
         }
     }
 
+    /** Memancarkan percikan api kecil dari ujung tongkat pemantik Ratatoskr saat bertugas sore hari. */
+    fun emitTorchIgniterSpark(originX: Float, originY: Float) {
+        for (i in 0 until 2) {
+            spawn(
+                particleKind = KIND_TORCH_FLAME,
+                startX = originX + nextSignedFloat() * 2.5f,
+                startY = originY + nextSignedFloat() * 2f,
+                velocityX = nextSignedFloat() * 8f,
+                velocityY = -12f - nextUnitFloat() * 14f,
+                lifetimeMs = 260f + nextUnitFloat() * 180f,
+                pixelSize = if (i == 0) 2f else 1f,
+                argb = if (i == 0) 0xFFFFF394.toInt() else 0xFFFF6A1A.toInt()
+            )
+        }
+    }
+
+    /** Memancarkan kobaran percikan hangat saat Ratatoskr berhasil menyalakan sebuah obor Bumi. */
+    fun emitTorchIgniteBurst(originX: Float, originY: Float) {
+        for (i in 0 until 12) {
+            val spreadX = (i - 5.5f) * 3.2f
+            val argb = when (i % 3) {
+                0 -> 0xFFFFF394.toInt()
+                1 -> 0xFFFFC82E.toInt()
+                else -> 0xFFFF6A1A.toInt()
+            }
+            spawn(
+                particleKind = if (i % 2 == 0) KIND_TORCH_FLAME else KIND_EMBER,
+                startX = originX + nextSignedFloat() * 4f,
+                startY = originY + nextSignedFloat() * 3f,
+                velocityX = spreadX + nextSignedFloat() * 5f,
+                velocityY = -16f - nextUnitFloat() * 24f,
+                lifetimeMs = 380f + nextUnitFloat() * 280f,
+                pixelSize = if (i % 3 == 0) 2f else 1.5f,
+                argb = argb
+            )
+        }
+    }
+
     /**
      * Memancarkan partikel ambien dunia *Seven Sins Realm* (obor Neraka, kilau lentera Surga,
      * percikan lava, bulu jatuh, kilau Excalibur, uap Sloth, koin Greed) tanpa alokasi objek.
@@ -550,7 +588,8 @@ class ParticlePool(
         lavaStartTileX: Int = 30,
         lavaWidthTiles: Int = RealmLayout.LAVA_PIT_WIDTH_TILES,
         lavaRow: Int = RealmLayout.GROUND_SURFACE_ROW,
-        emitSwordSparkles: Boolean = true
+        emitSwordSparkles: Boolean = true,
+        torchLitStates: BooleanArray? = null
     ) {
         ambientAccumMs += dtMs
         if (ambientAccumMs < AMBIENT_TICK_MS) return
@@ -560,50 +599,54 @@ class ParticlePool(
         }
 
         if (torches.isNotEmpty()) {
-            val torch = torches[nextPositiveInt() % torches.size]
-            if (torch.zone == WorldZone.HEAVEN) {
-                val holyColor = when (nextPositiveInt() % 3) {
-                    0 -> 0xFFFFF2CE.toInt()
-                    1 -> 0xFFFFF394.toInt()
-                    else -> 0xFFFFC82E.toInt()
-                }
-                spawn(
-                    particleKind = KIND_EXCALIBUR_SPARKLE,
-                    startX = torch.x + nextSignedFloat() * 4f,
-                    startY = torch.y - 4f,
-                    velocityX = nextSignedFloat() * 3f,
-                    velocityY = -8f - nextUnitFloat() * 10f,
-                    lifetimeMs = 520f + nextUnitFloat() * 380f,
-                    pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
-                    argb = holyColor
-                )
-            } else {
-                val flameColor = when (nextPositiveInt() % 3) {
-                    0 -> 0xFFFFF394.toInt()
-                    1 -> 0xFFFFC82E.toInt()
-                    else -> 0xFFFF6A1A.toInt()
-                }
-                spawn(
-                    particleKind = KIND_TORCH_FLAME,
-                    startX = torch.x + nextSignedFloat() * 2.5f,
-                    startY = torch.y - 2f,
-                    velocityX = nextSignedFloat() * 3.5f,
-                    velocityY = -14f - nextUnitFloat() * 14f,
-                    lifetimeMs = 420f + nextUnitFloat() * 320f,
-                    pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
-                    argb = flameColor
-                )
-                if (nextPositiveInt() % 3 == 0) {
+            val torchIdx = nextPositiveInt() % torches.size
+            val torch = torches[torchIdx]
+            val isLit = torchLitStates == null || torchIdx !in torchLitStates.indices || torchLitStates[torchIdx]
+            if (isLit) {
+                if (torch.zone == WorldZone.HEAVEN) {
+                    val holyColor = when (nextPositiveInt() % 3) {
+                        0 -> 0xFFFFF2CE.toInt()
+                        1 -> 0xFFFFF394.toInt()
+                        else -> 0xFFFFC82E.toInt()
+                    }
                     spawn(
-                        particleKind = KIND_EMBER,
+                        particleKind = KIND_EXCALIBUR_SPARKLE,
                         startX = torch.x + nextSignedFloat() * 4f,
                         startY = torch.y - 4f,
-                        velocityX = nextSignedFloat() * 6f,
-                        velocityY = -10f - nextUnitFloat() * 10f,
-                        lifetimeMs = 850f + nextUnitFloat() * 550f,
-                        pixelSize = 1f,
-                        argb = if (nextPositiveInt() % 2 == 0) 0xFFFF6A1A.toInt() else 0xFFE6253A.toInt()
+                        velocityX = nextSignedFloat() * 3f,
+                        velocityY = -8f - nextUnitFloat() * 10f,
+                        lifetimeMs = 520f + nextUnitFloat() * 380f,
+                        pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
+                        argb = holyColor
                     )
+                } else {
+                    val flameColor = when (nextPositiveInt() % 3) {
+                        0 -> 0xFFFFF394.toInt()
+                        1 -> 0xFFFFC82E.toInt()
+                        else -> 0xFFFF6A1A.toInt()
+                    }
+                    spawn(
+                        particleKind = KIND_TORCH_FLAME,
+                        startX = torch.x + nextSignedFloat() * 2.5f,
+                        startY = torch.y - 2f,
+                        velocityX = nextSignedFloat() * 3.5f,
+                        velocityY = -14f - nextUnitFloat() * 14f,
+                        lifetimeMs = 420f + nextUnitFloat() * 320f,
+                        pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
+                        argb = flameColor
+                    )
+                    if (nextPositiveInt() % 3 == 0) {
+                        spawn(
+                            particleKind = KIND_EMBER,
+                            startX = torch.x + nextSignedFloat() * 4f,
+                            startY = torch.y - 4f,
+                            velocityX = nextSignedFloat() * 6f,
+                            velocityY = -10f - nextUnitFloat() * 10f,
+                            lifetimeMs = 850f + nextUnitFloat() * 550f,
+                            pixelSize = 1f,
+                            argb = if (nextPositiveInt() % 2 == 0) 0xFFFF6A1A.toInt() else 0xFFE6253A.toInt()
+                        )
+                    }
                 }
             }
         }

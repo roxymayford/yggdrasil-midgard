@@ -63,28 +63,28 @@ class HdShaderLevelTest {
     }
 
     @Test
-    fun `WorldSeasonCalendar holds each season for 7 real-time days and never jumps on reopen`() {
+    fun `WorldSeasonCalendar holds each season for 2 real-time days and never jumps on reopen`() {
         val anchor = 1_700_000_000_000L
         val day = WorldSeasonCalendar.ONE_DAY_MS
 
-        // Hari 0..6 (termasuk tutup/buka HP berkali-kali): tetap Semi.
+        // Hari 0..1 (termasuk tutup/buka HP berkali-kali): tetap Semi.
         val day0 = WorldSeasonCalendar.resolveStatus(anchor + 10_000L, anchor, SeasonOverrideMode.AUTO)
         assertEquals(WorldSeason.SPRING, day0.activeSeason)
-        assertEquals(7, day0.remainingDays)
+        assertEquals(2, day0.remainingDays)
         assertTrue(day0.isAutoCalendar)
 
-        val day6Late = WorldSeasonCalendar.resolveStatus(anchor + 6 * day + 23 * 3_600_000L, anchor, SeasonOverrideMode.AUTO)
-        assertEquals(WorldSeason.SPRING, day6Late.activeSeason)
-        assertEquals(1, day6Late.remainingDays)
+        val day1Late = WorldSeasonCalendar.resolveStatus(anchor + day + 23 * 3_600_000L, anchor, SeasonOverrideMode.AUTO)
+        assertEquals(WorldSeason.SPRING, day1Late.activeSeason)
+        assertEquals(1, day1Late.remainingDays)
 
-        // Hari ke-7 -> Kemarau; hari ke-14 -> Gugur; hari ke-21 -> Salju; hari ke-28 -> kembali Semi.
-        assertEquals(WorldSeason.SUMMER, WorldSeasonCalendar.resolveStatus(anchor + 7 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
-        assertEquals(WorldSeason.AUTUMN, WorldSeasonCalendar.resolveStatus(anchor + 14 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
-        assertEquals(WorldSeason.WINTER, WorldSeasonCalendar.resolveStatus(anchor + 21 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
-        assertEquals(WorldSeason.SPRING, WorldSeasonCalendar.resolveStatus(anchor + 28 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
+        // Hari ke-2 -> Kemarau; hari ke-4 -> Gugur; hari ke-6 -> Salju; hari ke-8 -> kembali Semi.
+        assertEquals(WorldSeason.SUMMER, WorldSeasonCalendar.resolveStatus(anchor + 2 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
+        assertEquals(WorldSeason.AUTUMN, WorldSeasonCalendar.resolveStatus(anchor + 4 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
+        assertEquals(WorldSeason.WINTER, WorldSeasonCalendar.resolveStatus(anchor + 6 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
+        assertEquals(WorldSeason.SPRING, WorldSeasonCalendar.resolveStatus(anchor + 8 * day, anchor, SeasonOverrideMode.AUTO).activeSeason)
 
         // Override manual langsung mengunci musim pilihan.
-        val forcedSnow = WorldSeasonCalendar.resolveStatus(anchor + 2 * day, anchor, SeasonOverrideMode.WINTER)
+        val forcedSnow = WorldSeasonCalendar.resolveStatus(anchor + 1 * day, anchor, SeasonOverrideMode.WINTER)
         assertEquals(WorldSeason.WINTER, forcedSnow.activeSeason)
         assertFalse(forcedSnow.isAutoCalendar)
     }

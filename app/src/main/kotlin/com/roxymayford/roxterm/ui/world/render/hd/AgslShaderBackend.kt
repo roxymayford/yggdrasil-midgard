@@ -155,12 +155,12 @@ class AgslShaderBackend : HdRuntimeShaderBackend {
                 rimB = 0.72f
             }
             ctx.nightFactor > 0.20f -> {
-                earthR = 0.22f
-                earthG = 0.32f
-                earthB = 0.62f
-                rimR = 0.50f
-                rimG = 0.68f
-                rimB = 0.96f
+                earthR = 0.03f
+                earthG = 0.05f
+                earthB = 0.14f
+                rimR = 0.09f
+                rimG = 0.15f
+                rimB = 0.30f
             }
             else -> {
                 earthR = 0.74f
@@ -183,7 +183,7 @@ class AgslShaderBackend : HdRuntimeShaderBackend {
 
         shader.setFloatUniform("iResolution", viewportW, viewportH)
         shader.setFloatUniform("iCameraWorld", ctx.cameraOriginX, ctx.cameraOriginY)
-        shader.setFloatUniform("iWorldScale", ctx.worldScale.coerceAtLeast(1f))
+        shader.setFloatUniform("iWorldScale", ctx.worldScale.coerceAtLeast(0.25f))
         shader.setFloatUniform("iTime", timeSec)
         shader.setFloatUniform("iPulseScale", pulseScale)
         shader.setFloatUniform("iHellSeamX", ctx.hellSeamScreenX)
@@ -234,9 +234,9 @@ class AgslShaderBackend : HdRuntimeShaderBackend {
                 rayB = 0.20f
             }
             useMoon -> {
-                rayR = 0.66f
-                rayG = 0.80f
-                rayB = 1.00f
+                rayR = 0.36f
+                rayG = 0.50f
+                rayB = 0.78f
             }
             ctx.sunsetFactor > 0.12f -> {
                 rayR = 1.00f

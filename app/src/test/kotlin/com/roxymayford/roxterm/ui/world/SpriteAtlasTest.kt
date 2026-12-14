@@ -287,6 +287,8 @@ class SpriteAtlasTest {
             assertTrue(tileset.autotile.containsKey("cloud"))
             assertNotNull(tileset.tiles["world_lock"])
             assertNotNull(tileset.tiles["holy_lantern"])
+            assertNotNull(tileset.tiles["torch"])
+            assertEquals(77, tileset.tiles["torch_unlit"]?.firstFrameIndex())
             assertNotNull(tileset.props["white_door"])
             assertNotNull(tileset.props["pearly_door"])
             for (mask in 0..15) {
@@ -360,6 +362,8 @@ class SpriteAtlasTest {
         assertEquals(4, atlas.animations.getValue("waiting_input").frames.size)
         assertEquals(3, atlas.animations.getValue("celebrate").frames.size)
         assertEquals(3, atlas.animations.getValue("disappointed").frames.size)
+        assertEquals(listOf(16, 17, 18, 19), atlas.animations.getValue("walk").frames)
+        assertEquals(listOf(20, 21, 22, 23), atlas.animations.getValue("light_torch").frames)
         assertEquals(0, atlas.wearables.size)
     }
 

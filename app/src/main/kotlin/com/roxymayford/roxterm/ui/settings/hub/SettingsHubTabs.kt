@@ -157,7 +157,7 @@ internal fun GraphicsSettingsTab(
 
         SettingsSectionCard(title = "MUSIM & CUACA") {
             val seasonCaption = if (worldPrefs.seasonOverrideMode == SeasonOverrideMode.AUTO) {
-                "Aktif: ${activeSeason.displayLabel} • Sisa ${uiState.seasonRemainingDays} hari (siklus 7 hari)"
+                "Aktif: ${activeSeason.displayLabel} • Sisa ${uiState.seasonRemainingDays} hari (siklus 2 hari)"
             } else {
                 "Dikunci manual ke musim ${activeSeason.displayLabel}"
             }

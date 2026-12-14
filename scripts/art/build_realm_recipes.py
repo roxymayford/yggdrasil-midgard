@@ -478,6 +478,44 @@ def build_realm_tiles_recipe() -> dict[str, Any]:
     add_grid_frame("booth_trim_heaven", BOOTH_TRIM_HEAVEN_ROWS, wrap=True)
     # 76: sign_heaven
     add_grid_frame("sign_heaven", SIGN_HEAVEN_ROWS)
+    # 77: torch_unlit (gagang kayu, braket ungu-besi, & ujung arang dingin tanpa api — pagi/siang)
+    frames.append(
+        {
+            "name": "torch_unlit",
+            "duration": 140,
+            "ops": [
+                {
+                    "op": "grid",
+                    "x": 9,
+                    "y": 2,
+                    "rows": [
+                        "..............",
+                        "..............",
+                        "..............",
+                        "..............",
+                        "..............",
+                        "..............",
+                        ".....kkkk.....",
+                        "....knhhnk....",
+                        "...kknuunkk...",
+                        "..knggggggnk..",
+                        "..kugggggguk..",
+                        "...kDDdDDDk...",
+                        "....kDDdDk....",
+                        ".kkkCaDDaCkkk.",
+                        ".kCCaaDDaaCCk.",
+                        ".kkkknDDnkkkk.",
+                        "....kDDdDk....",
+                        "....kDDdDk....",
+                        "...kugggguk...",
+                        "....kDDdDk....",
+                        "....kdddkk....",
+                        ".....kkkk.....",
+                    ],
+                }
+            ],
+        }
+    )
 
     anims = dict(base["animations"])
     anims["holy_lantern"] = {

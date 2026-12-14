@@ -182,7 +182,7 @@ internal object CelestialOrbitMath {
      * Opasitas warna malam biru-indigo langit Bumi berdasarkan elevasi Matahari (`sin(sunAngle)`).
      */
     fun earthNightTintAlpha(sunElevation: Float): Float {
-        return earthNightFactor(sunElevation) * 0.80f
+        return earthNightFactor(sunElevation) * 0.88f
     }
 
     /**
@@ -194,23 +194,44 @@ internal object CelestialOrbitMath {
 
     /**
      * Opasitas kegelapan dunia latar depan Bumi saat malam sebelum dilubangi cahaya obor.
+     * Pada mode `ULTRA`–`MAX` ([isUltraOrHigher] = `true`), selubung malam diperkuat agar
+     * kontras dengan bloom/kabut volumetrik dan pendaran obor tetap terasa seperti malam pekat.
      */
-    fun earthWorldDarknessAlpha(sunElevation: Float): Float {
-        return earthNightFactor(sunElevation) * 0.50f
+    fun earthWorldDarknessAlpha(sunElevation: Float, isUltraOrHigher: Boolean = false): Float {
+        val peak = if (isUltraOrHigher) 0.74f else 0.64f
+        return earthNightFactor(sunElevation) * peak
     }
 
     /**
-     * Intensitas cahaya obor/lentera (`0f..1f`) per zona dan waktu; di Bumi menguat drastis saat senja & malam.
+     * Intensitas cahaya obor/lentera (`0f..1f`) per zona, elevasi matahari, dan status nyala [isLit].
+     * - Bila [isLit] bernilai `false` (mis. obor Bumi pada pagi/siang hari sebelum dinyalakan Ratatoskr),
+     *   selalu mengembalikan `0f`.
+     * - Bila [isLit] bernilai `true` di zona Bumi, obor langsung memancarkan pendaran hangat sejak sore
+     *   (`>= 0.55f`) dan menguat penuh (`1.0f`) saat malam gelap.
      */
-    fun torchLightIntensity(zone: WorldZone, sunElevation: Float): Float {
+    fun torchLightIntensity(zone: WorldZone, sunElevation: Float, isLit: Boolean): Float {
+        if (!isLit) return 0f
         return when (zone) {
-            WorldZone.EARTH -> 0.14f + 0.86f * maxOf(
+            WorldZone.EARTH -> 0.55f + 0.45f * maxOf(
                 earthNightFactor(sunElevation),
                 earthTwilightFactor(sunElevation) * 0.65f
             )
             WorldZone.HELL -> 0.58f
             WorldZone.HEAVEN -> 0.42f
         }
+    }
+
+    /**
+     * Intensitas cahaya obor/lentera berbasis elevasi matahari saja (kompatibilitas tanpa mask jadwal):
+     * obor Bumi padam (`0f`) pada siang cerah dan menyala kuat saat senja & malam.
+     */
+    fun torchLightIntensity(zone: WorldZone, sunElevation: Float): Float {
+        if (zone == WorldZone.EARTH) {
+            val duskOrNight = maxOf(earthNightFactor(sunElevation), earthTwilightFactor(sunElevation))
+            if (duskOrNight <= 0.001f) return 0f
+            return torchLightIntensity(zone, sunElevation, isLit = true)
+        }
+        return torchLightIntensity(zone, sunElevation, isLit = true)
     }
 
     /**
@@ -460,9 +481,9 @@ object ParallaxBackgroundRenderer {
     private val heavenFallbackMid = Color(0xFF9ADBF8)
 
     private val bedrockBottomColor = Color(0xFF120D18)
-    private val earthNightTintColor = Color(0xFF0A1128)
-    private val earthTerrainNightColor = Color(0xFF060B20)
-    private val earthWorldNightVeilColor = Color(0xFF05091A)
+    private val earthNightTintColor = Color(0xFF060A1C)
+    private val earthTerrainNightColor = Color(0xFF040716)
+    private val earthWorldNightVeilColor = Color(0xFF030614)
     private val starWhiteColor = Color(0xFFF7F8FC)
     private val starIceColor = Color(0xFFC8EFFF)
 
@@ -899,7 +920,7 @@ object ParallaxBackgroundRenderer {
                         color = earthTerrainNightColor,
                         topLeft = Offset(leftPx, 0f),
                         size = Size(rightPx - leftPx, viewportH),
-                        alpha = nightFactor * 0.44f
+                        alpha = nightFactor * 0.64f
                     )
                 }
                 if (dawnFactor > 0.01f) {
@@ -985,7 +1006,9 @@ object ParallaxBackgroundRenderer {
         elapsedMs: Long,
         reduceFlashing: Boolean,
         playerWorldX: Float = Float.NaN,
-        playerWorldY: Float = Float.NaN
+        playerWorldY: Float = Float.NaN,
+        torchLitStates: BooleanArray? = null,
+        isUltraOrHigher: Boolean = false
     ) {
         val viewportW = drawScope.size.width
         val viewportH = drawScope.size.height
@@ -996,10 +1019,10 @@ object ParallaxBackgroundRenderer {
         val dawnFactor = CelestialOrbitMath.earthDawnFactor(sunAngle)
         val sunsetFactor = CelestialOrbitMath.earthSunsetFactor(sunAngle)
 
-        // Pass 1: Selubung malam Bumi yang ditembus cahaya obor & pintu putih (BlendMode.DstOut).
+        // Pass 1: Selubung malam Bumi yang ditembus cahaya obor menyala & pintu putih (BlendMode.DstOut).
         val earthVisLeft = ((zoneBounds.hellEndWorldX - cameraOriginX) * worldScale).roundToInt().toFloat().coerceIn(0f, viewportW)
         val earthVisRight = ((zoneBounds.heavenStartWorldX - cameraOriginX) * worldScale).roundToInt().toFloat().coerceIn(earthVisLeft, viewportW)
-        val worldDarkAlpha = CelestialOrbitMath.earthWorldDarknessAlpha(sunElev)
+        val worldDarkAlpha = CelestialOrbitMath.earthWorldDarknessAlpha(sunElev, isUltraOrHigher = isUltraOrHigher)
         if (earthVisRight > earthVisLeft && worldDarkAlpha > 0.02f) {
             val nativeCanvas = drawScope.drawContext.canvas.nativeCanvas
             nativeCanvas.saveLayer(earthVisLeft, 0f, earthVisRight, viewportH, null)
@@ -1014,6 +1037,8 @@ object ParallaxBackgroundRenderer {
                 for (idx in torches.indices) {
                     val torch = torches[idx]
                     if (torch.zone != WorldZone.EARTH) continue
+                    val isLit = torchLitStates == null || idx !in torchLitStates.indices || torchLitStates[idx]
+                    if (!isLit) continue
                     val cx = (torch.x - cameraOriginX) * worldScale
                     val cy = (torch.y - 10f - cameraOriginY) * worldScale
                     if (cx < earthVisLeft - marginPx || cx > earthVisRight + marginPx) continue
@@ -1099,11 +1124,15 @@ object ParallaxBackgroundRenderer {
             }
         }
 
-        // Pass 2: Pendaran aditif hangat di sekitar obor & lentera yang terlihat (meredup saat terhalang badan pemain).
+        // Pass 2: Pendaran aditif hangat di sekitar obor menyala & lentera yang terlihat (meredup saat terhalang badan pemain).
         val glowMarginPx = 192f * worldScale
         for (idx in torches.indices) {
             val torch = torches[idx]
-            val intensity = CelestialOrbitMath.torchLightIntensity(torch.zone, sunElev)
+            val intensity = if (torchLitStates != null && idx in torchLitStates.indices) {
+                CelestialOrbitMath.torchLightIntensity(torch.zone, sunElev, isLit = torchLitStates[idx])
+            } else {
+                CelestialOrbitMath.torchLightIntensity(torch.zone, sunElev)
+            }
             if (intensity <= 0.05f) continue
             val cx = (torch.x - cameraOriginX) * worldScale
             val cy = (torch.y - 10f - cameraOriginY) * worldScale

@@ -2,6 +2,7 @@ package com.roxymayford.roxterm.ui.world
 
 import com.roxymayford.roxterm.ui.world.camera.CameraConfig
 import com.roxymayford.roxterm.ui.world.camera.CameraController
+import com.roxymayford.roxterm.ui.world.camera.WorldZoomMath
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -152,5 +153,106 @@ class CameraControllerTest {
         cam.addTrauma(0.9f, reduceCameraShake = true)
         assertEquals(0f, cam.trauma, 0.001f)
         assertEquals(0f, cam.shakeOffsetY, 0.001f)
+    }
+
+    @Test
+    fun `world zoom math enforces 3x zoom-out and character-filling max zoom-in on portrait and landscape`() {
+        val worldHeight = 768f
+
+        // Portrait 1080x1800: baseScale = 3, max zoom-in dibatasi lebar karakter Devil (104 px dunia).
+        val basePortrait = WorldZoomMath.computeBaseIntegerWorldScale(1080f, 1800f, worldHeight, isLandscape = false)
+        assertEquals(3f, basePortrait, 0.001f)
+        val maxPortrait = WorldZoomMath.computeMaxZoomFactor(1080f, 1800f, basePortrait)
+        val scalePortraitMax = WorldZoomMath.computeEffectiveWorldScale(1080f, 1800f, worldHeight, false, maxPortrait)
+        val visibleWPortraitMax = 1080f / scalePortraitMax
+        assertEquals(WorldZoomMath.CHAR_FILL_WORLD_WIDTH, visibleWPortraitMax, 0.2f)
+
+        // Zoom-out maksimal 3x lebih luas dari default (skala = base / 3).
+        val scalePortraitMin = WorldZoomMath.computeEffectiveWorldScale(
+            viewportW = 1080f,
+            viewportH = 1800f,
+            worldHeightPx = worldHeight,
+            isLandscape = false,
+            zoomFactor = 0.05f
+        )
+        assertEquals(basePortrait / 3f, scalePortraitMin, 0.001f)
+        assertEquals((1080f / basePortrait) * 3f, 1080f / scalePortraitMin, 0.2f)
+
+        // Landscape 2400x1080: baseScale = 3, max zoom-in dibatasi tinggi karakter Devil (114 px dunia).
+        val baseLand = WorldZoomMath.computeBaseIntegerWorldScale(2400f, 1080f, worldHeight, isLandscape = true)
+        assertEquals(3f, baseLand, 0.001f)
+        val maxLand = WorldZoomMath.computeMaxZoomFactor(2400f, 1080f, baseLand)
+        val scaleLandMax = WorldZoomMath.computeEffectiveWorldScale(2400f, 1080f, worldHeight, true, maxLand)
+        val visibleHLandMax = 1080f / scaleLandMax
+        assertEquals(WorldZoomMath.CHAR_FILL_WORLD_HEIGHT, visibleHLandMax, 0.2f)
+
+        // Nilai zoom invalid (NaN, negatif, nol) selalu aman kembali ke 1.0x.
+        assertEquals(1f, WorldZoomMath.clampZoomFactor(Float.NaN, 1080f, 1800f, basePortrait), 0.001f)
+        assertEquals(1f, WorldZoomMath.clampZoomFactor(-1.5f, 1080f, 1800f, basePortrait), 0.001f)
+        assertEquals(1f, WorldZoomMath.clampZoomFactor(0f, 1080f, 1800f, basePortrait), 0.001f)
+        assertEquals(maxPortrait, WorldZoomMath.clampZoomFactor(99f, 1080f, 1800f, basePortrait), 0.001f)
+        assertEquals(
+            WorldZoomMath.MIN_ZOOM_FACTOR,
+            WorldZoomMath.clampZoomFactor(0.1f, 1080f, 1800f, basePortrait),
+            0.001f
+        )
+    }
+
+    @Test
+    fun `camera anchors bedrock bottom when zoomed out past world height and centers tightly on zoom-in`() {
+        val cam = CameraController(initialTargetX = 960f, initialTargetY = 500f)
+
+        // Saat zoom-out 3x (viewportWorldH = 1200 > worldHeight = 768), dasar peta menempel tepi bawah layar.
+        cam.recenterOnTargetForZoom(
+            targetX = 960f,
+            targetY = 500f,
+            facingRight = true,
+            zoomInTightness = 0f,
+            viewportWorldW = 1080f,
+            viewportWorldH = 1200f,
+            worldWidthPx = 4800f,
+            worldHeightPx = 768f
+        )
+        assertEquals(768f - 1200f, cam.originY, 0.01f)
+        assertEquals(768f, cam.originY + 1200f, 0.01f)
+
+        // Saat zoom-in penuh ke karakter (tightness = 1), look-ahead & deadzone menyusut ke 0 agar karakter tepat di tengah.
+        val tightness = WorldZoomMath.computeZoomInTightness(3.46f, 3.46f)
+        assertEquals(1f, tightness, 0.001f)
+        assertEquals(
+            WorldZoomMath.CHAR_CENTER_TARGET_OFFSET_Y,
+            WorldZoomMath.computeCharacterFocusOffsetY(tightness),
+            0.001f
+        )
+        cam.recenterOnTargetForZoom(
+            targetX = 1200f,
+            targetY = 480f,
+            facingRight = true,
+            zoomInTightness = tightness,
+            viewportWorldW = 104f,
+            viewportWorldH = 173f,
+            worldWidthPx = 4800f,
+            worldHeightPx = 768f
+        )
+        assertEquals(0f, cam.lookAheadX, 0.001f)
+        assertEquals(1200f, cam.centerX, 0.001f)
+        assertEquals(480f, cam.centerY, 0.001f)
+        assertEquals((1200f - 52f).roundToInt().toFloat(), cam.originX, 0.01f)
+
+        // Gerak kecil 6 px saat zoom-in penuh harus langsung diikuti tanpa tertahan deadzone.
+        cam.update(
+            targetX = 1206f,
+            targetY = 480f,
+            facingRight = false,
+            dtSec = 1f / 60f,
+            viewportWorldW = 104f,
+            viewportWorldH = 173f,
+            worldWidthPx = 4800f,
+            worldHeightPx = 768f,
+            reduceCameraShake = false,
+            zoomInTightness = 1f
+        )
+        assertEquals(1206f, cam.focusX, 0.001f)
+        assertEquals(0f, cam.lookAheadX, 0.001f)
     }
 }

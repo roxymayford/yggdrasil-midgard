@@ -564,7 +564,12 @@ class DirectionalShadowRenderer(
         snowmen: List<SnowmanEntity>,
         isSnowstormActive: Boolean,
         isWinterSnow: Boolean,
-        elapsedMs: Long
+        elapsedMs: Long,
+        butlerWorldX: Float = world.butlerX,
+        butlerWorldY: Float = world.butlerY,
+        butlerFacingRight: Boolean = playerPose.x >= world.butlerX,
+        butlerAnimName: String = "idle",
+        butlerAnimElapsedMs: Long = elapsedMs
     ) {
         val tier = ctx.features.shadowQualityTier
         if (tier <= 0) return
@@ -574,14 +579,20 @@ class DirectionalShadowRenderer(
         val drawAnchoredSilhouettes = spriteBundle != null
         val surfaceY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
 
-        // 7. NPC Butler Ratatoskr & Erebus (bayangan Butler kini jatuh langsung ke batang Yggdrasil!).
+        // 7. NPC Butler Ratatoskr & Erebus (bayangan Butler mengikuti posisi & animasi live saat menyalakan obor!).
+        val butlerReceiverGroundY = DirectionalShadowMath.raycastReceiverGroundY(
+            tileMap = world.tileMap,
+            worldX = butlerWorldX,
+            feetWorldY = butlerWorldY,
+            isWaterFrozen = isWinterSnow
+        )
         drawEntityShadow(
             drawScope = drawScope,
             ctx = ctx,
             world = world,
-            worldX = world.butlerX,
-            entityFeetY = world.butlerY,
-            receiverGroundY = world.butlerY,
+            worldX = butlerWorldX,
+            entityFeetY = butlerWorldY,
+            receiverGroundY = butlerReceiverGroundY,
             casterHeightWorld = 44f,
             baseRadiusWorldX = 12f,
             baseRadiusWorldY = 3.4f,
@@ -592,9 +603,9 @@ class DirectionalShadowRenderer(
             useArchitecturalParallelSlope = false,
             allowPhysicalWallBoost = true,
             silhouetteAtlas = if (drawAnchoredSilhouettes) spriteBundle.butlerAtlas else null,
-            silhouetteFacingRight = playerPose.x >= world.butlerX,
-            silhouetteAnimName = "idle",
-            silhouetteElapsedMs = elapsedMs,
+            silhouetteFacingRight = butlerFacingRight,
+            silhouetteAnimName = butlerAnimName,
+            silhouetteElapsedMs = butlerAnimElapsedMs,
             silhouetteVertScale = 0.44f,
             silhouetteAlphaBoost = 0.96f,
             silhouetteBlurTexels = 2.6f
@@ -897,13 +908,13 @@ class DirectionalShadowRenderer(
         if (zone == WorldZone.HEAVEN) return
         if (zone == WorldZone.EARTH && ctx.sunElev > 0.12f && !isSnowstormActive) return
 
-        // Cari kedekatan obor aktif terdekat (hanya aktif jika obor sungguh menyorot entitas ini).
+        // Cari kedekatan obor aktif & menyala terdekat (hanya aktif jika obor sungguh menyorot entitas ini).
         var maxLocalProximity = 0f
         for (i in world.torches.indices) {
             val t = world.torches[i]
             val dx = worldX - t.x
             if (abs(dx) > 205f) continue
-            val inten = CelestialOrbitMath.torchLightIntensity(t.zone, ctx.sunElev)
+            val inten = CelestialOrbitMath.torchLightIntensity(t.zone, ctx.sunElev, isLit = ctx.isTorchLit(i))
             if (inten <= 0.12f) continue
             val dy = (receiverGroundY - 18f) - (t.y - 10f)
             val dist = sqrt((dx * dx + dy * dy).toDouble()).toFloat()
@@ -939,7 +950,8 @@ class DirectionalShadowRenderer(
             hearthLightX = world.hearthBotX,
             hearthLightY = world.hearthBotY,
             allowDualShadow = false,
-            out = scratchProjection
+            out = scratchProjection,
+            torchLitStates = ctx.torchLitStates
         )
         if (!scratchProjection.primaryActive) return
 
@@ -1318,7 +1330,8 @@ class DirectionalShadowRenderer(
             hearthLightX = world.hearthBotX,
             hearthLightY = world.hearthBotY,
             allowDualShadow = allowDualShadow,
-            out = scratchProjection
+            out = scratchProjection,
+            torchLitStates = ctx.torchLitStates
         )
         if (!scratchProjection.primaryActive) return
 
@@ -1448,7 +1461,8 @@ class DirectionalShadowRenderer(
             hearthLightX = world.hearthBotX,
             hearthLightY = world.hearthBotY,
             allowDualShadow = false,
-            out = scratchProjection
+            out = scratchProjection,
+            torchLitStates = ctx.torchLitStates
         )
         if (!scratchProjection.primaryActive) return
 

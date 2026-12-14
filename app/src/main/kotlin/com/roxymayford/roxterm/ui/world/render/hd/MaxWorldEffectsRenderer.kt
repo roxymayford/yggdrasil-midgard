@@ -394,7 +394,7 @@ class MaxWorldEffectsRenderer {
                     val torches = world.torches
                     for (i in torches.indices) {
                         val t = torches[i]
-                        if (t.zone != WorldZone.EARTH) continue
+                        if (t.zone != WorldZone.EARTH || !ctx.isTorchLit(i)) continue
                         val tx = (t.x - ctx.cameraOriginX) * scale
                         val halfW = 36f * scale
                         if (tx + halfW < segLeft || tx - halfW > segRight) continue
@@ -613,6 +613,7 @@ class MaxWorldEffectsRenderer {
         var bestDistSq = 190f * 190f
         for (i in torches.indices) {
             val t = torches[i]
+            if (!ctx.isTorchLit(i)) continue
             val dx = t.x - worldX
             val dy = (t.y - 10f) - (worldY - 20f)
             val dSq = dx * dx + dy * dy

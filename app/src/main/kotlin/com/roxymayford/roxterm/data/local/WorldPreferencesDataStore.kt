@@ -158,7 +158,7 @@ class WorldPreferencesDataStore private constructor(
         }
     }
 
-    /** Menyimpan mode pilihan musim (`Auto (1 minggu) / Semi / Kemarau / Gugur / Salju`). */
+    /** Menyimpan mode pilihan musim (`Auto (2 hari) / Semi / Kemarau / Gugur / Salju`). */
     suspend fun setSeasonOverrideMode(mode: SeasonOverrideMode) {
         dataStore.edit { prefs ->
             prefs[KEY_SEASON_OVERRIDE_MODE] = mode.storageValue

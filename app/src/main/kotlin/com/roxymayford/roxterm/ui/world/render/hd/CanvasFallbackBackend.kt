@@ -73,6 +73,7 @@ class CanvasFallbackBackend {
     private val hellEmberHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFF6622, seed = 23)
     private val earthWarmHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFFB068, seed = 37)
     private val earthCoolHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x4B6CC4, seed = 53)
+    private val earthNightHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x0C1536, seed = 59)
     private val heavenHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFFF1C6, seed = 71)
     private val lensDropDayColor = Color(0xFFD2F0FF)
     private val lensDropNightColor = Color(0xFF94C2FA)
@@ -114,7 +115,11 @@ class CanvasFallbackBackend {
         }
         if (earthEnd > hellEnd + 1f) {
             val useWarm = ctx.sunsetFactor >= 0.15f || ctx.dawnFactor >= 0.15f
-            val earthBitmap = if (useWarm) earthWarmHazeBitmap else earthCoolHazeBitmap
+            val earthBitmap = when {
+                useWarm -> earthWarmHazeBitmap
+                ctx.nightFactor > 0.20f -> earthNightHazeBitmap
+                else -> earthCoolHazeBitmap
+            }
             val earthDensity = VolumetricFogMath.computeEarthFogDensity(
                 dawnFactor = ctx.dawnFactor,
                 sunsetFactor = ctx.sunsetFactor,
@@ -186,7 +191,11 @@ class CanvasFallbackBackend {
         }
         if (earthEnd > hellEnd + 1f) {
             val useWarm = ctx.sunsetFactor >= 0.15f || ctx.dawnFactor >= 0.15f
-            val earthBitmap = if (useWarm) earthWarmHazeBitmap else earthCoolHazeBitmap
+            val earthBitmap = when {
+                useWarm -> earthWarmHazeBitmap
+                ctx.nightFactor > 0.20f -> earthNightHazeBitmap
+                else -> earthCoolHazeBitmap
+            }
             val earthMistAlpha = VolumetricFogMath.computeForegroundMistDensity(
                 zone = WorldZone.EARTH,
                 dawnFactor = ctx.dawnFactor,
@@ -368,7 +377,7 @@ class CanvasFallbackBackend {
                 image = vignetteBitmap,
                 dstOffset = IntOffset.Zero,
                 dstSize = IntSize(viewportW.roundToInt().coerceAtLeast(1), viewportH.roundToInt().coerceAtLeast(1)),
-                alpha = ctx.vignetteStrength.coerceIn(0f, 0.34f),
+                alpha = ctx.vignetteStrength.coerceIn(0f, 0.42f),
                 filterQuality = FilterQuality.Low,
                 blendMode = BlendMode.SrcOver
             )

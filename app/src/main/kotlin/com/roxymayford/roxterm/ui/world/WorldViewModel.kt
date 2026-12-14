@@ -169,7 +169,7 @@ data class WorldUiState(
     val weatherOverrideMode: WeatherOverrideMode = WeatherOverrideMode.DEFAULT,
     val seasonOverrideMode: SeasonOverrideMode = SeasonOverrideMode.DEFAULT,
     val activeSeason: WorldSeason = WorldSeason.DEFAULT,
-    val seasonRemainingDays: Int = 7,
+    val seasonRemainingDays: Int = WorldSeasonCalendar.SEASON_DURATION_DAYS,
     val customPlayerName: String = "",
     val playerDisplayName: String = PlayerNamePolicy.DEFAULT_FALLBACK_NAME,
     val pendingHostKeyPin: HostKeyPin? = null,
@@ -412,10 +412,12 @@ object WorldMovementMath {
         playerY: Float,
         world: RealmWorld,
         radiusX: Float = 40f,
-        toleranceY: Float = 44f
+        toleranceY: Float = 44f,
+        butlerX: Float = world.butlerX,
+        butlerY: Float = world.butlerY
     ): Boolean {
-        return abs(playerX - world.butlerX) <= radiusX &&
-            abs(playerY - world.butlerY) <= toleranceY
+        return abs(playerX - butlerX) <= radiusX &&
+            abs(playerY - butlerY) <= toleranceY
     }
 
     /**
@@ -1035,6 +1037,16 @@ class WorldViewModel(
         } else {
             null
         }
+        val liveButlerX = if (simulationState.torchLighterController.isBusyLightingTorches) {
+            simulationState.torchLighterController.x
+        } else {
+            currentWorld.butlerX
+        }
+        val liveButlerY = if (simulationState.torchLighterController.isBusyLightingTorches) {
+            simulationState.torchLighterController.y
+        } else {
+            currentWorld.butlerY
+        }
         val nearButler = doorNode == null &&
             nearestBot == null &&
             emptyBooth == null &&
@@ -1043,7 +1055,9 @@ class WorldViewModel(
                 playerY = y,
                 world = currentWorld,
                 radiusX = BUTLER_INTERACT_RADIUS_PX,
-                toleranceY = BUTLER_VERTICAL_TOLERANCE_PX
+                toleranceY = BUTLER_VERTICAL_TOLERANCE_PX,
+                butlerX = liveButlerX,
+                butlerY = liveButlerY
             )
         val nearYggdrasil = doorNode == null &&
             nearestBot == null &&
@@ -1214,12 +1228,24 @@ class WorldViewModel(
             return
         }
 
+        val liveButlerX = if (simulationState.torchLighterController.isBusyLightingTorches) {
+            simulationState.torchLighterController.x
+        } else {
+            currentWorld.butlerX
+        }
+        val liveButlerY = if (simulationState.torchLighterController.isBusyLightingTorches) {
+            simulationState.torchLighterController.y
+        } else {
+            currentWorld.butlerY
+        }
         val nearButler = WorldMovementMath.isWithinButlerRange(
             playerX = playerX,
             playerY = playerY,
             world = currentWorld,
             radiusX = BUTLER_INTERACT_RADIUS_PX,
-            toleranceY = BUTLER_VERTICAL_TOLERANCE_PX
+            toleranceY = BUTLER_VERTICAL_TOLERANCE_PX,
+            butlerX = liveButlerX,
+            butlerY = liveButlerY
         )
         if (nearButler) {
             _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)

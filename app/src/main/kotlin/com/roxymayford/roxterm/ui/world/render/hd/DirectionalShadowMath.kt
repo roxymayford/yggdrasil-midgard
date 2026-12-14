@@ -205,7 +205,8 @@ object DirectionalShadowMath {
         hearthLightX: Float,
         hearthLightY: Float,
         allowDualShadow: Boolean,
-        out: CastShadowProjection
+        out: CastShadowProjection,
+        torchLitStates: BooleanArray? = null
     ) {
         out.clear()
         val safeHeight = casterHeightWorld.coerceAtLeast(8f)
@@ -274,6 +275,8 @@ object DirectionalShadowMath {
         if (localLightAuthority > 0.01f) {
             for (i in torches.indices) {
                 val t = torches[i]
+                val isLit = torchLitStates == null || i !in torchLitStates.indices || torchLitStates[i]
+                if (!isLit) continue
                 val dxFromLight = casterX - t.x
                 if (abs(dxFromLight) > LOCAL_LIGHT_RADIUS_WORLD) continue
                 val lightY = t.y - 10f
@@ -281,8 +284,11 @@ object DirectionalShadowMath {
                 val dist = sqrt((dxFromLight * dxFromLight + dyFromLight * dyFromLight).toDouble()).toFloat()
                 if (dist >= LOCAL_LIGHT_RADIUS_WORLD) continue
 
-                val intensity = CelestialOrbitMath.torchLightIntensity(t.zone, sunElev) *
-                    (if (t.isBrazier) 1.25f else 1.0f) * localLightAuthority
+                val intensity = if (torchLitStates != null && i in torchLitStates.indices) {
+                    CelestialOrbitMath.torchLightIntensity(t.zone, sunElev, isLit = true)
+                } else {
+                    CelestialOrbitMath.torchLightIntensity(t.zone, sunElev)
+                } * (if (t.isBrazier) 1.25f else 1.0f) * localLightAuthority
                 if (intensity <= 0.04f) continue
 
                 val falloff = 1f - dist / LOCAL_LIGHT_RADIUS_WORLD

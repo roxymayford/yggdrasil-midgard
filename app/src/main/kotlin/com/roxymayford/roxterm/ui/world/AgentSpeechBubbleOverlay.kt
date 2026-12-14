@@ -83,6 +83,7 @@ class WorldCameraSnapshot {
     var cameraOriginX: Float = 0f
     var cameraOriginY: Float = 0f
     var worldScale: Float = 1f
+    var zoomFactor: Float = 1f
     var viewportWidthPx: Float = 360f
     var viewportHeightPx: Float = 320f
     var shakeOffsetX: Float = 0f
@@ -123,6 +124,8 @@ fun AgentSpeechBubblesOverlay(
     butlerSummary: ButlerSummary = ButlerSummary(),
     butlerX: Float? = null,
     butlerY: Float? = null,
+    butlerXProvider: (() -> Float)? = null,
+    butlerYProvider: (() -> Float)? = null,
     isButlerBubbleHidden: Boolean = false,
     onButlerTapped: () -> Unit = {},
     onHideButlerBubble: () -> Unit = {},
@@ -180,26 +183,44 @@ fun AgentSpeechBubblesOverlay(
                 reduceFlashing = reduceFlashing,
                 waitingPulseState = if (isWaiting && !reduceFlashing) waitingPulseState else null,
                 onClick = { onBotTapped(node.sessionName) },
-                modifier = Modifier.offset {
-                    // Membaca frameTickProvider, cameraSnapshot, dan pulse di fase Layout (0 rekomposisi 60 Hz).
-                    frameTickProvider()
-                    val scale = cameraSnapshot.worldScale
-                    val bounceOffsetY = if (isWaiting && !reduceFlashing) {
-                        -((waitingPulseState?.value ?: 0f) * bounceAmplitudePx)
-                    } else {
-                        0f
+                modifier = Modifier
+                    .offset {
+                        // Membaca frameTickProvider, cameraSnapshot, dan pulse di fase Layout (0 rekomposisi 60 Hz).
+                        frameTickProvider()
+                        val scale = cameraSnapshot.worldScale
+                        val bounceOffsetY = if (isWaiting && !reduceFlashing) {
+                            -((waitingPulseState?.value ?: 0f) * bounceAmplitudePx)
+                        } else {
+                            0f
+                        }
+                        val rawX = (node.pedestalX - cameraSnapshot.cameraOriginX) * scale +
+                            cameraSnapshot.shakeOffsetX - (maxBubbleWidthPx * 0.5f)
+                        val rawY = (node.pedestalY - headClearanceWorldPx - cameraSnapshot.cameraOriginY) * scale +
+                            cameraSnapshot.shakeOffsetY - estimatedBubbleHeightPx + bounceOffsetY
+                        if (cameraSnapshot.zoomFactor > 1.45f) {
+                            // Saat zoom-in ke karakter, biarkan bubble bot di luar layar keluar viewport agar tidak menutupi Devil/mencuri tap.
+                            IntOffset(x = rawX.roundToInt(), y = rawY.roundToInt())
+                        } else {
+                            val maxX = (cameraSnapshot.viewportWidthPx - maxBubbleWidthPx - 8f).coerceAtLeast(4f)
+                            val maxY = (cameraSnapshot.viewportHeightPx - estimatedBubbleHeightPx - 8f).coerceAtLeast(4f)
+                            IntOffset(
+                                x = rawX.coerceIn(4f, maxX).roundToInt(),
+                                y = rawY.coerceIn(4f, maxY).roundToInt()
+                            )
+                        }
                     }
-                    val rawX = (node.pedestalX - cameraSnapshot.cameraOriginX) * scale +
-                        cameraSnapshot.shakeOffsetX - (maxBubbleWidthPx * 0.5f)
-                    val rawY = (node.pedestalY - headClearanceWorldPx - cameraSnapshot.cameraOriginY) * scale +
-                        cameraSnapshot.shakeOffsetY - estimatedBubbleHeightPx + bounceOffsetY
-                    val maxX = (cameraSnapshot.viewportWidthPx - maxBubbleWidthPx - 8f).coerceAtLeast(4f)
-                    val maxY = (cameraSnapshot.viewportHeightPx - estimatedBubbleHeightPx - 8f).coerceAtLeast(4f)
-                    IntOffset(
-                        x = rawX.coerceIn(4f, maxX).roundToInt(),
-                        y = rawY.coerceIn(4f, maxY).roundToInt()
-                    )
-                }
+                    .graphicsLayer {
+                        if (cameraSnapshot.zoomFactor > 1.45f) {
+                            frameTickProvider()
+                            val sx = (node.pedestalX - cameraSnapshot.cameraOriginX) * cameraSnapshot.worldScale
+                            val sy = (node.pedestalY - headClearanceWorldPx - cameraSnapshot.cameraOriginY) * cameraSnapshot.worldScale
+                            val visible = sx in -48f..(cameraSnapshot.viewportWidthPx + 48f) &&
+                                sy in -64f..(cameraSnapshot.viewportHeightPx + 64f)
+                            alpha = if (visible) 1f else 0f
+                        } else {
+                            alpha = 1f
+                        }
+                    }
             )
         }
 
@@ -212,12 +233,16 @@ fun AgentSpeechBubblesOverlay(
                     val scale = cameraSnapshot.worldScale
                     val rawX = (focusedEmptyBooth.x - cameraSnapshot.cameraOriginX) * scale - (maxBubbleWidthPx * 0.45f)
                     val rawY = (focusedEmptyBooth.y - 48f - cameraSnapshot.cameraOriginY) * scale - estimatedBubbleHeightPx
-                    val maxX = (cameraSnapshot.viewportWidthPx - maxBubbleWidthPx - 8f).coerceAtLeast(4f)
-                    val maxY = (cameraSnapshot.viewportHeightPx - estimatedBubbleHeightPx - 8f).coerceAtLeast(4f)
-                    IntOffset(
-                        x = rawX.coerceIn(4f, maxX).roundToInt(),
-                        y = rawY.coerceIn(4f, maxY).roundToInt()
-                    )
+                    if (cameraSnapshot.zoomFactor > 1.45f) {
+                        IntOffset(x = rawX.roundToInt(), y = rawY.roundToInt())
+                    } else {
+                        val maxX = (cameraSnapshot.viewportWidthPx - maxBubbleWidthPx - 8f).coerceAtLeast(4f)
+                        val maxY = (cameraSnapshot.viewportHeightPx - estimatedBubbleHeightPx - 8f).coerceAtLeast(4f)
+                        IntOffset(
+                            x = rawX.coerceIn(4f, maxX).roundToInt(),
+                            y = rawY.coerceIn(4f, maxY).roundToInt()
+                        )
+                    }
                 }
             )
         }
@@ -230,25 +255,46 @@ fun AgentSpeechBubblesOverlay(
                 pulseState = if (butlerOverdue && !reduceFlashing) waitingPulseState else null,
                 onClick = onButlerTapped,
                 onSwipeHide = onHideButlerBubble,
-                modifier = Modifier.offset {
-                    frameTickProvider()
-                    val scale = cameraSnapshot.worldScale
-                    val bounceOffsetY = if (butlerOverdue && !reduceFlashing) {
-                        -((waitingPulseState?.value ?: 0f) * bounceAmplitudePx)
-                    } else {
-                        0f
+                modifier = Modifier
+                    .offset {
+                        frameTickProvider()
+                        val scale = cameraSnapshot.worldScale
+                        val bounceOffsetY = if (butlerOverdue && !reduceFlashing) {
+                            -((waitingPulseState?.value ?: 0f) * bounceAmplitudePx)
+                        } else {
+                            0f
+                        }
+                        val liveButlerX = butlerXProvider?.invoke() ?: butlerX
+                        val liveButlerY = butlerYProvider?.invoke() ?: butlerY
+                        val rawX = (liveButlerX - cameraSnapshot.cameraOriginX) * scale +
+                            cameraSnapshot.shakeOffsetX - (maxBubbleWidthPx * 0.5f)
+                        val rawY = (liveButlerY - headClearanceWorldPx - cameraSnapshot.cameraOriginY) * scale +
+                            cameraSnapshot.shakeOffsetY - estimatedBubbleHeightPx + bounceOffsetY
+                        if (cameraSnapshot.zoomFactor > 1.45f) {
+                            IntOffset(x = rawX.roundToInt(), y = rawY.roundToInt())
+                        } else {
+                            val maxX = (cameraSnapshot.viewportWidthPx - maxBubbleWidthPx - 8f).coerceAtLeast(4f)
+                            val maxY = (cameraSnapshot.viewportHeightPx - estimatedBubbleHeightPx - 8f).coerceAtLeast(4f)
+                            IntOffset(
+                                x = rawX.coerceIn(4f, maxX).roundToInt(),
+                                y = rawY.coerceIn(4f, maxY).roundToInt()
+                            )
+                        }
                     }
-                    val rawX = (butlerX - cameraSnapshot.cameraOriginX) * scale +
-                        cameraSnapshot.shakeOffsetX - (maxBubbleWidthPx * 0.5f)
-                    val rawY = (butlerY - headClearanceWorldPx - cameraSnapshot.cameraOriginY) * scale +
-                        cameraSnapshot.shakeOffsetY - estimatedBubbleHeightPx + bounceOffsetY
-                    val maxX = (cameraSnapshot.viewportWidthPx - maxBubbleWidthPx - 8f).coerceAtLeast(4f)
-                    val maxY = (cameraSnapshot.viewportHeightPx - estimatedBubbleHeightPx - 8f).coerceAtLeast(4f)
-                    IntOffset(
-                        x = rawX.coerceIn(4f, maxX).roundToInt(),
-                        y = rawY.coerceIn(4f, maxY).roundToInt()
-                    )
-                }
+                    .graphicsLayer {
+                        if (cameraSnapshot.zoomFactor > 1.45f) {
+                            frameTickProvider()
+                            val liveButlerX = butlerXProvider?.invoke() ?: butlerX
+                            val liveButlerY = butlerYProvider?.invoke() ?: butlerY
+                            val sx = (liveButlerX - cameraSnapshot.cameraOriginX) * cameraSnapshot.worldScale
+                            val sy = (liveButlerY - headClearanceWorldPx - cameraSnapshot.cameraOriginY) * cameraSnapshot.worldScale
+                            val visible = sx in -48f..(cameraSnapshot.viewportWidthPx + 48f) &&
+                                sy in -64f..(cameraSnapshot.viewportHeightPx + 64f)
+                            alpha = if (visible) 1f else 0f
+                        } else {
+                            alpha = 1f
+                        }
+                    }
             )
         }
     }

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Generator sprite Ratatoskr (Royal Squirrel Butler of Yggdrasil, id=butler_npc) 48x48, 16 frame (384x96, 8x2).
+"""Generator sprite Ratatoskr (Royal Squirrel Butler of Yggdrasil, id=butler_npc) 48x48, 24 frame (384x144, 8x3).
 
 Menggunakan palet kanonik art/palette.json dan menghasilkan aset produksi:
-- app/src/main/assets/characters/butler_npc/sheet.png (384x96, RGBA, binary alpha, <=32 warna)
+- app/src/main/assets/characters/butler_npc/sheet.png (384x144, RGBA, binary alpha, <=32 warna)
 - app/src/main/assets/characters/butler_npc/icon.png (48x48)
 - app/src/main/assets/characters/butler_npc/butler_npc.json (skema karakter v1, anchor 24,46)
+  termasuk klip animasi `walk` (4f) dan `light_torch` (4f) untuk rutinitas menyalakan obor sore
 - app/src/main/res/drawable-nodpi/ratatoskr_pet_{calm,working,alert,proud,tired}.png (192x192, 4x nearest)
 """
 
@@ -23,7 +24,8 @@ TMP_DIR = ROOT / "art" / "tmp" / "butler"
 FRAME_W = 48
 FRAME_H = 48
 COLS = 8
-ROWS = 2
+ROWS = 3
+TOTAL_FRAMES = COLS * ROWS
 SHEET_W = FRAME_W * COLS
 SHEET_H = FRAME_H * ROWS
 WIDGET_SCALE = 4
@@ -379,6 +381,170 @@ RIGHT_ARM_CELEBRATE_GRID = [
     "un......",
 ]
 
+# Kaki berjalan (4 fase siklus langkah tupai bangsawan yang terbaca tajam di 1x)
+LEGS_WALK_STRIDE_A = [
+    "..unununun..",
+    "..unu..unu..",
+    ".unu....unu.",
+    ".nnn....nnn.",
+    "nkn......nkn",
+    "lkkk....kkkl",
+    "knnn....nnnk",
+    "............",
+]
+
+LEGS_WALK_PASS_A = [
+    "..unununun..",
+    "..unu..unu..",
+    "..nnn..nnn..",
+    "..nnn..unu..",
+    "..nkn..nkn..",
+    "..nkn.kkkl..",
+    ".lkkk.nnnk..",
+    ".knnn.......",
+]
+
+LEGS_WALK_STRIDE_B = [
+    "..unununun..",
+    "..unu..unu..",
+    "..unu..unu..",
+    ".nnn....nnn.",
+    "nkn......nkn",
+    "kkkl....lkkk",
+    "nnnk....knnn",
+    "............",
+]
+
+LEGS_WALK_PASS_B = [
+    "..unununun..",
+    "..unu..unu..",
+    "..nnn..nnn..",
+    "..unu..nnn..",
+    "..nkn..nkn..",
+    ".lkkk..nkn..",
+    ".knnn..kkkl.",
+    ".......nnnk.",
+]
+
+# Kepala fokus menghadap kanan saat berjalan membawa pemantik obor (20w x 16h)
+HEAD_WALK_GRID = [
+    "...h...........h....",
+    "..hd.....jjj...dh...",
+    "..dS....jFFf...Sd...",
+    ".dDS.....hYy..SDd...",
+    ".dDIS.DDDDDD.SIDd...",
+    ".dDISDDDDDDDDISDd...",
+    ".dDDSSSSSSSSSSDDd...",
+    "..dSSSSSSSSSSSSSd...",
+    "..SSSHHHHHHyyHSSd...",
+    "..SSSHwkSHHywkHSd...",
+    "..SSSHkkSHHSkkHSd...",
+    "..SSSHIIIIIISyHSd...",
+    "..SSSHIIkIIIySHS....",
+    "...SSSHIIwIySHS.....",
+    "....SSiiiiiiSS......",
+    ".....ddSSSSdd.......",
+]
+
+# Tangan kanan membawa tongkat pemantik obor (taper) menyala saat berjalan (12w x 13h)
+RIGHT_ARM_IGNITER_CARRY_A = [
+    "........o...",
+    ".......oYo..",
+    "......eoYoe.",
+    ".......oYo..",
+    ".......yDy..",
+    ".......dDd..",
+    "......dDd...",
+    "uu...dDd....",
+    "unu.wwl.....",
+    ".llwwl......",
+    "..dDd.......",
+    "..dD........",
+]
+
+RIGHT_ARM_IGNITER_CARRY_B = [
+    ".........y..",
+    "........oYo.",
+    ".......oYwo.",
+    ".......eooe.",
+    ".......yDy..",
+    ".......dDd..",
+    "......dDd...",
+    "uu...dDd....",
+    "unu.wwl.....",
+    ".llwwl......",
+    "..dDd.......",
+    "..dD........",
+]
+
+# Tangan kanan mengangkat tongkat pemantik ke arah obor (fase 0: bidik) (13w x 15h)
+RIGHT_ARM_IGNITER_RAISE = [
+    ".........o...",
+    "........oYo..",
+    ".......eoYoe.",
+    "........oYo..",
+    ".......yDy...",
+    "......dDd....",
+    ".....dDd.....",
+    "....dDd......",
+    "...wwl.......",
+    "..lww........",
+    ".uunu........",
+    "uun..........",
+    "un...........",
+]
+
+# Tangan kanan menjulurkan tongkat pemantik menyulut sumbu obor (fase 1: sulut!) (14w x 15h)
+RIGHT_ARM_IGNITER_STRIKE = [
+    "..........Yo..",
+    ".........oYwo.",
+    "........eoYwoe",
+    ".........oYyo.",
+    "........yDyy..",
+    ".......dDd....",
+    "......dDd.....",
+    ".....dDd......",
+    "....wwl.......",
+    "...lww........",
+    "..uunu........",
+    ".uun..........",
+    "uun...........",
+]
+
+# Tangan kanan saat api menyala cemerlang di ujung tongkat (fase 2: kobaran!) (14w x 16h)
+RIGHT_ARM_IGNITER_FLARE = [
+    ".........Y....",
+    "........oYo...",
+    ".......oYwoY..",
+    "......eoYwYoe.",
+    ".......oYYyo..",
+    "........yDyy..",
+    ".......dDd....",
+    "......dDd.....",
+    ".....dDd......",
+    "....wwl.......",
+    "...lww........",
+    "..uunu........",
+    ".uun..........",
+    "uun...........",
+]
+
+# Tangan kanan menarik tongkat dengan senyum puas (fase 3: selesai sulut) (13w x 14h)
+RIGHT_ARM_IGNITER_CHECK = [
+    "........y....",
+    ".......oYo...",
+    ".......oYo...",
+    ".......yDy...",
+    "......dDd....",
+    ".....dDd.....",
+    "....dDd......",
+    "...wwl.......",
+    "..lww........",
+    ".uunu........",
+    "uun..........",
+    "un...........",
+]
+
 # Tangan kanan terkulai lemas memegang lonceng di bawah (disappointed / tired)
 RIGHT_ARM_SLUMP_GRID = [
     "uu......",
@@ -510,12 +676,138 @@ def render_frame(frame_idx: int, palette: dict[str, tuple[int, int, int, int]]) 
             clipboard_dy = 28
             bell_oy = 26
             fx_pixels = [(35, 14, "q"), (35, 15, "x")]
+    elif frame_idx in (16, 17, 18, 19):
+        # Animasi berjalan (`walk`, 4 frame) membawa tongkat pemantik obor menyala.
+        head_grid = HEAD_WALK_GRID
+        sub = frame_idx - 16
+        if sub == 0:
+            body_dy = 0
+            head_dy = 0
+            tail_grid = TAIL_PERKED_GRID
+            tail_dx = -1
+            tail_dy = -1
+            legs_grid = LEGS_WALK_STRIDE_A
+            clipboard_dx = 11
+            clipboard_dy = 27
+            bell_mode = "igniter_carry_a"
+            bell_ox = 31
+            bell_oy = 18
+            fx_pixels = [(39, 15, "Y"), (42, 17, "o")]
+        elif sub == 1:
+            body_dy = 1
+            head_dy = 1
+            tail_grid = TAIL_NORMAL_GRID
+            tail_dx = 0
+            tail_dy = 1
+            legs_grid = LEGS_WALK_PASS_A
+            clipboard_dx = 10
+            clipboard_dy = 28
+            bell_mode = "igniter_carry_b"
+            bell_ox = 31
+            bell_oy = 19
+            fx_pixels = [(40, 16, "y"), (43, 18, "Y")]
+        elif sub == 2:
+            body_dy = -1
+            head_dy = -1
+            tail_grid = TAIL_PERKED_GRID
+            tail_dx = -1
+            tail_dy = -1
+            legs_grid = LEGS_WALK_STRIDE_B
+            clipboard_dx = 11
+            clipboard_dy = 26
+            bell_mode = "igniter_carry_a"
+            bell_ox = 32
+            bell_oy = 17
+            fx_pixels = [(40, 14, "w"), (43, 16, "y")]
+        else:
+            body_dy = 1
+            head_dy = 1
+            tail_grid = TAIL_NORMAL_GRID
+            tail_dx = 1
+            tail_dy = 1
+            legs_grid = LEGS_WALK_PASS_B
+            clipboard_dx = 10
+            clipboard_dy = 28
+            bell_mode = "igniter_carry_b"
+            bell_ox = 31
+            bell_oy = 19
+            fx_pixels = [(41, 16, "o"), (39, 17, "Y")]
+    elif frame_idx in (20, 21, 22, 23):
+        # Animasi menyalakan obor (`light_torch`, 4 frame): angkat -> sulut -> kobaran -> puas.
+        sub = frame_idx - 20
+        if sub == 0:
+            head_grid = HEAD_ALERT_GRID
+            tail_grid = TAIL_PERKED_GRID
+            body_dy = 0
+            head_dy = 0
+            tail_dy = -1
+            legs_grid = LEGS_STAND_GRID
+            clipboard_dx = 10
+            clipboard_dy = 27
+            bell_mode = "igniter_raise"
+            bell_ox = 30
+            bell_oy = 16
+            fx_pixels = [(39, 13, "y"), (42, 14, "o"), (41, 12, "Y")]
+        elif sub == 1:
+            head_grid = HEAD_ALERT_GRID
+            tail_grid = TAIL_PERKED_GRID
+            body_dy = -1
+            head_dy = -1
+            tail_dx = -1
+            tail_dy = -1
+            legs_grid = LEGS_STEP_GRID
+            clipboard_dx = 10
+            clipboard_dy = 26
+            bell_mode = "igniter_strike"
+            bell_ox = 30
+            bell_oy = 14
+            fx_pixels = [
+                (40, 10, "w"),
+                (43, 11, "Y"),
+                (45, 13, "o"),
+                (44, 16, "y"),
+                (38, 12, "o"),
+            ]
+        elif sub == 2:
+            head_grid = HEAD_ALERT_GRID
+            tail_grid = TAIL_PERKED_GRID
+            body_dy = -1
+            head_dy = -1
+            tail_dx = -1
+            tail_dy = -1
+            legs_grid = LEGS_STEP_GRID
+            clipboard_dx = 10
+            clipboard_dy = 26
+            bell_mode = "igniter_flare"
+            bell_ox = 30
+            bell_oy = 13
+            fx_pixels = [
+                (38, 9, "Y"),
+                (42, 9, "w"),
+                (45, 11, "Y"),
+                (46, 14, "o"),
+                (45, 17, "e"),
+                (37, 13, "y"),
+            ]
+        else:
+            head_grid = HEAD_PROUD_GRID
+            tail_grid = TAIL_PERKED_GRID
+            body_dy = 0
+            head_dy = 0
+            tail_dy = 0
+            legs_grid = LEGS_STAND_GRID
+            clipboard_dx = 10
+            clipboard_dy = 27
+            bell_mode = "igniter_check"
+            bell_ox = 30
+            bell_oy = 17
+            fx_pixels = [(38, 13, "Y"), (41, 14, "y"), (40, 11, "w")]
 
     # Urutan lapisan: ekor di belakang -> kaki -> torso -> rantai monokel -> tangan & item -> kepala -> outline -> FX
     put_grid(canvas, tail_grid, 5 + tail_dx, 14 + tail_dy)
 
     legs_y = 37 if body_dy < 0 else 38
-    if body_dy < 0:
+    if body_dy < 0 and frame_idx < 16:
         legs_grid = LEGS_STEP_GRID
     put_grid(canvas, legs_grid, 19, legs_y)
     put_grid(canvas, TORSO_GRID, 18, 25 + body_dy)
@@ -528,7 +820,7 @@ def render_frame(frame_idx: int, palette: dict[str, tuple[int, int, int, int]]) 
     put_grid(canvas, LEFT_ARM_GRID, 15, 26 + body_dy)
     put_grid(canvas, CLIPBOARD_GRID, clipboard_dx, clipboard_dy)
 
-    # Tangan kanan & lonceng / pena / piala acorn
+    # Tangan kanan & lonceng / pena / piala acorn / tongkat pemantik obor
     if bell_mode == "idle":
         put_grid(canvas, RIGHT_ARM_BELL_IDLE, bell_ox, bell_oy)
     elif bell_mode == "up_l":
@@ -541,6 +833,18 @@ def render_frame(frame_idx: int, palette: dict[str, tuple[int, int, int, int]]) 
         put_grid(canvas, RIGHT_ARM_CELEBRATE_GRID, bell_ox, bell_oy)
     elif bell_mode == "slump":
         put_grid(canvas, RIGHT_ARM_SLUMP_GRID, bell_ox, bell_oy)
+    elif bell_mode == "igniter_carry_a":
+        put_grid(canvas, RIGHT_ARM_IGNITER_CARRY_A, bell_ox, bell_oy)
+    elif bell_mode == "igniter_carry_b":
+        put_grid(canvas, RIGHT_ARM_IGNITER_CARRY_B, bell_ox, bell_oy)
+    elif bell_mode == "igniter_raise":
+        put_grid(canvas, RIGHT_ARM_IGNITER_RAISE, bell_ox, bell_oy)
+    elif bell_mode == "igniter_strike":
+        put_grid(canvas, RIGHT_ARM_IGNITER_STRIKE, bell_ox, bell_oy)
+    elif bell_mode == "igniter_flare":
+        put_grid(canvas, RIGHT_ARM_IGNITER_FLARE, bell_ox, bell_oy)
+    elif bell_mode == "igniter_check":
+        put_grid(canvas, RIGHT_ARM_IGNITER_CHECK, bell_ox, bell_oy)
 
     # Kepala tupai berdaun Yggdrasil di atas kerah (tinggi penuh 16 baris -> y=8..25)
     put_grid(canvas, head_grid, 15, 9 + head_dy)
@@ -603,6 +907,18 @@ def build_metadata() -> dict:
                 "fps": 3,
                 "loop": True,
             },
+            "walk": {
+                "frames": [16, 17, 18, 19],
+                "durationsMs": [125, 125, 125, 125],
+                "fps": 8,
+                "loop": True,
+            },
+            "light_torch": {
+                "frames": [20, 21, 22, 23],
+                "durationsMs": [160, 150, 170, 180],
+                "fps": 6,
+                "loop": True,
+            },
         },
         "wearables": [],
     }
@@ -631,7 +947,7 @@ def main() -> int:
 
     sheet = Image.new("RGBA", (SHEET_W, SHEET_H), (0, 0, 0, 0))
     frames: list[Image.Image] = []
-    for idx in range(16):
+    for idx in range(TOTAL_FRAMES):
         frame = render_frame(idx, palette)
         frames.append(frame)
         frame.save(TMP_DIR / f"butler_frame_{idx:02d}.png")

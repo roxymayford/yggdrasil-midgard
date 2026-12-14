@@ -68,7 +68,7 @@ enum class HdShaderLevel(
 }
 
 /**
- * Empat musim dunia *Seven Sins Realm* yang berganti setiap **1 minggu waktu nyata (7 hari)**
+ * Empat musim dunia *Seven Sins Realm* yang berganti setiap **2 hari waktu nyata**
  * secara persisten lintas sesi aplikasi dan aktif di **semua tingkat grafik (`Off..Max`)**.
  */
 enum class WorldSeason(
@@ -101,7 +101,7 @@ enum class WorldSeason(
 }
 
 /**
- * Mode penentuan musim: [AUTO] mengikuti kalender persisten 1 minggu waktu nyata per musim,
+ * Mode penentuan musim: [AUTO] mengikuti kalender persisten 2 hari waktu nyata per musim,
  * atau pengguna dapat mengunci musim tertentu untuk pratinjau langsung.
  */
 enum class SeasonOverrideMode(
@@ -137,7 +137,7 @@ enum class SeasonOverrideMode(
 }
 
 /**
- * Snapshot hasil resolusi kalender musim 7 hari waktu nyata.
+ * Snapshot hasil resolusi kalender musim 2 hari waktu nyata.
  */
 @Immutable
 data class SeasonCalendarStatus(
@@ -147,12 +147,13 @@ data class SeasonCalendarStatus(
 )
 
 /**
- * Kalender musim deterministik berdurasi **7 hari penuh waktu nyata** per musim (`604.800.000 ms`)
+ * Kalender musim deterministik berdurasi **2 hari penuh waktu nyata** per musim (`172.800.000 ms`)
  * berbasis timestamp jangkar persisten sehingga menutup/membuka HP tidak pernah mengubah musim tiba-tiba.
  */
 object WorldSeasonCalendar {
     const val ONE_DAY_MS: Long = 24L * 60L * 60L * 1_000L
-    const val SEASON_DURATION_MS: Long = 7L * ONE_DAY_MS
+    const val SEASON_DURATION_DAYS: Int = 2
+    const val SEASON_DURATION_MS: Long = SEASON_DURATION_DAYS.toLong() * ONE_DAY_MS
 
     fun resolveStatus(
         nowEpochMs: Long,
@@ -169,11 +170,12 @@ object WorldSeasonCalendar {
         }
         val effectiveAnchor = if (anchorEpochMs > 0L) anchorEpochMs else nowEpochMs
         val elapsedMs = (nowEpochMs - effectiveAnchor).coerceAtLeast(0L)
-        val weekIndex = (elapsedMs / SEASON_DURATION_MS)
-        val seasonIdx = (weekIndex % WorldSeason.entries.size.toLong()).toInt()
-        val intoWeekMs = elapsedMs % SEASON_DURATION_MS
-        val remainingMs = SEASON_DURATION_MS - intoWeekMs
-        val remainingDays = ((remainingMs + ONE_DAY_MS - 1L) / ONE_DAY_MS).toInt().coerceIn(1, 7)
+        val cycleIndex = (elapsedMs / SEASON_DURATION_MS)
+        val seasonIdx = (cycleIndex % WorldSeason.entries.size.toLong()).toInt()
+        val intoCycleMs = elapsedMs % SEASON_DURATION_MS
+        val remainingMs = SEASON_DURATION_MS - intoCycleMs
+        val remainingDays = ((remainingMs + ONE_DAY_MS - 1L) / ONE_DAY_MS).toInt()
+            .coerceIn(1, SEASON_DURATION_DAYS)
         return SeasonCalendarStatus(
             activeSeason = WorldSeason.entries[seasonIdx],
             remainingDays = remainingDays,

@@ -9,8 +9,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,11 +25,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -45,6 +55,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -73,9 +84,12 @@ import com.roxymayford.roxterm.domain.model.HostKeyPin
 import com.roxymayford.roxterm.domain.model.PaletteVariant
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
 import com.roxymayford.roxterm.domain.model.WorldSeason
+import com.roxymayford.roxterm.ui.theme.GrowtopiaGoldBorder
+import com.roxymayford.roxterm.ui.theme.GrowtopiaOutline
 import com.roxymayford.roxterm.ui.theme.RoxBgVoid
 import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
 import com.roxymayford.roxterm.ui.world.camera.CameraController
+import com.roxymayford.roxterm.ui.world.camera.WorldZoomMath
 import com.roxymayford.roxterm.ui.world.hud.AgentRosterDialog
 import com.roxymayford.roxterm.ui.world.hud.BotInteractModalDialog
 import com.roxymayford.roxterm.ui.world.hud.CreateAgentSessionDialog
@@ -116,10 +130,10 @@ import com.roxymayford.roxterm.ui.world.tile.BoothSlot
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
-import kotlin.math.floor
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
@@ -179,10 +193,23 @@ class WorldSimulationState {
     val livingInteraction = LivingWorldInteractionController()
     val fishingController = FishingController()
     val diningFeastController = DiningFeastController()
+    val torchLighterController = TorchLighterController(RealmLayout.build()).apply {
+        syncStateToClock(CelestialOrbitMath.currentLocalSecondsOfDay())
+    }
+    private val torchLighterFeedback = TorchLighterStepFeedback()
+    var lastReportedButlerX = RealmLayout.DEFAULT_SPAWN_X - 48f
+    var lastReportedButlerY = RealmLayout.DEFAULT_SPAWN_Y
     val inputController = PlatformerInputController()
     val tuning = PlatformerTuning()
     val frameTick = mutableLongStateOf(0L)
     val isPlayerGrabbedState = mutableStateOf(false)
+    val zoomBadgeState = mutableFloatStateOf(WorldZoomMath.DEFAULT_ZOOM_FACTOR)
+
+    var targetZoomFactor = WorldZoomMath.DEFAULT_ZOOM_FACTOR
+    var currentZoomFactor = WorldZoomMath.DEFAULT_ZOOM_FACTOR
+    var isLandscapeViewport = false
+    val isZoomAnimating: Boolean
+        get() = abs(currentZoomFactor - targetZoomFactor) > 0.002f
 
     var accumulatorSec = 0f
     var elapsedMs = 0L
@@ -226,6 +253,63 @@ class WorldSimulationState {
             currentElapsedMs = elapsedMs,
             spawnElapsedMs = spawnAt
         )
+    }
+
+    /**
+     * Menerapkan perubahan pinch-to-zoom dua jari berfokus langsung ke karakter pemain (Devil),
+     * dengan batas zoom-out 3× default dan batas zoom-in maksimal memenuhi layar oleh karakter.
+     */
+    fun applyPinchZoom(zoomChange: Float, world: RealmWorld, isLandscape: Boolean) {
+        if (!zoomChange.isFinite() || zoomChange <= 0f) return
+        isLandscapeViewport = isLandscape
+        val vw = cameraSnapshot.viewportWidthPx
+        val vh = cameraSnapshot.viewportHeightPx
+        val worldW = world.tileMap.worldWidthPx
+        val worldH = world.tileMap.worldHeightPx
+        if (vw <= 1f || vh <= 1f || worldH <= 1f) return
+
+        val baseScale = WorldZoomMath.computeBaseIntegerWorldScale(vw, vh, worldH, isLandscape)
+        val clamped = WorldZoomMath.clampZoomFactor(targetZoomFactor * zoomChange, vw, vh, baseScale)
+        targetZoomFactor = clamped
+        currentZoomFactor = clamped
+
+        val maxZoom = WorldZoomMath.computeMaxZoomFactor(vw, vh, baseScale)
+        val effectiveScale = (baseScale * clamped).coerceAtLeast(WorldZoomMath.MIN_SAFE_WORLD_SCALE)
+        cameraSnapshot.worldScale = effectiveScale
+        cameraSnapshot.zoomFactor = clamped
+
+        val viewW = (vw / effectiveScale).coerceAtLeast(64f)
+        val viewH = (vh / effectiveScale).coerceAtLeast(64f)
+        val tightness = WorldZoomMath.computeZoomInTightness(clamped, maxZoom)
+        val targetOffsetY = WorldZoomMath.computeCharacterFocusOffsetY(tightness)
+        cameraController.recenterOnTargetForZoom(
+            targetX = playerBody.posX,
+            targetY = playerBody.posY - targetOffsetY,
+            facingRight = playerBody.facingRight,
+            zoomInTightness = tightness,
+            viewportWorldW = viewW,
+            viewportWorldH = viewH,
+            worldWidthPx = worldW,
+            worldHeightPx = worldH
+        )
+        cameraSnapshot.cameraOriginX = cameraController.originX
+        cameraSnapshot.cameraOriginY = cameraController.originY
+        cameraSnapped = true
+
+        if (abs(zoomBadgeState.floatValue - clamped) >= 0.03f ||
+            abs(clamped - WorldZoomMath.DEFAULT_ZOOM_FACTOR) < 0.02f
+        ) {
+            zoomBadgeState.floatValue = clamped
+        }
+        lastUserActivityWallMs = System.currentTimeMillis()
+        frameTick.longValue = frameTick.longValue + 1L
+    }
+
+    /** Mengembalikan zoom kamera secara halus ke skala default `1.0×`. */
+    fun resetZoomToDefault() {
+        targetZoomFactor = WorldZoomMath.DEFAULT_ZOOM_FACTOR
+        lastUserActivityWallMs = System.currentTimeMillis()
+        frameTick.longValue = frameTick.longValue + 1L
     }
 
     /** Memicu animasi aksi singkat, efek squash, dan ledakan partikel saat `ACT` ditekan. */
@@ -352,6 +436,25 @@ class WorldSimulationState {
 
         val groundSurfaceWorldY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
         snowPhysicsController.ensureInitialized(world)
+        torchLighterController.syncWorld(world, daySeconds)
+        torchLighterController.step(
+            dtSec = dtSec,
+            daySeconds = daySeconds,
+            isLakeFrozen = isLakeFrozen,
+            outFeedback = torchLighterFeedback
+        )
+        if (torchLighterFeedback.emitIgniterSpark) {
+            particlePool.emitTorchIgniterSpark(
+                originX = torchLighterFeedback.sparkX,
+                originY = torchLighterFeedback.sparkY
+            )
+        }
+        if (torchLighterFeedback.justIgnited) {
+            particlePool.emitTorchIgniteBurst(
+                originX = torchLighterFeedback.ignitedTorchX,
+                originY = torchLighterFeedback.ignitedTorchY
+            )
+        }
         val rainPuddlesEnabled = effectiveHdShaderLevel.isExtremeOrMax && activeSeason != WorldSeason.WINTER
         var playerLandedThisFrame = false
         var playerLandedSpeedThisFrame = 0f
@@ -735,16 +838,39 @@ class WorldSimulationState {
             playerPose.animElapsedMs += stepDtMs
         }
 
-        val scale = cameraSnapshot.worldScale.coerceAtLeast(1f)
-        val viewW = (cameraSnapshot.viewportWidthPx / scale).coerceAtLeast(160f)
-        val viewH = (cameraSnapshot.viewportHeightPx / scale).coerceAtLeast(160f)
+        val vw = cameraSnapshot.viewportWidthPx
+        val vh = cameraSnapshot.viewportHeightPx
         val worldW = world.tileMap.worldWidthPx
         val worldH = world.tileMap.worldHeightPx
+        val baseScale = WorldZoomMath.computeBaseIntegerWorldScale(vw, vh, worldH, isLandscapeViewport)
+        val maxZoom = WorldZoomMath.computeMaxZoomFactor(vw, vh, baseScale)
+        targetZoomFactor = WorldZoomMath.clampZoomFactor(targetZoomFactor, vw, vh, baseScale)
+        if (abs(currentZoomFactor - targetZoomFactor) > 0.002f) {
+            val zoomAlpha = 1f - exp((-12f * dtSec).toDouble()).toFloat()
+            currentZoomFactor += (targetZoomFactor - currentZoomFactor) * zoomAlpha
+            if (abs(currentZoomFactor - targetZoomFactor) <= 0.003f) {
+                currentZoomFactor = targetZoomFactor
+            }
+            if (abs(zoomBadgeState.floatValue - currentZoomFactor) >= 0.03f ||
+                currentZoomFactor == WorldZoomMath.DEFAULT_ZOOM_FACTOR
+            ) {
+                zoomBadgeState.floatValue = currentZoomFactor
+            }
+        } else {
+            currentZoomFactor = WorldZoomMath.clampZoomFactor(currentZoomFactor, vw, vh, baseScale)
+        }
+        val scale = (baseScale * currentZoomFactor).coerceAtLeast(WorldZoomMath.MIN_SAFE_WORLD_SCALE)
+        cameraSnapshot.worldScale = scale
+        cameraSnapshot.zoomFactor = currentZoomFactor
+        val viewW = (vw / scale).coerceAtLeast(64f)
+        val viewH = (vh / scale).coerceAtLeast(64f)
+        val zoomTightness = WorldZoomMath.computeZoomInTightness(currentZoomFactor, maxZoom)
+        val targetOffsetY = WorldZoomMath.computeCharacterFocusOffsetY(zoomTightness)
 
         if (!cameraSnapped) {
             cameraController.snapTo(
                 targetX = playerBody.posX,
-                targetY = playerBody.posY - CAMERA_TARGET_OFFSET_Y,
+                targetY = playerBody.posY - targetOffsetY,
                 facingRight = playerBody.facingRight,
                 viewportWorldW = viewW,
                 viewportWorldH = viewH,
@@ -755,14 +881,15 @@ class WorldSimulationState {
         } else {
             cameraController.update(
                 targetX = playerBody.posX,
-                targetY = playerBody.posY - CAMERA_TARGET_OFFSET_Y,
+                targetY = playerBody.posY - targetOffsetY,
                 facingRight = playerBody.facingRight,
                 dtSec = dtSec,
                 viewportWorldW = viewW,
                 viewportWorldH = viewH,
                 worldWidthPx = worldW,
                 worldHeightPx = worldH,
-                reduceCameraShake = reduceCameraShake
+                reduceCameraShake = reduceCameraShake,
+                zoomInTightness = zoomTightness
             )
         }
 
@@ -787,7 +914,8 @@ class WorldSimulationState {
             hasGreed = false,
             lavaStartTileX = world.lavaStartTileX,
             lavaWidthTiles = world.lavaWidthTiles,
-            emitSwordSparkles = isHoldingDefaultSwords
+            emitSwordSparkles = isHoldingDefaultSwords,
+            torchLitStates = torchLighterController.torchLitStates
         )
 
         val maxHdParticles = when (effectiveHdShaderLevel) {
@@ -1442,7 +1570,11 @@ fun WorldScreen(
     }
 
     val latestWorld by rememberUpdatedState(worldLayout)
+    val latestIsLandscape by rememberUpdatedState(isLandscape)
     val latestNodes by rememberUpdatedState(uiState.agentNodes)
+    LaunchedEffect(isLandscape) {
+        simulation.isLandscapeViewport = isLandscape
+    }
     val latestPositionCallback by rememberUpdatedState(onPlayerPositionChanged)
     val latestActionCallback by rememberUpdatedState(onActionPressed)
     val latestReduceShake by rememberUpdatedState(uiState.reduceCameraShake)
@@ -1512,6 +1644,8 @@ fun WorldScreen(
                     !simulation.seasonController.isSnowstormActive &&
                     !simulation.fishingController.isActive &&
                     !simulation.diningFeastController.hasFish &&
+                    !simulation.torchLighterController.isBusyLightingTorches &&
+                    !simulation.isZoomAnimating &&
                     idleMillis >= IDLE_THROTTLE_AFTER_MS
 
                 if (shouldThrottle30Fps) {
@@ -1563,9 +1697,13 @@ fun WorldScreen(
 
                 val dx = simulation.playerBody.posX - simulation.lastReportedPlayerX
                 val dy = simulation.playerBody.posY - simulation.lastReportedPlayerY
-                if (dx * dx + dy * dy >= 2.25f) {
+                val bdx = simulation.torchLighterController.x - simulation.lastReportedButlerX
+                val bdy = simulation.torchLighterController.y - simulation.lastReportedButlerY
+                if (dx * dx + dy * dy >= 2.25f || bdx * bdx + bdy * bdy >= 16f) {
                     simulation.lastReportedPlayerX = simulation.playerBody.posX
                     simulation.lastReportedPlayerY = simulation.playerBody.posY
+                    simulation.lastReportedButlerX = simulation.torchLighterController.x
+                    simulation.lastReportedButlerY = simulation.torchLighterController.y
                     latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
                 }
             }
@@ -2080,7 +2218,11 @@ private fun WorldPlatformerViewport(
     modifier: Modifier = Modifier
 ) {
     val latestWorld by rememberUpdatedState(worldLayout)
+    val latestIsLandscape by rememberUpdatedState(isLandscape)
     val latestNodes by rememberUpdatedState(uiState.agentNodes)
+    LaunchedEffect(isLandscape) {
+        simulation.isLandscapeViewport = isLandscape
+    }
     val latestBooths by rememberUpdatedState(worldLayout.booths)
     val latestOnBotTapped by rememberUpdatedState(onBotTapped)
     val latestOnEmptyBoothTapped by rememberUpdatedState(onEmptyBoothTapped)
@@ -2161,28 +2303,62 @@ private fun WorldPlatformerViewport(
                 val vw = size.width.toFloat()
                 val vh = size.height.toFloat()
                 if (vw > 1f && vh > 1f) {
-                    val integerScale = computeIntegerWorldScale(
+                    simulation.isLandscapeViewport = isLandscape
+                    val baseScale = WorldZoomMath.computeBaseIntegerWorldScale(
                         viewportW = vw,
                         viewportH = vh,
                         worldHeightPx = worldLayout.tileMap.worldHeightPx,
                         isLandscape = isLandscape
                     )
+                    val clampedZoom = WorldZoomMath.clampZoomFactor(
+                        rawZoom = simulation.currentZoomFactor,
+                        viewportW = vw,
+                        viewportH = vh,
+                        baseScale = baseScale
+                    )
+                    simulation.currentZoomFactor = clampedZoom
+                    simulation.targetZoomFactor = WorldZoomMath.clampZoomFactor(
+                        rawZoom = simulation.targetZoomFactor,
+                        viewportW = vw,
+                        viewportH = vh,
+                        baseScale = baseScale
+                    )
+                    val effectiveScale = (baseScale * clampedZoom).coerceAtLeast(WorldZoomMath.MIN_SAFE_WORLD_SCALE)
                     simulation.cameraSnapshot.viewportWidthPx = vw
                     simulation.cameraSnapshot.viewportHeightPx = vh
-                    simulation.cameraSnapshot.worldScale = integerScale
+                    simulation.cameraSnapshot.worldScale = effectiveScale
+                    simulation.cameraSnapshot.zoomFactor = clampedZoom
+                    val viewW = (vw / effectiveScale).coerceAtLeast(64f)
+                    val viewH = (vh / effectiveScale).coerceAtLeast(64f)
+                    val maxZoom = WorldZoomMath.computeMaxZoomFactor(vw, vh, baseScale)
+                    val tightness = WorldZoomMath.computeZoomInTightness(clampedZoom, maxZoom)
+                    val targetOffsetY = WorldZoomMath.computeCharacterFocusOffsetY(tightness)
                     if (!simulation.cameraSnapped) {
                         simulation.cameraController.snapTo(
                             targetX = simulation.playerBody.posX,
-                            targetY = simulation.playerBody.posY - 26f,
+                            targetY = simulation.playerBody.posY - targetOffsetY,
                             facingRight = simulation.playerBody.facingRight,
-                            viewportWorldW = vw / integerScale,
-                            viewportWorldH = vh / integerScale,
+                            viewportWorldW = viewW,
+                            viewportWorldH = viewH,
                             worldWidthPx = worldLayout.tileMap.worldWidthPx,
                             worldHeightPx = worldLayout.tileMap.worldHeightPx
                         )
                         simulation.cameraSnapshot.cameraOriginX = simulation.cameraController.originX
                         simulation.cameraSnapshot.cameraOriginY = simulation.cameraController.originY
                         simulation.cameraSnapped = true
+                    } else {
+                        simulation.cameraController.recenterOnTargetForZoom(
+                            targetX = simulation.playerBody.posX,
+                            targetY = simulation.playerBody.posY - targetOffsetY,
+                            facingRight = simulation.playerBody.facingRight,
+                            zoomInTightness = tightness,
+                            viewportWorldW = viewW,
+                            viewportWorldH = viewH,
+                            worldWidthPx = worldLayout.tileMap.worldWidthPx,
+                            worldHeightPx = worldLayout.tileMap.worldHeightPx
+                        )
+                        simulation.cameraSnapshot.cameraOriginX = simulation.cameraController.originX
+                        simulation.cameraSnapshot.cameraOriginY = simulation.cameraController.originY
                     }
                 }
             }
@@ -2222,9 +2398,10 @@ private fun WorldPlatformerViewport(
                 }
             }
             .pointerInput(Unit) {
-                detectTapGestures { offset ->
+                val touchSlop = viewConfiguration.touchSlop
+                fun handleWorldTap(offset: Offset) {
                     val snap = simulation.cameraSnapshot
-                    val scale = snap.worldScale.coerceAtLeast(1f)
+                    val scale = snap.worldScale.coerceAtLeast(WorldZoomMath.MIN_SAFE_WORLD_SCALE)
                     val worldX = ((offset.x - snap.shakeOffsetX) / scale) + snap.cameraOriginX
                     val worldY = ((offset.y - snap.shakeOffsetY) / scale) + snap.cameraOriginY
 
@@ -2236,7 +2413,7 @@ private fun WorldPlatformerViewport(
                         ) {
                             simulation.lastUserActivityWallMs = System.currentTimeMillis()
                             latestOnBotTapped(n.sessionName)
-                            return@detectTapGestures
+                            return
                         }
                         if (abs(worldX - n.doorX) <= 20f &&
                             worldY in (n.doorY - 52f)..(n.doorY + 6f)
@@ -2247,7 +2424,7 @@ private fun WorldPlatformerViewport(
                             } else {
                                 latestOnDoorTapped(n.sessionName)
                             }
-                            return@detectTapGestures
+                            return
                         }
                     }
 
@@ -2261,7 +2438,7 @@ private fun WorldPlatformerViewport(
                         ) {
                             simulation.lastUserActivityWallMs = System.currentTimeMillis()
                             latestOnEmptyBoothTapped(booth)
-                            return@detectTapGestures
+                            return
                         }
                     }
 
@@ -2270,15 +2447,25 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnWhiteDoorTapped()
-                        return@detectTapGestures
+                        return
                     }
 
-                    if (abs(worldX - latestWorld.butlerX) <= 30f &&
-                        worldY in (latestWorld.butlerY - 52f)..(latestWorld.butlerY + 10f)
+                    val tapButlerX = if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.x
+                    } else {
+                        latestWorld.butlerX
+                    }
+                    val tapButlerY = if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.y
+                    } else {
+                        latestWorld.butlerY
+                    }
+                    if (abs(worldX - tapButlerX) <= 30f &&
+                        worldY in (tapButlerY - 52f)..(tapButlerY + 10f)
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnButlerTapped()
-                        return@detectTapGestures
+                        return
                     }
 
                     if (abs(worldX - latestWorld.yggdrasilX) <= 84f &&
@@ -2286,7 +2473,7 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnYggdrasilTapped()
-                        return@detectTapGestures
+                        return
                     }
 
                     if (abs(worldX - latestWorld.erebusX) <= 30f &&
@@ -2294,7 +2481,7 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnErebusTapped()
-                        return@detectTapGestures
+                        return
                     }
 
                     if (simulation.fishingController.isActive &&
@@ -2303,7 +2490,7 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnLakeTapped()
-                        return@detectTapGestures
+                        return
                     }
 
                     if (abs(worldX - latestWorld.fishingRackX) <= 28f &&
@@ -2311,7 +2498,7 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnFishingRackTapped()
-                        return@detectTapGestures
+                        return
                     }
 
                     if (abs(worldX - latestWorld.diningX) <= 78f &&
@@ -2319,7 +2506,7 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnDiningTableTapped()
-                        return@detectTapGestures
+                        return
                     }
 
                     if (worldX in (latestWorld.lakeLeftWorldX - 12f)..(latestWorld.lakeRightWorldX + 24f) &&
@@ -2327,7 +2514,61 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnLakeTapped()
-                        return@detectTapGestures
+                        return
+                    }
+                }
+
+                awaitEachGesture {
+                    val firstDown = awaitFirstDown(requireUnconsumed = true)
+                    val downId = firstDown.id
+                    val downPos = firstDown.position
+                    var lastTapPos = downPos
+                    var hadMultiTouch = false
+                    var exceededSlop = false
+                    var wasConsumed = firstDown.isConsumed
+
+                    do {
+                        val event = awaitPointerEvent()
+                        var pressedCount = 0
+                        for (i in event.changes.indices) {
+                            if (event.changes[i].pressed) {
+                                pressedCount++
+                            }
+                        }
+                        if (pressedCount >= 2) {
+                            hadMultiTouch = true
+                            val zoomChange = event.calculateZoom()
+                            if (zoomChange.isFinite() && abs(zoomChange - 1f) > 0.002f) {
+                                simulation.applyPinchZoom(
+                                    zoomChange = zoomChange,
+                                    world = latestWorld,
+                                    isLandscape = latestIsLandscape
+                                )
+                            }
+                            for (i in event.changes.indices) {
+                                val change = event.changes[i]
+                                if (change.positionChanged()) {
+                                    change.consume()
+                                }
+                            }
+                        } else {
+                            for (i in event.changes.indices) {
+                                val change = event.changes[i]
+                                if (change.id == downId) {
+                                    lastTapPos = change.position
+                                    if (change.isConsumed) {
+                                        wasConsumed = true
+                                    }
+                                    if ((change.position - downPos).getDistance() > touchSlop) {
+                                        exceededSlop = true
+                                    }
+                                }
+                            }
+                        }
+                    } while (pressedCount > 0)
+
+                    if (!hadMultiTouch && !exceededSlop && !wasConsumed) {
+                        handleWorldTap(lastTapPos)
                     }
                 }
             }
@@ -2370,7 +2611,8 @@ private fun WorldPlatformerViewport(
                     reduceFlashing = uiState.reduceFlashing,
                     windStrength = simulation.weatherController.windStrength,
                     windPhaseSec = simulation.weatherController.windPhaseSec,
-                    enableWindSway = hdShaderEnabled && hdShaderPipeline.frameContext.features.windSwayFoliage
+                    enableWindSway = hdShaderEnabled && hdShaderPipeline.frameContext.features.windSwayFoliage,
+                    torchLitStates = simulation.torchLighterController.torchLitStates
                 )
             }
 
@@ -2694,6 +2936,21 @@ private fun WorldPlatformerViewport(
                 )
             }
 
+            val butlerBusyNow = simulation.torchLighterController.isBusyLightingTorches
+            val butlerLiveX = if (butlerBusyNow) simulation.torchLighterController.x else worldLayout.butlerX
+            val butlerLiveY = if (butlerBusyNow) simulation.torchLighterController.y else worldLayout.butlerY
+            val butlerLiveFacingRight = if (butlerBusyNow) {
+                simulation.torchLighterController.facingRight
+            } else {
+                simulation.playerPose.x >= butlerLiveX
+            }
+            val butlerLiveAnim = simulation.torchLighterController.activeAnimOverride() ?: butlerSummary.mood.animName
+            val butlerLiveAnimElapsedMs = if (butlerBusyNow) {
+                simulation.torchLighterController.animElapsedMs
+            } else {
+                simulation.elapsedMs
+            }
+
             // Bayangan Pass 2 (SETELAH prop latar Yggdrasil, dinding kayu Gubuk, Nest, Meja Makan, & Pintu;
             // SEBELUM karakter & NPC): agar bayangan Devil, Naga, Butler, Erebus, & Bot jatuh nyata ke dinding & batang!
             if (hdShaderEnabled) {
@@ -2708,7 +2965,12 @@ private fun WorldPlatformerViewport(
                     snowmen = simulation.snowmanController.snowmen,
                     isSnowstormActive = isSnowstormActiveNow,
                     isWinterSnow = isWinterNow || hasDynamicSnow,
-                    elapsedMs = simulation.elapsedMs
+                    elapsedMs = simulation.elapsedMs,
+                    butlerWorldX = butlerLiveX,
+                    butlerWorldY = butlerLiveY,
+                    butlerFacingRight = butlerLiveFacingRight,
+                    butlerAnimName = butlerLiveAnim,
+                    butlerAnimElapsedMs = butlerLiveAnimElapsedMs
                 )
             }
 
@@ -2841,16 +3103,15 @@ private fun WorldPlatformerViewport(
                     }
                 }
 
-                // Gambar NPC Butler Ratatoskr di sebelah Pohon Yggdrasil.
+                // Gambar NPC Butler Ratatoskr (di sebelah Yggdrasil atau berjalan menyalakan obor sore 17:00–18:00).
                 val butlerAtlas = spriteBundle.butlerAtlas
                 if (butlerAtlas != null) {
-                    val butlerAnim = butlerSummary.mood.animName
-                    val butlerStatus = when (butlerSummary.mood) {
-                        ButlerMood.DISAPPOINTED -> AgentStatus.ERROR
-                        ButlerMood.ALERT -> AgentStatus.WAITING_APPROVAL
-                        ButlerMood.BUSY -> AgentStatus.WORKING
-                        ButlerMood.PROUD,
-                        ButlerMood.CALM -> AgentStatus.IDLE
+                    val butlerStatus = when {
+                        butlerBusyNow -> AgentStatus.WORKING
+                        butlerSummary.mood == ButlerMood.DISAPPOINTED -> AgentStatus.ERROR
+                        butlerSummary.mood == ButlerMood.ALERT -> AgentStatus.WAITING_APPROVAL
+                        butlerSummary.mood == ButlerMood.BUSY -> AgentStatus.WORKING
+                        else -> AgentStatus.IDLE
                     }
                     val drewNormalButler = hdShaderEnabled &&
                         butlerStatus != AgentStatus.ERROR &&
@@ -2860,11 +3121,11 @@ private fun WorldPlatformerViewport(
                             drawScope = this,
                             normalCacheKey = "butler_npc",
                             loaded = butlerAtlas,
-                            worldX = worldLayout.butlerX,
-                            worldY = worldLayout.butlerY,
-                            facingRight = simulation.playerPose.x >= worldLayout.butlerX,
-                            animName = butlerAnim,
-                            animElapsedMs = simulation.elapsedMs,
+                            worldX = butlerLiveX,
+                            worldY = butlerLiveY,
+                            facingRight = butlerLiveFacingRight,
+                            animName = butlerLiveAnim,
+                            animElapsedMs = butlerLiveAnimElapsedMs,
                             torches = worldLayout.torches,
                             world = worldLayout,
                             isSnowstormActive = isSnowstormActiveNow
@@ -2873,14 +3134,14 @@ private fun WorldPlatformerViewport(
                         CharacterRenderer.drawCharacter(
                             drawScope = this,
                             loaded = butlerAtlas,
-                            worldX = worldLayout.butlerX,
-                            worldY = worldLayout.butlerY,
+                            worldX = butlerLiveX,
+                            worldY = butlerLiveY,
                             cameraOriginX = effectiveCamX,
                             cameraOriginY = effectiveCamY,
                             worldScale = worldScale,
-                            facingRight = simulation.playerPose.x >= worldLayout.butlerX,
-                            animName = butlerAnim,
-                            animElapsedMs = simulation.elapsedMs,
+                            facingRight = butlerLiveFacingRight,
+                            animName = butlerLiveAnim,
+                            animElapsedMs = butlerLiveAnimElapsedMs,
                             status = butlerStatus,
                             skin = CharacterSkin.DEVIL,
                             paletteVariant = PaletteVariant.DEFAULT,
@@ -3205,7 +3466,9 @@ private fun WorldPlatformerViewport(
                 elapsedMs = simulation.elapsedMs,
                 reduceFlashing = uiState.reduceFlashing,
                 playerWorldX = simulation.playerPose.x,
-                playerWorldY = simulation.playerPose.y
+                playerWorldY = simulation.playerPose.y,
+                torchLitStates = simulation.torchLighterController.torchLitStates,
+                isUltraOrHigher = uiState.effectiveHdShaderLevel.isUltraOrHigher
             )
 
             // Oklusi bayangan pasca-cahaya obor agar pendaran jingga obor malam/Neraka tidak menghapus bayangan!
@@ -3351,14 +3614,16 @@ private fun WorldPlatformerViewport(
                 val viewportH = size.height
                 if (viewportW <= 1f || viewportH <= 1f) return@Canvas
 
-                val worldScale = computeIntegerWorldScale(
+                val worldScale = WorldZoomMath.computeEffectiveWorldScale(
                     viewportW = viewportW,
                     viewportH = viewportH,
                     worldHeightPx = worldLayout.tileMap.worldHeightPx,
-                    isLandscape = isLandscape
+                    isLandscape = isLandscape,
+                    zoomFactor = simulation.currentZoomFactor
                 )
                 val snap = simulation.cameraSnapshot
                 snap.worldScale = worldScale
+                snap.zoomFactor = simulation.currentZoomFactor
                 snap.viewportWidthPx = viewportW
                 snap.viewportHeightPx = viewportH
 
@@ -3395,7 +3660,18 @@ private fun WorldPlatformerViewport(
                     isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
                     isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
                     weatherRainIntensity = simulation.weatherController.rainIntensity,
-                    weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity
+                    weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity,
+                    torchLitStates = simulation.torchLighterController.torchLitStates,
+                    butlerWorldX = if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.x
+                    } else {
+                        worldLayout.butlerX
+                    },
+                    butlerWorldY = if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.y
+                    } else {
+                        worldLayout.butlerY
+                    }
                 )
 
                 ParallaxBackgroundRenderer.draw(
@@ -3425,11 +3701,12 @@ private fun WorldPlatformerViewport(
                         val lw = size.width
                         val lh = size.height
                         if (lw > 1f && lh > 1f) {
-                            val layerScale = computeIntegerWorldScale(
+                            val layerScale = WorldZoomMath.computeEffectiveWorldScale(
                                 viewportW = lw,
                                 viewportH = lh,
                                 worldHeightPx = worldLayout.tileMap.worldHeightPx,
-                                isLandscape = isLandscape
+                                isLandscape = isLandscape,
+                                zoomFactor = simulation.currentZoomFactor
                             )
                             val snap = simulation.cameraSnapshot
                             val layerCamX = snap.cameraOriginX - (snap.shakeOffsetX / layerScale)
@@ -3460,7 +3737,18 @@ private fun WorldPlatformerViewport(
                                 isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
                                 isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
                                 weatherRainIntensity = simulation.weatherController.rainIntensity,
-                                weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity
+                                weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity,
+                                torchLitStates = simulation.torchLighterController.torchLitStates,
+                                butlerWorldX = if (simulation.torchLighterController.isBusyLightingTorches) {
+                                    simulation.torchLighterController.x
+                                } else {
+                                    worldLayout.butlerX
+                                },
+                                butlerWorldY = if (simulation.torchLighterController.isBusyLightingTorches) {
+                                    simulation.torchLighterController.y
+                                } else {
+                                    worldLayout.butlerY
+                                }
                             )
                             renderEffect = hdShaderPipeline.buildWorldChainRenderEffect(
                                 weather = simulation.weatherController,
@@ -3478,11 +3766,12 @@ private fun WorldPlatformerViewport(
                 val viewportH = size.height
                 if (viewportW <= 1f || viewportH <= 1f) return@Canvas
 
-                val worldScale = computeIntegerWorldScale(
+                val worldScale = WorldZoomMath.computeEffectiveWorldScale(
                     viewportW = viewportW,
                     viewportH = viewportH,
                     worldHeightPx = worldLayout.tileMap.worldHeightPx,
-                    isLandscape = isLandscape
+                    isLandscape = isLandscape,
+                    zoomFactor = simulation.currentZoomFactor
                 )
                 val snap = simulation.cameraSnapshot
                 val visibleWorldW = viewportW / worldScale
@@ -3510,11 +3799,12 @@ private fun WorldPlatformerViewport(
                 val viewportH = size.height
                 if (viewportW <= 1f || viewportH <= 1f) return@Canvas
 
-                val worldScale = computeIntegerWorldScale(
+                val worldScale = WorldZoomMath.computeEffectiveWorldScale(
                     viewportW = viewportW,
                     viewportH = viewportH,
                     worldHeightPx = worldLayout.tileMap.worldHeightPx,
-                    isLandscape = isLandscape
+                    isLandscape = isLandscape,
+                    zoomFactor = simulation.currentZoomFactor
                 )
                 val snap = simulation.cameraSnapshot
                 val effectiveCamX = snap.cameraOriginX - (snap.shakeOffsetX / worldScale)
@@ -3534,14 +3824,16 @@ private fun WorldPlatformerViewport(
                 val viewportH = size.height
                 if (viewportW <= 1f || viewportH <= 1f) return@Canvas
 
-                val worldScale = computeIntegerWorldScale(
+                val worldScale = WorldZoomMath.computeEffectiveWorldScale(
                     viewportW = viewportW,
                     viewportH = viewportH,
                     worldHeightPx = worldLayout.tileMap.worldHeightPx,
-                    isLandscape = isLandscape
+                    isLandscape = isLandscape,
+                    zoomFactor = simulation.currentZoomFactor
                 )
                 val snap = simulation.cameraSnapshot
                 snap.worldScale = worldScale
+                snap.zoomFactor = simulation.currentZoomFactor
                 snap.viewportWidthPx = viewportW
                 snap.viewportHeightPx = viewportH
 
@@ -3580,7 +3872,18 @@ private fun WorldPlatformerViewport(
                     isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
                     isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
                     weatherRainIntensity = simulation.weatherController.rainIntensity,
-                    weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity
+                    weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity,
+                    torchLitStates = simulation.torchLighterController.torchLitStates,
+                    butlerWorldX = if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.x
+                    } else {
+                        worldLayout.butlerX
+                    },
+                    butlerWorldY = if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.y
+                    } else {
+                        worldLayout.butlerY
+                    }
                 )
 
                 ParallaxBackgroundRenderer.draw(
@@ -3630,25 +3933,73 @@ private fun WorldPlatformerViewport(
             butlerSummary = butlerSummary,
             butlerX = worldLayout.butlerX,
             butlerY = worldLayout.butlerY,
+            butlerXProvider = {
+                if (simulation.torchLighterController.isBusyLightingTorches) {
+                    simulation.torchLighterController.x
+                } else {
+                    worldLayout.butlerX
+                }
+            },
+            butlerYProvider = {
+                if (simulation.torchLighterController.isBusyLightingTorches) {
+                    simulation.torchLighterController.y
+                } else {
+                    worldLayout.butlerY
+                }
+            },
             isButlerBubbleHidden = isButlerBubbleHidden,
             onButlerTapped = onButlerTapped,
             onHideButlerBubble = onHideButlerBubble,
             outboxActiveAgents = outboxHighlightAgents,
             modifier = Modifier.fillMaxSize()
         )
+
+        WorldZoomResetPill(
+            zoomProvider = { simulation.zoomBadgeState.floatValue },
+            isLandscape = isLandscape,
+            onResetZoom = { simulation.resetZoomToDefault() },
+            modifier = Modifier.align(Alignment.TopStart)
+        )
     }
 }
 
-private fun computeIntegerWorldScale(
-    viewportW: Float,
-    viewportH: Float,
-    worldHeightPx: Float,
-    isLandscape: Boolean
-): Float {
-    val targetVisibleW = if (isLandscape) 640f else 360f
-    val scaleByWidth = floor(viewportW / targetVisibleW).toInt().coerceAtLeast(1)
-    val minScaleForHeight = ceil(viewportH / worldHeightPx).toInt().coerceAtLeast(1)
-    return maxOf(scaleByWidth, minScaleForHeight).toFloat()
+@Composable
+private fun WorldZoomResetPill(
+    zoomProvider: () -> Float,
+    isLandscape: Boolean,
+    onResetZoom: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val zoom = zoomProvider()
+    val isZoomed = abs(zoom - WorldZoomMath.DEFAULT_ZOOM_FACTOR) >= 0.04f
+    AnimatedVisibility(
+        visible = isZoomed,
+        enter = fadeIn(tween(140)),
+        exit = fadeOut(tween(140)),
+        modifier = modifier.padding(
+            top = if (isLandscape) 48.dp else 8.dp,
+            start = 8.dp
+        )
+    ) {
+        val label = String.format(Locale.US, "%.1fx ↺", zoom)
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(GrowtopiaOutline.copy(alpha = 0.84f))
+                .border(1.5.dp, GrowtopiaGoldBorder, RoundedCornerShape(6.dp))
+                .clickable(onClick = onResetZoom)
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = label,
+                color = Color(0xFFFFF3C4),
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 internal const val DEFAULT_WORLD_HEADER_HIDDEN = true

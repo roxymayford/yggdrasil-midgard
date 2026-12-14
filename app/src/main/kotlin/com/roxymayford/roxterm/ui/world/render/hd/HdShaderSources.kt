@@ -26,11 +26,11 @@ object HdShaderSources {
 
             // Gabungkan tint atmosfer sinematik lembut dengan penggelapan tepi vignette.
             float verticalBias = mix(0.85, 1.15, 1.0 - uv.y);
-            float tintA = clamp(iGradeAlpha * verticalBias, 0.0, 0.28);
+            float tintA = clamp(iGradeAlpha * verticalBias, 0.0, 0.42);
             float3 tintRgb = iGradeColor * tintA;
-            float3 vigRgb = float3(0.03, 0.02, 0.06) * vig;
+            float3 vigRgb = float3(0.02, 0.02, 0.05) * vig;
 
-            float outA = clamp(tintA + vig * (1.0 - tintA), 0.0, 0.42);
+            float outA = clamp(tintA + vig * (1.0 - tintA), 0.0, 0.58);
             float3 outRgb = tintRgb * (1.0 - vig) + vigRgb;
             return half4(outRgb, outA);
         }
@@ -119,7 +119,7 @@ object HdShaderSources {
 
         half4 main(float2 fragCoord) {
             float2 safeRes = max(iResolution, float2(1.0, 1.0));
-            float scale = max(iWorldScale, 1.0);
+            float scale = max(iWorldScale, 0.25);
             float2 uv = fragCoord / safeRes;
             float t = iTime * max(iPulseScale, 0.0);
 
@@ -557,13 +557,13 @@ object HdShaderSources {
 
             // 4. Time-of-day cinematic color grading lembut (Porter-Duff SrcOver premultiplied).
             float verticalBias = mix(0.85, 1.15, 1.0 - uv.y);
-            float tintA = clamp(iGradeAlpha * verticalBias, 0.0, 0.24);
+            float tintA = clamp(iGradeAlpha * verticalBias, 0.0, 0.40);
             rgb = iGradeColor * tintA + rgb * (1.0 - tintA);
             outA = clamp(tintA + outA * (1.0 - tintA), 0.0, 1.0);
 
             // 5. Radial Vignette.
             float vig = smoothstep(0.36, 0.94, dist) * iVignetteStrength;
-            rgb = float3(0.03, 0.02, 0.06) * vig + rgb * (1.0 - vig);
+            rgb = float3(0.02, 0.02, 0.05) * vig + rgb * (1.0 - vig);
             outA = clamp(vig + outA * (1.0 - vig), 0.0, 1.0);
 
             // 6. Fine animated film grain (mati otomatis bila iGrainStrength == 0).
@@ -655,9 +655,9 @@ object HdShaderSources {
             float3 surfDay = float3(0.24, 0.78, 0.96);
             float3 midDay = float3(0.09, 0.44, 0.76);
             float3 deepDay = float3(0.04, 0.16, 0.39);
-            float3 surfNight = float3(0.09, 0.24, 0.48);
-            float3 midNight = float3(0.05, 0.14, 0.34);
-            float3 deepNight = float3(0.02, 0.06, 0.18);
+            float3 surfNight = float3(0.04, 0.12, 0.28);
+            float3 midNight = float3(0.02, 0.07, 0.20);
+            float3 deepNight = float3(0.01, 0.03, 0.10);
 
             float3 surfCol = mix(surfDay, surfNight, iNightFactor * 0.84);
             float3 midCol = mix(midDay, midNight, iNightFactor * 0.86);
@@ -683,7 +683,7 @@ object HdShaderSources {
             if (isHd > 0.5) {
                 // Refleksi Fresnel langit + nuansa hijau tepi padang Bumi di bagian permukaan atas.
                 float fresnel = pow(clamp(1.0 - depth, 0.0001, 1.0), 2.7);
-                float3 skyReflect = mix(float3(0.66, 0.90, 1.0), float3(0.20, 0.36, 0.62), iNightFactor * 0.82);
+                float3 skyReflect = mix(float3(0.66, 0.90, 1.0), float3(0.08, 0.16, 0.34), iNightFactor * 0.88);
                 skyReflect = mix(skyReflect, float3(1.0, 0.74, 0.52), max(iDawnFactor * 0.7, iSunsetFactor));
                 float waveReflectMask = smoothstep(-0.25, 0.72, rippleField) * fresnel;
                 col = mix(col, skyReflect, waveReflectMask * 0.36);
@@ -692,11 +692,11 @@ object HdShaderSources {
                 float horizWavelet = smoothstep(0.64, 0.95, rippleField) * surfaceBand;
                 col += skyReflect * horizWavelet * 0.26;
 
-                // Pantulan hangat lentera dermaga kayu di sisi kanan danau.
+                // Pantulan hangat lentera dermaga kayu di sisi kanan danau (hanya menyala sore & malam).
                 float lanternDx = (uv.x - 0.91) * 7.5;
                 float lanternSpread = exp(-lanternDx * lanternDx * (1.2 + depth * 1.4)) * exp(-depth * 2.2);
                 float lanternShimmer = 0.58 + 0.42 * sin(perspY * 6.5 - t * 4.8 + wp.x * 8.0);
-                float lanternWeight = (0.28 + 0.72 * max(iNightFactor, max(iDawnFactor, iSunsetFactor))) *
+                float lanternWeight = max(iNightFactor, iSunsetFactor) *
                     (iQuality >= 3.5 ? 0.52 : 0.34);
                 col += float3(1.0, 0.78, 0.34) * lanternSpread * lanternShimmer * lanternWeight;
 

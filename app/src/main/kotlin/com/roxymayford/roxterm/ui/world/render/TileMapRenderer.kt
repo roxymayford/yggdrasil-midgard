@@ -201,6 +201,7 @@ object TileMapRenderer {
     private val lavaColorFoam = Color(0xFFFFF394)
     private val torchWoodColor = Color(0xFF6A4131)
     private val torchBracketColor = Color(0xFF352C47)
+    private val torchCharcoalColor = Color(0xFF211A2E)
     private val torchFlameOuter = Color(0xFFE6253A)
     private val torchFlameMid = Color(0xFFFF6A1A)
     private val torchFlameCore = Color(0xFFFFF394)
@@ -419,7 +420,8 @@ object TileMapRenderer {
         reduceFlashing: Boolean,
         windStrength: Float = 0f,
         windPhaseSec: Float = 0f,
-        enableWindSway: Boolean = false
+        enableWindSway: Boolean = false,
+        torchLitStates: BooleanArray? = null
     ) {
         val cSize = baked.chunkSizePx.toFloat()
         val startCx = floor(cameraOriginX / cSize).toInt().coerceIn(0, baked.chunksX - 1)
@@ -468,7 +470,8 @@ object TileMapRenderer {
             visibleWorldH = visibleWorldH,
             worldScale = worldScale,
             elapsedMs = elapsedMs,
-            reduceFlashing = reduceFlashing
+            reduceFlashing = reduceFlashing,
+            torchLitStates = torchLitStates
         )
 
         drawWindSwayFoliageAndCloth(
@@ -845,10 +848,12 @@ object TileMapRenderer {
         visibleWorldH: Float,
         worldScale: Float,
         elapsedMs: Long,
-        reduceFlashing: Boolean
+        reduceFlashing: Boolean,
+        torchLitStates: BooleanArray? = null
     ) {
         val torchProp = tileset?.spec?.props?.get("torch")
         val torchTile = tileset?.spec?.tiles?.get("torch")
+        val torchUnlitIndex = tileset?.spec?.tiles?.get("torch_unlit")?.firstFrameIndex()
         val lanternTile = tileset?.spec?.tiles?.get("holy_lantern")
         val animStep = if (reduceFlashing) 0 else (elapsedMs / 160L).toInt()
         val flickerFrame = animStep % 2
@@ -860,6 +865,7 @@ object TileMapRenderer {
             ) {
                 continue
             }
+            val isLit = torchLitStates == null || i !in torchLitStates.indices || torchLitStates[i]
 
             if (torch.zone == WorldZone.HEAVEN) {
                 if (tileset != null && lanternTile != null && lanternTile.frames.isNotEmpty()) {
@@ -903,6 +909,43 @@ object TileMapRenderer {
                         color = lanternGlowColor,
                         topLeft = Offset(cx - 1.5f * px, cy - 4f * px - pulse * 0.5f),
                         size = Size(3f * px, 4f * px)
+                    )
+                }
+            } else if (!isLit) {
+                if (tileset != null && torchUnlitIndex != null) {
+                    val cols = tileset.spec.columns
+                    val ts = tileset.spec.tileSize
+                    val col = torchUnlitIndex % cols
+                    val row = torchUnlitIndex / cols
+                    val dstX = ((torch.x - ts * 0.5f - cameraOriginX) * worldScale).roundToInt()
+                    val dstY = ((torch.y - ts * 0.75f - cameraOriginY) * worldScale).roundToInt()
+                    val dstSize = (ts * worldScale).roundToInt().coerceAtLeast(1)
+                    drawScope.drawImage(
+                        image = tileset.tilesSheet,
+                        srcOffset = IntOffset(col * ts, row * ts),
+                        srcSize = IntSize(ts, ts),
+                        dstOffset = IntOffset(dstX, dstY),
+                        dstSize = IntSize(dstSize, dstSize),
+                        filterQuality = FilterQuality.None
+                    )
+                } else {
+                    val cx = ((torch.x - cameraOriginX) * worldScale).roundToInt().toFloat()
+                    val cy = ((torch.y - cameraOriginY) * worldScale).roundToInt().toFloat()
+                    val px = maxOf(1f, worldScale)
+                    drawScope.drawRect(
+                        color = torchWoodColor,
+                        topLeft = Offset(cx - 2f * px, cy),
+                        size = Size(4f * px, 14f * px)
+                    )
+                    drawScope.drawRect(
+                        color = torchBracketColor,
+                        topLeft = Offset(cx - 4f * px, cy),
+                        size = Size(8f * px, 3f * px)
+                    )
+                    drawScope.drawRect(
+                        color = torchCharcoalColor,
+                        topLeft = Offset(cx - 3f * px, cy - 3f * px),
+                        size = Size(6f * px, 3f * px)
                     )
                 }
             } else if (tileset != null && torchProp != null && torchProp.frames.isNotEmpty()) {

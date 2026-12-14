@@ -52,22 +52,78 @@ pub fn earth_twilight_factor(sun_elevation: f32) -> f32 {
 
 /// Menghitung opasitas nuansa malam dan senja `(night_alpha, twilight_alpha)` pada langit Bumi.
 pub fn earth_sky_tints(sun_elevation: f32) -> (f32, f32) {
-    let night_alpha = earth_night_factor(sun_elevation) * 0.80;
+    let night_alpha = earth_night_factor(sun_elevation) * 0.88;
     let twilight_alpha = earth_twilight_factor(sun_elevation) * 0.34;
     (night_alpha, twilight_alpha)
 }
 
-/// Intensitas cahaya obor/lentera (`0.0..1.0`) berdasarkan zona dan elevasi matahari.
-pub fn torch_light_intensity(zone: Zone, sun_elevation: f32) -> f32 {
+/// Menentukan apakah satu obor pada indeks `torch_idx` sedang menyala berdasarkan jadwal 24 jam:
+/// - Neraka & Surga selalu menyala.
+/// - Bumi padam pada pagi-siang (`06:00..17:00`), menyala bergantian satu per satu pada sore
+///   (`17:00..18:00`), dan menyala penuh pada malam hingga subuh (`18:00..06:00`).
+pub fn is_torch_lit(world: &RealmWorld, torch_idx: usize, day_seconds: f32) -> bool {
+    let Some(torch) = world.torches.get(torch_idx) else {
+        return true;
+    };
+    if torch.zone != Zone::Earth {
+        return true;
+    }
+    let wrapped = day_seconds.rem_euclid(SECONDS_PER_DAY);
+    let morning_sec = 6.0 * 3600.0;
+    let evening_start_sec = 17.0 * 3600.0;
+    let evening_end_sec = 18.0 * 3600.0;
+    if wrapped >= evening_end_sec || wrapped < morning_sec {
+        return true;
+    }
+    if wrapped < evening_start_sec {
+        return false;
+    }
+    let mut total_earth = 0usize;
+    let mut order_opt = None;
+    for (i, t) in world.torches.iter().enumerate() {
+        if t.zone == Zone::Earth {
+            if i == torch_idx {
+                order_opt = Some(total_earth);
+            }
+            total_earth += 1;
+        }
+    }
+    if total_earth == 0 {
+        return true;
+    }
+    let Some(order) = order_opt else {
+        return true;
+    };
+    let slot_dur = (evening_end_sec - evening_start_sec) / total_earth as f32;
+    wrapped >= evening_start_sec + order as f32 * slot_dur
+}
+
+/// Intensitas cahaya obor/lentera (`0.0..1.0`) berdasarkan zona, elevasi matahari, dan status nyala.
+pub fn torch_light_intensity_lit(zone: Zone, sun_elevation: f32, is_lit: bool) -> f32 {
+    if !is_lit {
+        return 0.0;
+    }
     match zone {
         Zone::Earth => {
             let nf = earth_night_factor(sun_elevation);
             let tf = earth_twilight_factor(sun_elevation) * 0.65;
-            0.14 + 0.86 * nf.max(tf)
+            0.55 + 0.45 * nf.max(tf)
         }
         Zone::Hell => 0.58,
         Zone::Heaven => 0.42,
     }
+}
+
+/// Intensitas cahaya obor/lentera (`0.0..1.0`) berdasarkan zona dan elevasi matahari.
+pub fn torch_light_intensity(zone: Zone, sun_elevation: f32) -> f32 {
+    if zone == Zone::Earth {
+        let nf = earth_night_factor(sun_elevation);
+        let tf = earth_twilight_factor(sun_elevation);
+        if nf.max(tf) <= 0.001 {
+            return 0.0;
+        }
+    }
+    torch_light_intensity_lit(zone, sun_elevation, true)
 }
 
 /// Kamera + konversi koordinat. Semua hitungan dilakukan dalam piksel FISIK (bukan `points`)
@@ -211,7 +267,7 @@ fn draw_zone_span(
             clipped.rect_filled(
                 view.rect_px(left, 0.0, right - left, view.vh_px),
                 0.0,
-                Color32::from_rgba_unmultiplied(0x0A, 0x11, 0x28, a),
+                Color32::from_rgba_unmultiplied(0x06, 0x0A, 0x1C, a),
             );
         }
         if twilight_alpha > 0.005 {
@@ -253,11 +309,11 @@ fn draw_zone_span(
 
     if is_earth {
         if night_factor > 0.01 {
-            let a = (night_factor * 0.44 * 255.0).round().clamp(0.0, 255.0) as u8;
+            let a = (night_factor * 0.64 * 255.0).round().clamp(0.0, 255.0) as u8;
             clipped.rect_filled(
                 view.rect_px(left, 0.0, right - left, view.vh_px),
                 0.0,
-                Color32::from_rgba_unmultiplied(0x06, 0x0B, 0x20, a),
+                Color32::from_rgba_unmultiplied(0x04, 0x07, 0x16, a),
             );
         }
         if twilight_factor > 0.01 {
@@ -328,11 +384,11 @@ pub fn draw_night_and_torch_lighting(
         .clamp(earth_left, view.vw_px);
     if earth_right > earth_left {
         if night_factor > 0.02 {
-            let a = (night_factor * 0.42 * 255.0).round().clamp(0.0, 255.0) as u8;
+            let a = (night_factor * 0.64 * 255.0).round().clamp(0.0, 255.0) as u8;
             painter.rect_filled(
                 view.rect_px(earth_left, 0.0, earth_right - earth_left, view.vh_px),
                 0.0,
-                Color32::from_rgba_unmultiplied(0x05, 0x09, 0x1A, a),
+                Color32::from_rgba_unmultiplied(0x03, 0x06, 0x14, a),
             );
         }
         if twilight_factor > 0.04 {
@@ -355,7 +411,8 @@ pub fn draw_night_and_torch_lighting(
 
     let glow_margin = 120.0 * view.scale;
     for (idx, torch) in world.torches.iter().enumerate() {
-        let intensity = torch_light_intensity(torch.zone, sun_elev);
+        let lit = is_torch_lit(world, idx, day_seconds);
+        let intensity = torch_light_intensity_lit(torch.zone, sun_elev, lit);
         if intensity <= 0.05 {
             continue;
         }
@@ -454,6 +511,7 @@ pub fn draw_tiles(
     view: &View,
     world: &RealmWorld,
     assets: &WorldAssets,
+    day_seconds: f32,
     elapsed_ms: u64,
 ) {
     let ts = &assets.tileset;
@@ -511,14 +569,27 @@ pub fn draw_tiles(
         }
     }
 
-    // Obor (Neraka) & lentera suci (Surga), langkah 160 ms.
+    // Obor (Neraka & Bumi — padam di pagi/siang, nyala sore/malam) & lentera suci (Surga), langkah 160 ms.
     let step = (elapsed_ms / 160) as usize;
-    for torch in &world.torches {
-        let key = if torch.zone == Zone::Heaven { "holy_lantern" } else { "torch" };
-        let Some(entry) = spec.tiles.get(key).filter(|e| !e.frames.is_empty()) else {
-            continue;
+    for (idx_t, torch) in world.torches.iter().enumerate() {
+        let lit = is_torch_lit(world, idx_t, day_seconds);
+        let idx = if torch.zone == Zone::Heaven {
+            let Some(entry) = spec.tiles.get("holy_lantern").filter(|e| !e.frames.is_empty()) else {
+                continue;
+            };
+            entry.frames[step % entry.frames.len()]
+        } else if !lit {
+            if let Some(unlit) = spec.tiles.get("torch_unlit").and_then(|e| e.index) {
+                unlit
+            } else {
+                continue;
+            }
+        } else {
+            let Some(entry) = spec.tiles.get("torch").filter(|e| !e.frames.is_empty()) else {
+                continue;
+            };
+            entry.frames[step % entry.frames.len()]
         };
-        let idx = entry.frames[step % entry.frames.len()];
         let (x, y) = view.w2px(torch.x - cell * 0.5, torch.y - cell * 0.75);
         let size = (cell * view.scale).round();
         blit_cell(
@@ -1144,17 +1215,17 @@ mod celestial_tests {
         assert!(twi_noon.abs() < 1e-6);
 
         let (night_dawn, twi_dawn) = earth_sky_tints(0.0);
-        assert!((night_dawn - 0.36).abs() < 1e-4);
+        assert!((night_dawn - 0.396).abs() < 1e-3);
         assert!((twi_dawn - 0.34).abs() < 1e-4);
 
         let (night_mid, twi_mid) = earth_sky_tints(-1.0);
-        assert!((night_mid - 0.80).abs() < 1e-4);
+        assert!((night_mid - 0.88).abs() < 1e-4);
         assert!(twi_mid.abs() < 1e-6);
 
         let day_torch = torch_light_intensity(Zone::Earth, 1.0);
         let dusk_torch = torch_light_intensity(Zone::Earth, 0.0);
         let night_torch = torch_light_intensity(Zone::Earth, -1.0);
-        assert!((day_torch - 0.14).abs() < 1e-5);
+        assert!(day_torch.abs() < 1e-5);
         assert!(dusk_torch > day_torch && dusk_torch < night_torch);
         assert!((night_torch - 1.0).abs() < 1e-5);
     }

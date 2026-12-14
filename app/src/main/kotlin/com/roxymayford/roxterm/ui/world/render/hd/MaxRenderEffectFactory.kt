@@ -295,22 +295,22 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
                 shader.setFloatUniform("iSunColor", 0.68f * shadeAtten, 0.64f * shadeAtten, 0.50f * shadeAtten)
             }
             WorldZone.EARTH -> {
-                val night = ctx.nightFactor
-                val amb = (0.56f - night * 0.24f) * ambShadeAtten
-                shader.setFloatUniform("iAmbientColor", amb * 0.88f, amb * 0.94f, amb * (1.06f + night * 0.18f))
+                val night = ctx.nightFactor.coerceIn(0f, 1f)
+                val amb = (0.56f - night * 0.38f) * ambShadeAtten
+                shader.setFloatUniform("iAmbientColor", amb * 0.86f, amb * 0.92f, amb * (1.06f + night * 0.24f))
                 val keyX = if (ctx.sunElev > 0.04f) sunCos else -sunCos
                 val keyY = if (ctx.sunElev > 0.04f) sunSin.coerceAtMost(-0.24f) else (-0.42f)
                 shader.setFloatUniform("iSunDir", keyX, keyY, 0.46f)
                 when {
                     ctx.sunsetFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.74f * shadeAtten, 0.44f * shadeAtten, 0.22f * shadeAtten)
                     ctx.dawnFactor > 0.12f -> shader.setFloatUniform("iSunColor", 0.68f * shadeAtten, 0.50f * shadeAtten, 0.38f * shadeAtten)
-                    night > 0.35f -> shader.setFloatUniform("iSunColor", 0.34f * shadeAtten, 0.44f * shadeAtten, 0.68f * shadeAtten)
+                    night > 0.35f -> shader.setFloatUniform("iSunColor", 0.14f * shadeAtten, 0.20f * shadeAtten, 0.36f * shadeAtten)
                     else -> shader.setFloatUniform("iSunColor", 0.66f * shadeAtten, 0.64f * shadeAtten, 0.52f * shadeAtten)
                 }
             }
         }
 
-        // Cari 2 obor AKTIF terdekat dalam radius 240px dunia (mengikuti intensitas siang/malam & zona).
+        // Cari 2 obor AKTIF & MENYALA terdekat dalam radius 240px dunia (mengikuti jadwal obor & zona).
         var t1Idx = -1
         var t1DistSq = 240f * 240f
         var t1Intensity = 0f
@@ -319,7 +319,7 @@ class AgslMaxRenderEffectBackend : MaxRenderEffectBridge {
         var t2Intensity = 0f
         for (i in torches.indices) {
             val t = torches[i]
-            val tInt = CelestialOrbitMath.torchLightIntensity(t.zone, ctx.sunElev)
+            val tInt = CelestialOrbitMath.torchLightIntensity(t.zone, ctx.sunElev, isLit = ctx.isTorchLit(i))
             if (tInt <= 0.08f) continue
             val dx = t.x - worldX
             val dy = (t.y - 10f) - (worldY - 24f)
