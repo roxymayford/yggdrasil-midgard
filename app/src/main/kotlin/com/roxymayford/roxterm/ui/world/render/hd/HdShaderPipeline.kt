@@ -368,8 +368,9 @@ class HdShaderPipeline(
     }
 
     /**
-     * Mengukir kembali bayangan lantai tegas pasca-pendaran obor malam/Neraka agar cahaya obor tidak
-     * menghapus bayangan Devil dan NPC di dekatnya.
+     * Mengukir kembali kerucut bayangan radial pasca-pendaran obor malam/senja/Neraka (dengan
+     * `excludeSelf = true`) agar cahaya jingga obor tidak menghapus bayangan Pohon Yggdrasil, Gubuk,
+     * Devil, Butler Ratatoskr, Bot Agen, maupun hewan NPC di dekatnya.
      */
     fun drawPostLightShadowOcclusion(
         drawScope: DrawScope,
@@ -377,7 +378,16 @@ class HdShaderPipeline(
         playerPose: WorldPlayerPose,
         animalNpcs: List<AmbientAnimalNpc>,
         isSnowstormActive: Boolean,
-        isWinterSnow: Boolean
+        isWinterSnow: Boolean,
+        spriteBundle: WorldSpriteBundle? = null,
+        isHoldingDefaultSwords: Boolean = true,
+        agentNodes: List<WorldAgentNode> = emptyList(),
+        elapsedMs: Long = frameContext.elapsedMs,
+        butlerWorldX: Float = world.butlerX,
+        butlerWorldY: Float = world.butlerY,
+        butlerFacingRight: Boolean = playerPose.x >= world.butlerX,
+        butlerAnimName: String = "idle",
+        butlerAnimElapsedMs: Long = elapsedMs
     ) {
         if (!frameContext.features.dynamicCastShadows) return
         directionalShadowRenderer.drawPostLightShadowOcclusion(
@@ -387,7 +397,16 @@ class HdShaderPipeline(
             playerPose = playerPose,
             animalNpcs = animalNpcs,
             isSnowstormActive = isSnowstormActive,
-            isWinterSnow = isWinterSnow
+            isWinterSnow = isWinterSnow,
+            spriteBundle = spriteBundle,
+            isHoldingDefaultSwords = isHoldingDefaultSwords,
+            agentNodes = agentNodes,
+            elapsedMs = elapsedMs,
+            butlerWorldX = butlerWorldX,
+            butlerWorldY = butlerWorldY,
+            butlerFacingRight = butlerFacingRight,
+            butlerAnimName = butlerAnimName,
+            butlerAnimElapsedMs = butlerAnimElapsedMs
         )
     }
 

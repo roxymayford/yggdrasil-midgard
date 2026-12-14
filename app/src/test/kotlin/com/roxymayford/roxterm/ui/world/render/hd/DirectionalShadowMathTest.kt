@@ -386,4 +386,162 @@ class DirectionalShadowMathTest {
             "Standing inside a floating Heaven booth's projected ground shadow must receive shade, got $underHeavenBoothShade"
         )
     }
+
+    @Test
+    fun `directional ray at 120 degrees matches exact down-left vector and dark-core volumetric gradient decays monotonically`() {
+        val ray = FloatArray(2)
+
+        // 14:00 siang (elevasi Matahari 60° di kanan atas) -> sinar meluncur tepat di 120° = (-0.5, +0.866).
+        val afternoon120Angle = CelestialOrbitMath.sunAngleRad(14f * 3_600f)
+        val afternoon120Elev = sin(afternoon120Angle.toDouble()).toFloat()
+        DirectionalShadowMath.solveZoneDirectionalRay(
+            zone = WorldZone.EARTH,
+            sunAngleRad = afternoon120Angle,
+            sunElev = afternoon120Elev,
+            outRay = ray
+        )
+        assertEquals(-0.5f, ray[0], 0.02f, "120-degree sun ray X must point down-left (-0.5), got ${ray[0]}")
+        assertEquals(0.866f, ray[1], 0.02f, "120-degree sun ray Y must point down (+0.866), got ${ray[1]}")
+
+        // 12:00 zenit -> (0.0, +1.0) lurus ke bawah; 10:00 pagi -> (+0.5, +0.866) ke kanan bawah.
+        val noonAngle = CelestialOrbitMath.sunAngleRad(12f * 3_600f)
+        DirectionalShadowMath.solveZoneDirectionalRay(
+            zone = WorldZone.EARTH,
+            sunAngleRad = noonAngle,
+            sunElev = sin(noonAngle.toDouble()).toFloat(),
+            outRay = ray
+        )
+        assertEquals(0f, ray[0], 0.02f)
+        assertEquals(1f, ray[1], 0.02f)
+
+        val morning60Angle = CelestialOrbitMath.sunAngleRad(10f * 3_600f)
+        DirectionalShadowMath.solveZoneDirectionalRay(
+            zone = WorldZone.EARTH,
+            sunAngleRad = morning60Angle,
+            sunElev = sin(morning60Angle.toDouble()).toFloat(),
+            outRay = ray
+        )
+        assertEquals(0.5f, ray[0], 0.02f)
+        assertEquals(0.866f, ray[1], 0.02f)
+
+        // Verifikasi kurva fisika "gradasi titik gelap bayangan": inti umbra (normDist = 0) paling gelap
+        // dan meluruh mulus secara monoton ke tepi penumbra (normDist = 1).
+        val g0 = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.0f, isGroundStrip = false)
+        val g25 = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.25f, isGroundStrip = false)
+        val g50 = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.50f, isGroundStrip = false)
+        val g80 = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.80f, isGroundStrip = false)
+        val g100 = DirectionalShadowMath.computeVolumetricGradient(normDist = 1.0f, isGroundStrip = false)
+        assertTrue(g0 > g25 && g25 > g50 && g50 > g80 && g80 > g100, "Volumetric shadow gradient must decay monotonically: $g0, $g25, $g50, $g80, $g100")
+        assertTrue(g0 > 0.85f, "Umbra core right behind occluder must stay deep/dark, got $g0")
+        assertEquals(0f, g100, 0.01f, "Far tip of volumetric shadow must fade cleanly to 0")
+
+        // Permukaan tanah (ground strip) lebih pekat tepat di garis kontak lalu memudar halus ke 0.
+        val groundTop = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.05f, isGroundStrip = true, groundStripFrac = 0.0f)
+        val groundMid = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.05f, isGroundStrip = true, groundStripFrac = 0.6f)
+        val groundBot = DirectionalShadowMath.computeVolumetricGradient(normDist = 0.05f, isGroundStrip = true, groundStripFrac = 1.0f)
+        assertTrue(groundTop > g0, "Ground contact shadow should be richer than aerial wedge right at surface")
+        assertTrue(groundTop > groundMid && groundMid > groundBot)
+        assertEquals(0f, groundBot, 0.01f)
+    }
+
+    @Test
+    fun `lit torches act as true radial light directions alongside sun or moon while unlit torches cast zero shadow`() {
+        val lights = ResolvedShadowLights()
+        val duskAngle = CelestialOrbitMath.sunAngleRad(17.5f * 3_600f)
+        val duskElev = sin(duskAngle.toDouble()).toFloat()
+
+        // 1. Obor sore yang SUDAH dinyalakan Ratatoskr (x = 920 di KIRI objek x = 1000) -> arah cahaya ke KANAN (+X)
+        //    berjalan bersamaan dengan arah Matahari sore yang menyinari dari kanan!
+        val leftTorch = listOf(TorchAnchor(x = 920f, y = 630f, isBrazier = false, zone = WorldZone.EARTH))
+        DirectionalShadowMath.solveShadowLights(
+            occluderCenterX = 1_000f,
+            occluderMidY = 610f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = duskAngle,
+            sunElev = duskElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = leftTorch,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            maxPointLights = 2,
+            out = lights,
+            torchLitStates = booleanArrayOf(true)
+        )
+        assertTrue(lights.dirActive, "Setting sun directional light must remain active at dusk")
+        assertTrue(lights.dirX < -0.5f, "Setting sun at 17:30 must cast shadow left, got ${lights.dirX}")
+        assertEquals(1, lights.pointCount, "Lit Earth torch at dusk must register as active radial light source")
+        assertTrue(lights.point0.rayDirX > 0.7f, "Torch on left must cast radial shadow right (+X), got ${lights.point0.rayDirX}")
+        assertTrue(lights.point0.alpha > 0.25f)
+
+        // 2. Obor yang PADAM (`torchLitStates[0] = false`) TIDAK BOLEH menghasilkan bayangan titik cahaya.
+        DirectionalShadowMath.solveShadowLights(
+            occluderCenterX = 1_000f,
+            occluderMidY = 610f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = duskAngle,
+            sunElev = duskElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = leftTorch,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            maxPointLights = 2,
+            out = lights,
+            torchLitStates = booleanArrayOf(false)
+        )
+        assertEquals(0, lights.pointCount, "Extinguished torch must not emit shadow cone")
+
+        // 3. Dua obor menyala di kiri & kanan pada malam hari -> keduanya terdaftar sebagai 2 sumber radial berlawanan!
+        val nightAngle = CelestialOrbitMath.sunAngleRad(22f * 3_600f)
+        val nightElev = sin(nightAngle.toDouble()).toFloat()
+        val opposingTorches = listOf(
+            TorchAnchor(x = 930f, y = 630f, isBrazier = true, zone = WorldZone.EARTH),
+            TorchAnchor(x = 1_090f, y = 630f, isBrazier = false, zone = WorldZone.EARTH)
+        )
+        DirectionalShadowMath.solveShadowLights(
+            occluderCenterX = 1_000f,
+            occluderMidY = 610f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = nightAngle,
+            sunElev = nightElev,
+            rainIntensity = 0f,
+            isWinterSnow = false,
+            torches = opposingTorches,
+            hearthLightActive = false,
+            hearthLightX = 0f,
+            hearthLightY = 0f,
+            maxPointLights = 2,
+            out = lights,
+            torchLitStates = booleanArrayOf(true, true)
+        )
+        assertEquals(2, lights.pointCount, "Both opposing lit night torches must register")
+        assertTrue(lights.point0.rayDirX * lights.point1.rayDirX < 0f, "Opposing torches must cast shadows in opposite directions")
+
+        // 4. Api unggun Hearth Bot saat badai salju juga menjadi titik cahaya lokal aktif.
+        DirectionalShadowMath.solveShadowLights(
+            occluderCenterX = 1_000f,
+            occluderMidY = 610f,
+            groundClearanceWorld = 0f,
+            zone = WorldZone.EARTH,
+            sunAngleRad = nightAngle,
+            sunElev = nightElev,
+            rainIntensity = 0f,
+            isWinterSnow = true,
+            torches = emptyList(),
+            hearthLightActive = true,
+            hearthLightX = 1_060f,
+            hearthLightY = 640f,
+            maxPointLights = 2,
+            out = lights,
+            torchLitStates = null
+        )
+        assertEquals(1, lights.pointCount, "Active Hearth Bot must cast radial shadow")
+        assertTrue(lights.point0.rayDirX < -0.5f, "Hearth Bot on right must cast shadow left, got ${lights.point0.rayDirX}")
+    }
 }

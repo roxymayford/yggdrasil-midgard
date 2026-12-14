@@ -11,6 +11,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -19,10 +20,14 @@ import kotlin.math.sqrt
  *
  * Seluruh arah bayangan dijamin **100% konsisten dan mulus** melalui penjumlahan vektor cahaya kontinu
  * tanpa lompatan arah: cahaya di kiri → `primaryCastOffsetX > 0` ke kanan; cahaya di kanan → `< 0` ke kiri.
+ * Vektor sinar 2D ternormalisasi `(primaryLightDirX, primaryLightDirY)` menunjuk **dari sumber cahaya ke adegan**
+ * (mis. sudut cahaya 120° dari kanan atas → `(-0.5, +0.866)` ke kiri bawah).
  */
 class CastShadowProjection {
     var primaryActive: Boolean = false
     var primarySlopeX: Float = 0f
+    var primaryLightDirX: Float = 0f
+    var primaryLightDirY: Float = 1f
     var primaryOriginShiftX: Float = 0f
     var primaryCastOffsetX: Float = 0f
     var primaryCastOffsetY: Float = 0f
@@ -34,6 +39,8 @@ class CastShadowProjection {
     var primaryTintB: Float = 0.12f
 
     var secondaryActive: Boolean = false
+    var secondaryLightDirX: Float = 0f
+    var secondaryLightDirY: Float = 1f
     var secondaryOriginShiftX: Float = 0f
     var secondaryCastOffsetX: Float = 0f
     var secondaryCastOffsetY: Float = 0f
@@ -44,6 +51,8 @@ class CastShadowProjection {
     fun clear() {
         primaryActive = false
         primarySlopeX = 0f
+        primaryLightDirX = 0f
+        primaryLightDirY = 1f
         primaryOriginShiftX = 0f
         primaryCastOffsetX = 0f
         primaryCastOffsetY = 0f
@@ -51,12 +60,92 @@ class CastShadowProjection {
         primaryAlpha = 0f
         primarySoftness = 0.3f
         secondaryActive = false
+        secondaryLightDirX = 0f
+        secondaryLightDirY = 1f
         secondaryOriginShiftX = 0f
         secondaryCastOffsetX = 0f
         secondaryCastOffsetY = 0f
         secondarySkewX = 0f
         secondaryAlpha = 0f
         secondarySoftness = 0.55f
+    }
+}
+
+/**
+ * Satu titik cahaya lokal aktif (Obor, Brazier, atau Api Unggun Hearth Bot) yang memancarkan sinar
+ * radial 2D dan membentuk kerucut bayangan volumetrik menjauhi titik api (*mutable reusable slot*, 0 alokasi).
+ */
+class ResolvedPointLight {
+    var active: Boolean = false
+    var lightWorldX: Float = 0f
+    var lightWorldY: Float = 0f
+    var radiusWorld: Float = 250f
+    var rayDirX: Float = 0f
+    var rayDirY: Float = 1f
+    var alpha: Float = 0f
+    var softness: Float = 0.35f
+    var weight: Float = 0f
+    var tintR: Float = 0.04f
+    var tintG: Float = 0.05f
+    var tintB: Float = 0.12f
+
+    fun clear() {
+        active = false
+        lightWorldX = 0f
+        lightWorldY = 0f
+        radiusWorld = 250f
+        rayDirX = 0f
+        rayDirY = 1f
+        alpha = 0f
+        softness = 0.35f
+        weight = 0f
+    }
+
+    fun copyFrom(other: ResolvedPointLight) {
+        active = other.active
+        lightWorldX = other.lightWorldX
+        lightWorldY = other.lightWorldY
+        radiusWorld = other.radiusWorld
+        rayDirX = other.rayDirX
+        rayDirY = other.rayDirY
+        alpha = other.alpha
+        softness = other.softness
+        weight = other.weight
+        tintR = other.tintR
+        tintG = other.tintG
+        tintB = other.tintB
+    }
+}
+
+/**
+ * Paket seluruh sumber cahaya aktif untuk satu occluder pada 1 frame (cahaya arah global Matahari/Bulan/Zona
+ * + hingga 2 sumber titik cahaya lokal aktif terdekat: Obor/Brazier/Hearth Bot), nol alokasi di 60 Hz.
+ */
+class ResolvedShadowLights {
+    var dirActive: Boolean = false
+    var dirX: Float = 0f
+    var dirY: Float = 1f
+    var dirSlopeX: Float = 0f
+    var dirAlpha: Float = 0f
+    var dirSoftness: Float = 0.30f
+    var tintR: Float = 0.04f
+    var tintG: Float = 0.06f
+    var tintB: Float = 0.14f
+
+    var pointCount: Int = 0
+    val point0: ResolvedPointLight = ResolvedPointLight()
+    val point1: ResolvedPointLight = ResolvedPointLight()
+
+    fun clear() {
+        dirActive = false
+        dirX = 0f
+        dirY = 1f
+        dirSlopeX = 0f
+        dirAlpha = 0f
+        dirSoftness = 0.30f
+        pointCount = 0
+        point0.clear()
+        point1.clear()
     }
 }
 
@@ -75,20 +164,328 @@ class CastShadowProjection {
  */
 object DirectionalShadowMath {
 
-    private const val LOCAL_LIGHT_RADIUS_WORLD = 235f
-    private const val HEARTH_LIGHT_RADIUS_WORLD = 260f
+    private const val LOCAL_LIGHT_RADIUS_WORLD = 250f
+    private const val BRAZIER_LIGHT_RADIUS_WORLD = 290f
+    private const val HEARTH_LIGHT_RADIUS_WORLD = 285f
     private const val MIN_LOCAL_LIGHT_HEIGHT = 30f
     private const val MAX_CAST_SLOPE = 1.85f
     private const val CELESTIAL_LENGTH_SCALE = 0.78f
     private const val LOCAL_LENGTH_SCALE = 0.80f
     private const val MIN_ELEVATION_FOR_SLOPE = 0.28f
-    private const val CLEARANCE_FADE_HEIGHT = 136f
+    private const val CLEARANCE_FADE_HEIGHT = 148f
 
     /** Kemiringan cahaya zona Surga (sinar suci dari kanan atas → bayangan selalu ke KIRI). */
     const val HEAVEN_SUNBEAM_SLOPE_X = -0.82f
 
     /** Kemiringan cahaya celah vulkanik Neraka (kiri atas → bayangan condong ke KANAN). */
     const val HELL_RIFT_SLOPE_X = 0.76f
+
+    /**
+     * Menghitung vektor sinar cahaya arah ternormalisasi `(outRay[0] = Lx, outRay[1] = Ly)` yang menunjuk
+     * **dari sumber cahaya ke adegan** (`Ly > 0` ke bawah):
+     * - Contoh: Matahari kanan atas (14:00, elevasi 60°) → sinar meluncur di **120°** `(-0.50, +0.866)` ke kiri bawah.
+     * - Matahari tengah hari (12:00) → `(0.0, +1.0)` lurus ke bawah.
+     * - Matahari kiri atas (10:00) → `(+0.50, +0.866)` di 60° ke kanan bawah.
+     * - Malam Bumi → mengikuti sudut orbit Bulan secara kontinu.
+     * - Surga → paralel sinar suci kanan atas (`slopeX = -0.82f`); Neraka → celah vulkanik kiri atas (`+0.76f`).
+     */
+    fun solveZoneDirectionalRay(
+        zone: WorldZone,
+        sunAngleRad: Float,
+        sunElev: Float,
+        outRay: FloatArray
+    ) {
+        val slopeX = solveZoneDirectionalSlope(zone, sunAngleRad, sunElev)
+        val invLen = 1f / sqrt((slopeX * slopeX + 1f).toDouble()).toFloat()
+        outRay[0] = slopeX * invLen
+        outRay[1] = invLen
+    }
+
+    /**
+     * Evaluasi kurva fisika **gradasi titik gelap bayangan** (*umbra core → smooth penumbra falloff*)
+     * yang identik dengan shader AGSL `VOLUMETRIC_CAST_SHADOW_AGSL`:
+     * - `normDist = 0f` (tepat di belakang/bawah occluder): titik gelap inti (*umbra*) paling pekat.
+     * - `normDist -> 1f` (menjauh sepanjang sinar cahaya): gradasi memudar mulus ke penumbra lembut.
+     * - `isGroundStrip = true`: permukaan lantai/rumput menyerap cahaya langsung sehingga sedikit lebih pekat di
+     *   garis kontak `groundStripFrac = 0f` lalu melunak rapi ke `0f` pada batas bawah pita lantai.
+     */
+    fun computeVolumetricGradient(
+        normDist: Float,
+        isGroundStrip: Boolean,
+        groundStripFrac: Float = 0f
+    ): Float {
+        val d = normDist.coerceIn(0f, 1f)
+        val coreDarkness = exp((-d * 2.15f).toDouble()).toFloat()
+        val safeD = d.coerceAtLeast(0.0001f)
+        val midBodyGrad = lerp(1.0f, 0.26f, safeD.pow(0.72f))
+        val distGrad = (midBodyGrad * 0.66f + coreDarkness * 0.44f).coerceIn(0f, 1.12f)
+        val surfaceWeight = if (isGroundStrip) {
+            val gf = groundStripFrac.coerceIn(0f, 1f)
+            val groundFade = 1f - smoothstep(0.18f, 1.0f, gf)
+            1.16f * groundFade
+        } else {
+            0.90f * (1f - smoothstep(0.78f, 1.0f, d))
+        }
+        return (distGrad * surfaceWeight).coerceIn(0f, 1.25f)
+    }
+
+    /**
+     * Memecahkan seluruh sumber cahaya aktif bagi satu occluder (cahaya arah global Matahari/Bulan/Zona
+     * + hingga [maxPointLights] titik cahaya lokal menyala terdekat: Obor, Brazier, & Api Unggun Hearth Bot)
+     * ke dalam [out] tanpa alokasi memori.
+     *
+     * Setiap obor yang menyala (`torchLitStates[i] == true`) selalu diperlakukan sebagai sumber arah cahaya
+     * radial sungguhan yang memancarkan kerucut bayangan volumetrik menjauhi titik api `(t.x, t.y - 12f)`.
+     */
+    fun solveShadowLights(
+        occluderCenterX: Float,
+        occluderMidY: Float,
+        groundClearanceWorld: Float,
+        zone: WorldZone,
+        sunAngleRad: Float,
+        sunElev: Float,
+        rainIntensity: Float,
+        isWinterSnow: Boolean,
+        torches: List<TorchAnchor>,
+        hearthLightActive: Boolean,
+        hearthLightX: Float,
+        hearthLightY: Float,
+        maxPointLights: Int,
+        out: ResolvedShadowLights,
+        torchLitStates: BooleanArray? = null,
+        includeDirectionalLight: Boolean = true
+    ) {
+        out.clear()
+        val clearance = groundClearanceWorld.coerceAtLeast(0f)
+        val heightFade = exp((-clearance / CLEARANCE_FADE_HEIGHT).toDouble()).toFloat().coerceIn(0f, 1f)
+        if (heightFade <= 0.04f) return
+
+        val tintR: Float
+        val tintG: Float
+        val tintB: Float
+        when {
+            isWinterSnow && zone == WorldZone.EARTH -> {
+                tintR = 0.06f
+                tintG = 0.11f
+                tintB = 0.24f
+            }
+            zone == WorldZone.HELL -> {
+                tintR = 0.07f
+                tintG = 0.015f
+                tintB = 0.06f
+            }
+            zone == WorldZone.HEAVEN -> {
+                tintR = 0.10f
+                tintG = 0.15f
+                tintB = 0.30f
+            }
+            else -> {
+                tintR = 0.03f
+                tintG = 0.045f
+                tintB = 0.12f
+            }
+        }
+        out.tintR = tintR
+        out.tintG = tintG
+        out.tintB = tintB
+
+        val overcastDamp = (1f - rainIntensity.coerceIn(0f, 1f) * 0.38f).coerceIn(0.50f, 1f)
+        val clearanceSoftBoost = (clearance / CLEARANCE_FADE_HEIGHT).coerceIn(0f, 1.4f) * 0.38f
+
+        // 1. Sumber cahaya arah global (Matahari / Bulan / Sinar Surga / Celah Lava Neraka).
+        if (includeDirectionalLight) {
+            val slopeX = solveZoneDirectionalSlope(zone, sunAngleRad, sunElev)
+            val invLen = 1f / sqrt((slopeX * slopeX + 1f).toDouble()).toFloat()
+            out.dirActive = true
+            out.dirSlopeX = slopeX
+            out.dirX = slopeX * invLen
+            out.dirY = invLen
+
+            val rawDirAlpha = when (zone) {
+                WorldZone.HEAVEN -> 0.56f
+                WorldZone.HELL -> 0.50f
+                WorldZone.EARTH -> {
+                    if (sunElev > 0.04f) {
+                        val dayF = ((sunElev - 0.04f) / 0.28f).coerceIn(0.32f, 1f)
+                        (0.52f + 0.16f * dayF) * overcastDamp
+                    } else {
+                        // Bulan pada malam hari tetap memberi bayangan arah lembut bernuansa indigo dingin.
+                        val moonElev = sin((sunAngleRad + PI.toFloat()).toDouble()).toFloat()
+                        val moonF = ((moonElev - 0.02f) / 0.30f).coerceIn(0.35f, 1f)
+                        (0.32f + 0.14f * moonF) * overcastDamp
+                    }
+                }
+            }
+            val rawDirSoft = when (zone) {
+                WorldZone.HEAVEN -> 0.28f
+                WorldZone.HELL -> 0.34f
+                WorldZone.EARTH -> {
+                    if (sunElev > 0.04f) {
+                        val dayF = ((sunElev - 0.04f) / 0.30f).coerceIn(0f, 1f)
+                        (0.22f + (1f - dayF) * 0.16f + rainIntensity * 0.22f).coerceIn(0.20f, 0.68f)
+                    } else {
+                        (0.38f + rainIntensity * 0.20f).coerceIn(0.34f, 0.72f)
+                    }
+                }
+            }
+            out.dirAlpha = (rawDirAlpha * heightFade).coerceIn(0.05f, 0.74f)
+            out.dirSoftness = (rawDirSoft + clearanceSoftBoost).coerceIn(0.18f, 0.90f)
+        }
+
+        // 2. Sumber titik cahaya lokal aktif (Obor, Brazier, & Hearth Bot):
+        //    Setiap obor menyala selalu memancarkan arah cahaya radial & kerucut bayangan menjauhi api!
+        val limit = maxPointLights.coerceIn(0, 2)
+        if (limit <= 0) return
+
+        val zoneLocalScale = when (zone) {
+            WorldZone.HEAVEN -> 0.42f
+            WorldZone.HELL -> 1.0f
+            WorldZone.EARTH -> 1.0f
+        }
+
+        for (i in torches.indices) {
+            val t = torches[i]
+            val isLit = torchLitStates == null || i !in torchLitStates.indices || torchLitStates[i]
+            if (!isLit) continue
+
+            val intensity = if (torchLitStates != null && i in torchLitStates.indices) {
+                CelestialOrbitMath.torchLightIntensity(t.zone, sunElev, isLit = true)
+            } else {
+                CelestialOrbitMath.torchLightIntensity(t.zone, sunElev)
+            } * (if (t.isBrazier) 1.20f else 1.0f) * zoneLocalScale
+            if (intensity <= 0.04f) continue
+
+            val radius = if (t.isBrazier) BRAZIER_LIGHT_RADIUS_WORLD else LOCAL_LIGHT_RADIUS_WORLD
+            val flameX = t.x
+            val flameY = t.y - 12f
+            val dx = occluderCenterX - flameX
+            if (abs(dx) >= radius) continue
+            val dy = occluderMidY - flameY
+            val dist = sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+            if (dist >= radius) continue
+
+            val falloff = (1f - dist / radius).coerceIn(0f, 1f)
+            val nearRamp = smoothstep(4f, 18f, dist)
+            val weight = intensity * falloff * (0.45f + 0.55f * falloff) * nearRamp
+            if (weight <= 0.03f) continue
+
+            val invDist = 1f / dist.coerceAtLeast(1f)
+            val pointAlpha = ((0.30f + 0.40f * falloff * intensity.coerceAtMost(1.15f)) * nearRamp * heightFade)
+                .coerceIn(0.05f, 0.72f)
+            val pointSoft = (0.20f + (1f - falloff) * 0.34f + clearanceSoftBoost).coerceIn(0.18f, 0.86f)
+
+            insertPointLight(
+                out = out,
+                limit = limit,
+                lightWorldX = flameX,
+                lightWorldY = flameY,
+                radiusWorld = radius,
+                rayDirX = dx * invDist,
+                rayDirY = dy * invDist,
+                alpha = pointAlpha,
+                softness = pointSoft,
+                weight = weight,
+                tintR = tintR,
+                tintG = tintG,
+                tintB = tintB
+            )
+        }
+
+        if (hearthLightActive) {
+            val flameX = hearthLightX
+            val flameY = hearthLightY - 16f
+            val dx = occluderCenterX - flameX
+            val dy = occluderMidY - flameY
+            val dist = sqrt((dx * dx + dy * dy).toDouble()).toFloat()
+            if (dist < HEARTH_LIGHT_RADIUS_WORLD) {
+                val falloff = (1f - dist / HEARTH_LIGHT_RADIUS_WORLD).coerceIn(0f, 1f)
+                val nearRamp = smoothstep(4f, 18f, dist)
+                val weight = 1.35f * falloff * (0.45f + 0.55f * falloff) * nearRamp
+                if (weight > 0.03f) {
+                    val invDist = 1f / dist.coerceAtLeast(1f)
+                    val pointAlpha = ((0.34f + 0.38f * falloff) * nearRamp * heightFade).coerceIn(0.06f, 0.72f)
+                    val pointSoft = (0.22f + (1f - falloff) * 0.32f + clearanceSoftBoost).coerceIn(0.18f, 0.86f)
+                    insertPointLight(
+                        out = out,
+                        limit = limit,
+                        lightWorldX = flameX,
+                        lightWorldY = flameY,
+                        radiusWorld = HEARTH_LIGHT_RADIUS_WORLD,
+                        rayDirX = dx * invDist,
+                        rayDirY = dy * invDist,
+                        alpha = pointAlpha,
+                        softness = pointSoft,
+                        weight = weight,
+                        tintR = tintR,
+                        tintG = tintG,
+                        tintB = tintB
+                    )
+                }
+            }
+        }
+
+        // Saat malam hari di dekat obor sangat terang, lunakkan sedikit kontras bayangan bulan
+        // agar arah sinar obor yang dominan di sekitar karakter tampil tegas dan bersih.
+        if (out.dirActive && out.pointCount > 0 && zone == WorldZone.EARTH && sunElev <= 0.04f) {
+            val torchDominance = (out.point0.weight * 0.65f).coerceIn(0f, 0.58f)
+            out.dirAlpha = (out.dirAlpha * (1f - torchDominance)).coerceAtLeast(0.12f)
+        }
+    }
+
+    private fun insertPointLight(
+        out: ResolvedShadowLights,
+        limit: Int,
+        lightWorldX: Float,
+        lightWorldY: Float,
+        radiusWorld: Float,
+        rayDirX: Float,
+        rayDirY: Float,
+        alpha: Float,
+        softness: Float,
+        weight: Float,
+        tintR: Float,
+        tintG: Float,
+        tintB: Float
+    ) {
+        if (!out.point0.active || weight > out.point0.weight) {
+            if (limit >= 2 && out.point0.active) {
+                out.point1.copyFrom(out.point0)
+            }
+            out.point0.active = true
+            out.point0.lightWorldX = lightWorldX
+            out.point0.lightWorldY = lightWorldY
+            out.point0.radiusWorld = radiusWorld
+            out.point0.rayDirX = rayDirX
+            out.point0.rayDirY = rayDirY
+            out.point0.alpha = alpha
+            out.point0.softness = softness
+            out.point0.weight = weight
+            out.point0.tintR = tintR
+            out.point0.tintG = tintG
+            out.point0.tintB = tintB
+            out.pointCount = if (limit >= 2 && out.point1.active) 2 else 1
+        } else if (limit >= 2 && (!out.point1.active || weight > out.point1.weight)) {
+            out.point1.active = true
+            out.point1.lightWorldX = lightWorldX
+            out.point1.lightWorldY = lightWorldY
+            out.point1.radiusWorld = radiusWorld
+            out.point1.rayDirX = rayDirX
+            out.point1.rayDirY = rayDirY
+            out.point1.alpha = alpha
+            out.point1.softness = softness
+            out.point1.weight = weight
+            out.point1.tintR = tintR
+            out.point1.tintG = tintG
+            out.point1.tintB = tintB
+            out.pointCount = 2
+        }
+    }
+
+    private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
+        val span = (edge1 - edge0).coerceAtLeast(0.0001f)
+        val t = ((x - edge0) / span).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
 
     /**
      * Memancarkan raycast vertikal lurus ke bawah dari `(worldX, feetWorldY)` pada [tileMap] untuk menemukan
@@ -163,8 +560,11 @@ object DirectionalShadowMath {
         val slopeX = solveZoneDirectionalSlope(zone, sunAngleRad, sunElev)
         applyZoneTint(zone, isWinterSnow, out)
 
+        val invLen = 1f / sqrt((slopeX * slopeX + 1f).toDouble()).toFloat()
         out.primaryActive = true
         out.primarySlopeX = slopeX
+        out.primaryLightDirX = slopeX * invLen
+        out.primaryLightDirY = invLen
         out.primarySkewX = (slopeX * 0.56f).coerceIn(-0.92f, 0.92f)
         out.primaryAlpha = when (zone) {
             WorldZone.HEAVEN -> 0.34f
@@ -368,8 +768,11 @@ object DirectionalShadowMath {
         )
         val clearanceSoftBoost = (clearance / CLEARANCE_FADE_HEIGHT).coerceIn(0f, 1.4f) * 0.42f
 
+        val priInvLen = 1f / sqrt((primarySlopeX * primarySlopeX + 1f).toDouble()).toFloat()
         out.primaryActive = true
         out.primarySlopeX = primarySlopeX
+        out.primaryLightDirX = primarySlopeX * priInvLen
+        out.primaryLightDirY = priInvLen
         out.primaryOriginShiftX = clearanceShiftX
         out.primaryCastOffsetX = castOffsetX
         out.primaryCastOffsetY = 0f
@@ -417,7 +820,10 @@ object DirectionalShadowMath {
             if (secWeight > 0.16f && abs(secSlope - primarySlopeX) > 0.42f) {
                 val secAlpha = (secAlphaRaw * heightFade).coerceIn(0f, 0.28f)
                 if (secAlpha > 0.04f) {
+                    val secInvLen = 1f / sqrt((secSlope * secSlope + 1f).toDouble()).toFloat()
                     out.secondaryActive = true
+                    out.secondaryLightDirX = secSlope * secInvLen
+                    out.secondaryLightDirY = secInvLen
                     out.secondaryOriginShiftX = (clearance * secSlope * 0.40f).coerceIn(-96f, 96f)
                     out.secondaryCastOffsetX = (secSlope * safeHeight * 0.64f).coerceIn(
                         -safeHeight * 1.25f,

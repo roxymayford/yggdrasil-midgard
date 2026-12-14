@@ -3471,7 +3471,8 @@ private fun WorldPlatformerViewport(
                 isUltraOrHigher = uiState.effectiveHdShaderLevel.isUltraOrHigher
             )
 
-            // Oklusi bayangan pasca-cahaya obor agar pendaran jingga obor malam/Neraka tidak menghapus bayangan!
+            // Oklusi kerucut bayangan radial pasca-cahaya obor agar pendaran jingga obor malam/senja/Neraka
+            // tidak menghapus bayangan Pohon Yggdrasil, Gubuk, Devil, Ratatoskr, Bot, maupun hewan NPC!
             if (hdShaderEnabled) {
                 hdShaderPipeline.drawPostLightShadowOcclusion(
                     drawScope = this,
@@ -3479,7 +3480,16 @@ private fun WorldPlatformerViewport(
                     playerPose = simulation.playerPose,
                     animalNpcs = simulation.animalNpcController.npcs,
                     isSnowstormActive = isSnowstormActiveNow,
-                    isWinterSnow = isWinterNow || hasDynamicSnow
+                    isWinterSnow = isWinterNow || hasDynamicSnow,
+                    spriteBundle = spriteBundle,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    agentNodes = nodes,
+                    elapsedMs = simulation.elapsedMs,
+                    butlerWorldX = butlerLiveX,
+                    butlerWorldY = butlerLiveY,
+                    butlerFacingRight = butlerLiveFacingRight,
+                    butlerAnimName = butlerLiveAnim,
+                    butlerAnimElapsedMs = butlerLiveAnimElapsedMs
                 )
             }
 
