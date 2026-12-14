@@ -54,7 +54,7 @@ import kotlin.math.sqrt
  *    lapisan tanah (`groundDepth > 0.0`) tanpa `clipRect` horizontal pemotong kerucut cahaya di udara.
  */
 class DirectionalShadowRenderer(
-    private val apiLevel: Int = Build.VERSION_CODES.SDK_INT
+    private val apiLevel: Int = Build.VERSION.SDK_INT
 ) {
     private val agslExecutor: AgslVolumetricExecutor? =
         if (apiLevel >= Build.VERSION_CODES.TIRAMISU) AgslVolumetricExecutor() else null
@@ -63,6 +63,7 @@ class DirectionalShadowRenderer(
     private val scratchLights = ResolvedShadowLights()
     private val scratchPlatBounds = FloatArray(2)
     private val scratchAmbientRgb = FloatArray(3)
+    private val scratchQualityParams = FloatArray(4)
     private val scratchSweepBounds = FloatArray(4)
     private val scratchShelterWall = FloatArray(4)
     private val scratchFallbackPath = Path()
@@ -1250,7 +1251,7 @@ class DirectionalShadowRenderer(
                 receiverGroundY = receiverGroundY,
                 hearthActive = hearthActive,
                 isWinterSnow = isWinterSnow,
-                maxPointLights = tierPointLights,
+                maxPointLights = maxPointLights,
                 includeDirectionalLight = includeDirectionalLight,
                 excludeSelf = excludeSelf,
                 clipToShelterInterior = clipToShelterInterior,
@@ -1271,7 +1272,7 @@ class DirectionalShadowRenderer(
                 receiverGroundY = receiverGroundY,
                 hearthActive = hearthActive,
                 isWinterSnow = isWinterSnow,
-                maxPointLights = tierPointLights,
+                maxPointLights = maxPointLights,
                 includeDirectionalLight = includeDirectionalLight,
                 excludeSelf = excludeSelf,
                 clipToShelterInterior = clipToShelterInterior,
@@ -1432,9 +1433,14 @@ class DirectionalShadowRenderer(
         val platLeftPx = if (isFloating) (scratchPlatBounds[0] - camX) * scale else UNBOUNDED_CLIP_LEFT
         val platRightPx = if (isFloating) (scratchPlatBounds[1] - camX) * scale else UNBOUNDED_CLIP_RIGHT
 
+        val tier = ctx.features.shadowQualityTier
+        resolveQualityParams(ctx = ctx, tier = tier, outParams = scratchQualityParams)
+        val tierReachScale = tierReachMultiplier(tier)
+        val conePadScale = tierConePadMultiplier(tier)
+
         val elevFactor = 1f + (1f - ctx.sunElev.coerceIn(0f, 1f)) * 0.85f
-        val maxDirectionalCastPx = (bH * lengthMultiplier * elevFactor * rainLenScale)
-            .coerceIn(MIN_CAST_LEN_WORLD * scale, MAX_CAST_LEN_WORLD * scale)
+        val maxDirectionalCastPx = (bH * lengthMultiplier * elevFactor * rainLenScale * tierReachScale)
+            .coerceIn(MIN_CAST_LEN_WORLD * scale, MAX_CAST_LEN_WORLD * scale * tierReachScale)
 
         val shelterClip = if (clipToShelterInterior) {
             val s = world.nestShelter
@@ -1461,7 +1467,7 @@ class DirectionalShadowRenderer(
                     maxCastLenPx = maxDirectionalCastPx,
                     groundScreenY = receiverScreenY,
                     groundStripScale = groundStripScale,
-                    padPx = MAX_CONE_PAD_WORLD * scale,
+                    padPx = MAX_CONE_PAD_WORLD * scale * conePadScale,
                     viewportW = ctx.viewportW,
                     viewportH = ctx.viewportH,
                     outBounds = scratchSweepBounds
@@ -1497,6 +1503,7 @@ class DirectionalShadowRenderer(
                         featherPx = featherPx,
                         groundStripScale = groundStripScale,
                         ambientRgb = scratchAmbientRgb,
+                        qualityParams = scratchQualityParams,
                         drawBounds = scratchSweepBounds,
                         shelterClip = shelterClip
                     )
@@ -1556,6 +1563,9 @@ class DirectionalShadowRenderer(
                 featherPx = featherPx,
                 groundStripScale = groundStripScale,
                 ambientRgb = scratchAmbientRgb,
+                qualityParams = scratchQualityParams,
+                tierReachScale = tierReachScale,
+                conePadScale = conePadScale,
                 viewportW = ctx.viewportW,
                 viewportH = ctx.viewportH,
                 shelterClip = shelterClip
@@ -1673,9 +1683,14 @@ class DirectionalShadowRenderer(
         val platLeftPx = if (isFloating) (scratchPlatBounds[0] - camX) * scale else UNBOUNDED_CLIP_LEFT
         val platRightPx = if (isFloating) (scratchPlatBounds[1] - camX) * scale else UNBOUNDED_CLIP_RIGHT
 
+        val tier = ctx.features.shadowQualityTier
+        resolveQualityParams(ctx = ctx, tier = tier, outParams = scratchQualityParams)
+        val tierReachScale = tierReachMultiplier(tier)
+        val conePadScale = tierConePadMultiplier(tier)
+
         val elevFactor = 1f + (1f - ctx.sunElev.coerceIn(0f, 1f)) * 0.85f
-        val maxDirectionalCastPx = (max(bH, 42f * scale) * lengthMultiplier * elevFactor * rainLenScale)
-            .coerceIn(MIN_CAST_LEN_WORLD * scale, MAX_CAST_LEN_WORLD * scale)
+        val maxDirectionalCastPx = (max(bH, 42f * scale) * lengthMultiplier * elevFactor * rainLenScale * tierReachScale)
+            .coerceIn(MIN_CAST_LEN_WORLD * scale, MAX_CAST_LEN_WORLD * scale * tierReachScale)
 
         val shelterClip = if (clipToShelterInterior) {
             val s = world.nestShelter
@@ -1702,7 +1717,7 @@ class DirectionalShadowRenderer(
                     maxCastLenPx = maxDirectionalCastPx,
                     groundScreenY = receiverScreenY,
                     groundStripScale = groundStripScale,
-                    padPx = MAX_CONE_PAD_WORLD * scale,
+                    padPx = MAX_CONE_PAD_WORLD * scale * conePadScale,
                     viewportW = ctx.viewportW,
                     viewportH = ctx.viewportH,
                     outBounds = scratchSweepBounds
@@ -1732,6 +1747,7 @@ class DirectionalShadowRenderer(
                         featherPx = featherPx,
                         groundStripScale = groundStripScale,
                         ambientRgb = scratchAmbientRgb,
+                        qualityParams = scratchQualityParams,
                         drawBounds = scratchSweepBounds,
                         shelterClip = shelterClip
                     )
@@ -1781,6 +1797,9 @@ class DirectionalShadowRenderer(
                 featherPx = featherPx,
                 groundStripScale = groundStripScale,
                 ambientRgb = scratchAmbientRgb,
+                qualityParams = scratchQualityParams,
+                tierReachScale = tierReachScale,
+                conePadScale = conePadScale,
                 viewportW = ctx.viewportW,
                 viewportH = ctx.viewportH,
                 shelterClip = shelterClip
@@ -1850,6 +1869,9 @@ class DirectionalShadowRenderer(
         featherPx: Float,
         groundStripScale: Float,
         ambientRgb: FloatArray,
+        qualityParams: FloatArray,
+        tierReachScale: Float,
+        conePadScale: Float,
         viewportW: Float,
         viewportH: Float,
         shelterClip: FloatArray?
@@ -1858,13 +1880,15 @@ class DirectionalShadowRenderer(
         drawSinglePointLightSprite(
             drawScope, executor, lights.point0, sheet, srcX, srcY, srcW, srcH,
             bMinX, bMinY, bW, bH, camX, camY, scale, groundScreenY, flipXSign, excludeSelf,
-            platLeftPx, platRightPx, featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+            platLeftPx, platRightPx, featherPx, groundStripScale, ambientRgb, qualityParams,
+            tierReachScale, conePadScale, viewportW, viewportH, shelterClip
         )
         if (lights.pointCount >= 2) {
             drawSinglePointLightSprite(
                 drawScope, executor, lights.point1, sheet, srcX, srcY, srcW, srcH,
                 bMinX, bMinY, bW, bH, camX, camY, scale, groundScreenY, flipXSign, excludeSelf,
-                platLeftPx, platRightPx, featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+                platLeftPx, platRightPx, featherPx, groundStripScale, ambientRgb, qualityParams,
+                tierReachScale, conePadScale, viewportW, viewportH, shelterClip
             )
         }
     }
@@ -1894,6 +1918,9 @@ class DirectionalShadowRenderer(
         featherPx: Float,
         groundStripScale: Float,
         ambientRgb: FloatArray,
+        qualityParams: FloatArray,
+        tierReachScale: Float,
+        conePadScale: Float,
         viewportW: Float,
         viewportH: Float,
         shelterClip: FloatArray?
@@ -1902,7 +1929,7 @@ class DirectionalShadowRenderer(
         val lx = (pt.lightWorldX - camX) * scale
         val ly = (pt.lightWorldY - camY) * scale
         val lightRadiusPx = max(pt.radiusWorld * scale, 36f * scale)
-        val maxCastLenPx = min(lightRadiusPx * 0.92f, max(bH * 1.40f, 110f * scale))
+        val maxCastLenPx = min(lightRadiusPx * 0.92f, max(bH * 1.40f, 110f * scale) * tierReachScale)
         computeRadialSweepBounds(
             bMinX = bMinX,
             bMinY = bMinY,
@@ -1914,7 +1941,7 @@ class DirectionalShadowRenderer(
             maxCastLenPx = maxCastLenPx,
             groundScreenY = groundScreenY,
             groundStripScale = groundStripScale,
-            padPx = MAX_CONE_PAD_WORLD * scale,
+            padPx = MAX_CONE_PAD_WORLD * scale * conePadScale,
             viewportW = viewportW,
             viewportH = viewportH,
             outBounds = scratchSweepBounds
@@ -1952,6 +1979,7 @@ class DirectionalShadowRenderer(
             featherPx = featherPx,
             groundStripScale = groundStripScale,
             ambientRgb = ambientRgb,
+            qualityParams = qualityParams,
             drawBounds = scratchSweepBounds,
             shelterClip = shelterClip
         )
@@ -1976,6 +2004,9 @@ class DirectionalShadowRenderer(
         featherPx: Float,
         groundStripScale: Float,
         ambientRgb: FloatArray,
+        qualityParams: FloatArray,
+        tierReachScale: Float,
+        conePadScale: Float,
         viewportW: Float,
         viewportH: Float,
         shelterClip: FloatArray?
@@ -1984,13 +2015,15 @@ class DirectionalShadowRenderer(
         drawSinglePointLightBox(
             drawScope, executor, lights.point0, bMinX, bMinY, bW, bH,
             camX, camY, scale, groundScreenY, excludeSelf, platLeftPx, platRightPx,
-            featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+            featherPx, groundStripScale, ambientRgb, qualityParams, tierReachScale,
+            conePadScale, viewportW, viewportH, shelterClip
         )
         if (lights.pointCount >= 2) {
             drawSinglePointLightBox(
                 drawScope, executor, lights.point1, bMinX, bMinY, bW, bH,
                 camX, camY, scale, groundScreenY, excludeSelf, platLeftPx, platRightPx,
-                featherPx, groundStripScale, ambientRgb, viewportW, viewportH, shelterClip
+                featherPx, groundStripScale, ambientRgb, qualityParams, tierReachScale,
+                conePadScale, viewportW, viewportH, shelterClip
             )
         }
     }
@@ -2014,6 +2047,9 @@ class DirectionalShadowRenderer(
         featherPx: Float,
         groundStripScale: Float,
         ambientRgb: FloatArray,
+        qualityParams: FloatArray,
+        tierReachScale: Float,
+        conePadScale: Float,
         viewportW: Float,
         viewportH: Float,
         shelterClip: FloatArray?
@@ -2022,7 +2058,7 @@ class DirectionalShadowRenderer(
         val lx = (pt.lightWorldX - camX) * scale
         val ly = (pt.lightWorldY - camY) * scale
         val lightRadiusPx = max(pt.radiusWorld * scale, 36f * scale)
-        val maxCastLenPx = min(lightRadiusPx * 0.92f, max(bH * 1.40f, 110f * scale))
+        val maxCastLenPx = min(lightRadiusPx * 0.92f, max(bH * 1.40f, 110f * scale) * tierReachScale)
         computeRadialSweepBounds(
             bMinX = bMinX,
             bMinY = bMinY,
@@ -2034,7 +2070,7 @@ class DirectionalShadowRenderer(
             maxCastLenPx = maxCastLenPx,
             groundScreenY = groundScreenY,
             groundStripScale = groundStripScale,
-            padPx = MAX_CONE_PAD_WORLD * scale,
+            padPx = MAX_CONE_PAD_WORLD * scale * conePadScale,
             viewportW = viewportW,
             viewportH = viewportH,
             outBounds = scratchSweepBounds
@@ -2066,6 +2102,7 @@ class DirectionalShadowRenderer(
             featherPx = featherPx,
             groundStripScale = groundStripScale,
             ambientRgb = ambientRgb,
+            qualityParams = qualityParams,
             drawBounds = scratchSweepBounds,
             shelterClip = shelterClip
         )
@@ -2368,6 +2405,46 @@ class DirectionalShadowRenderer(
         }
     }
 
+    private fun resolveQualityParams(ctx: HdFrameContext, tier: Int, outParams: FloatArray) {
+        when {
+            tier >= 3 -> {
+                val timeSec = if (ctx.features.allowPulsingEffects) {
+                    (ctx.elapsedMs % 600_000L) * 0.001f
+                } else {
+                    0f
+                }
+                outParams[0] = 3f
+                outParams[1] = 0.85f
+                outParams[2] = 0.90f
+                outParams[3] = timeSec
+            }
+            tier == 2 -> {
+                outParams[0] = 2f
+                outParams[1] = 0.65f
+                outParams[2] = 0.55f
+                outParams[3] = 0f
+            }
+            else -> {
+                outParams[0] = 1f
+                outParams[1] = 0f
+                outParams[2] = 0f
+                outParams[3] = 0f
+            }
+        }
+    }
+
+    private fun tierReachMultiplier(tier: Int): Float = when {
+        tier >= 3 -> 1.16f
+        tier == 2 -> 1.08f
+        else -> 1.00f
+    }
+
+    private fun tierConePadMultiplier(tier: Int): Float = when {
+        tier >= 3 -> 1.28f
+        tier == 2 -> 1.12f
+        else -> 1.00f
+    }
+
     /**
      * Eksekutor AGSL API 33+ terisolasi untuk `VOLUMETRIC_2D_SPRITE_SHADOW_AGSL`,
      * `VOLUMETRIC_2D_BOX_SHADOW_AGSL`, dan `DIRECTIONAL_SHADOW_AGSL` dengan `AndroidBlendMode.MULTIPLY`.
@@ -2430,6 +2507,7 @@ class DirectionalShadowRenderer(
             featherPx: Float,
             groundStripScale: Float,
             ambientRgb: FloatArray,
+            qualityParams: FloatArray,
             drawBounds: FloatArray,
             shelterClip: FloatArray?
         ) {
@@ -2449,6 +2527,13 @@ class DirectionalShadowRenderer(
             shader.setFloatUniform("iShadowStyle", baseAlpha, softness, lightRadiusPx, worldScale)
             shader.setFloatUniform("iPlatformClip", platLeftPx, platRightPx, featherPx, groundStripScale)
             shader.setFloatUniform("iAmbientRgb", ambientRgb[0], ambientRgb[1], ambientRgb[2])
+            shader.setFloatUniform(
+                "iQualityParams",
+                qualityParams[0],
+                qualityParams[1],
+                qualityParams[2],
+                qualityParams[3]
+            )
 
             multiplyPaint.shader = shader
             val nativeCanvas = drawScope.drawContext.canvas.nativeCanvas
@@ -2487,6 +2572,7 @@ class DirectionalShadowRenderer(
             featherPx: Float,
             groundStripScale: Float,
             ambientRgb: FloatArray,
+            qualityParams: FloatArray,
             drawBounds: FloatArray,
             shelterClip: FloatArray?
         ) {
@@ -2503,6 +2589,13 @@ class DirectionalShadowRenderer(
             shader.setFloatUniform("iShadowStyle", baseAlpha, softness, lightRadiusPx, worldScale)
             shader.setFloatUniform("iPlatformClip", platLeftPx, platRightPx, featherPx, groundStripScale)
             shader.setFloatUniform("iAmbientRgb", ambientRgb[0], ambientRgb[1], ambientRgb[2])
+            shader.setFloatUniform(
+                "iQualityParams",
+                qualityParams[0],
+                qualityParams[1],
+                qualityParams[2],
+                qualityParams[3]
+            )
 
             multiplyPaint.shader = shader
             val nativeCanvas = drawScope.drawContext.canvas.nativeCanvas

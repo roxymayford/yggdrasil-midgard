@@ -1399,12 +1399,14 @@ object HdShaderSources {
 
     /**
      * Pass 18/23/30 (ULTRA/EXTREME/MAX, API 33+): Bayangan Volumetrik Sprite 2D RDR2-Style
-     * (*Pure-2D Beer-Lambert Cone-Filtered Volumetric Sprite Shadow AGSL* — `BlendMode.MULTIPLY`).
-     * - Murni koordinat 2D `(x, y)` tanpa variabel 3D `z`: melacak sinar mundur dari piksel menuju sumber cahaya
-     *   (arah Matahari/Bulan/Zona atau radial Obor/Hearth) menembus kotak sprite dengan **12-step Beer-Lambert
-     *   cone-filtered integral** sehingga kanopi pohon maupun siluet karakter memancar halus seperti shaft cahaya
-     *   hutan RDR2 tanpa garis *pinstripe* 1px atau *zebra bands*.
-     * - Menghilangkan selubung abu-abu dengan `BlendMode.MULTIPLY` (`half4(iAmbientRgb * outA, outA)`).
+     * (*Pure-2D Tier-Scaled Beer-Lambert Cone-Filtered Volumetric Sprite Shadow AGSL* — `BlendMode.MULTIPLY`).
+     * - Murni koordinat 2D `(x, y)` tanpa variabel 3D `z` dengan kualitas bertingkat **ULTRA / EXTREME / MAX**:
+     *   - **ULTRA (Tier 1):** 12-step Beer-Lambert cone filter 5-tap + ground strip AO halus.
+     *   - **EXTREME (Tier 2):** 16-step + 2D Interleaved Gradient Noise (*IGN*) penumbra dithering &
+     *     pergeseran kromatik inti umbra ke tepi penumbra hangat.
+     *   - **MAX (Tier 3):** 20-step + **7-tap dual-ring wide penumbra cone** + *IGN dithering* +
+     *     pergeseran kromatik penuh + *atmospheric crepuscular mist scatter* + penguatan *root contact AO*.
+     * - Menghilangkan selubung abu-abu dengan `BlendMode.MULTIPLY` (`half4(finalRgb * outA, outA)`).
      * - *Soft platform edge feathering* (`iPlatformClip`) hanya diterapkan pada pita tanah (`groundDepth > 0.0`)
      *   sehingga bayangan volumetrik obor di udara/dinding Neraka tidak pernah terpotong garis kotak tajam.
      */
@@ -1417,6 +1419,11 @@ object HdShaderSources {
         uniform float4 iShadowStyle;
         uniform float4 iPlatformClip;
         uniform float3 iAmbientRgb;
+        uniform float4 iQualityParams;
+
+        float ign(float2 p) {
+            return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
+        }
 
         float sampleSpriteTexel(float2 screenPt, float2 bMin, float2 bSize, float flipX) {
             float2 uv = (screenPt - bMin) / bSize;
@@ -1436,6 +1443,11 @@ object HdShaderSources {
             if (baseAlpha <= 0.004) {
                 return half4(0.0);
             }
+
+            float tier = iQualityParams.x;
+            float ditherStrength = clamp(iQualityParams.y, 0.0, 1.0);
+            float chromaShift = clamp(iQualityParams.z, 0.0, 1.0);
+            float timeSec = iQualityParams.w;
 
             float groundY = iLightVec.w;
             float groundStripScale = max(iPlatformClip.w, 1.0);
@@ -1496,8 +1508,9 @@ object HdShaderSources {
             }
 
             float maxConeR = clamp(maxCastLen * (0.055 + softness * 0.130) + 3.2 * worldScale, 3.2 * worldScale, 34.0 * worldScale);
-            float2 boxMin = bMin - float2(maxConeR, maxConeR);
-            float2 boxMax = bMin + bSize + float2(maxConeR, maxConeR);
+            float padScale = tier >= 2.5 ? 1.25 : 1.0;
+            float2 boxMin = bMin - float2(maxConeR * padScale, maxConeR * padScale);
+            float2 boxMax = bMin + bSize + float2(maxConeR * padScale, maxConeR * padScale);
             float2 safeRd = float2(
                 abs(rd.x) > 1e-4 ? rd.x : (rd.x >= 0.0 ? 1e-4 : -1e-4),
                 abs(rd.y) > 1e-4 ? rd.y : (rd.y >= 0.0 ? 1e-4 : -1e-4)
@@ -1512,15 +1525,21 @@ object HdShaderSources {
                 return half4(0.0);
             }
 
-            float ds = (tExit - tEnter) / 12.0;
+            int stepCount = tier >= 2.5 ? 20 : (tier >= 1.5 ? 16 : 12);
+            float invSteps = 1.0 / float(stepCount);
+            float ds = (tExit - tEnter) * invSteps;
             float lambda = 12.0 * worldScale;
             float2 perp = float2(-rd.y, rd.x);
+            float jitter = (ign(fragCoord) - 0.5) * ditherStrength;
             float tau = 0.0;
             float weightSum = 0.0;
             float totalWeight = 0.0;
 
-            for (int i = 0; i < 12; i++) {
-                float u = (float(i) + 0.5) / 12.0;
+            for (int i = 0; i < 20; i++) {
+                if (i >= stepCount) {
+                    break;
+                }
+                float u = clamp((float(i) + 0.5 + jitter) * invSteps, 0.0, 1.0);
                 float s = mix(tEnter, tExit, u);
                 float2 pt = traceOrigin + rd * s;
                 float coneR = clamp(s * (0.055 + softness * 0.130) + 2.8 * worldScale, 2.8 * worldScale, maxConeR);
@@ -1532,6 +1551,13 @@ object HdShaderSources {
                 float tap3 = sampleSpriteTexel(pt + rd * alongBlur + perp * (coneR * 0.45), bMin, bSize, flipX);
                 float tap4 = sampleSpriteTexel(pt - rd * alongBlur - perp * (coneR * 0.45), bMin, bSize, flipX);
                 float a = tap0 * 0.34 + (tap1 + tap2) * 0.21 + (tap3 + tap4) * 0.12;
+
+                if (tier >= 2.5) {
+                    float wideR = min(coneR * 1.55, maxConeR * 1.25);
+                    float tap5 = sampleSpriteTexel(pt + perp * wideR, bMin, bSize, flipX);
+                    float tap6 = sampleSpriteTexel(pt - perp * wideR, bMin, bSize, flipX);
+                    a = a * 0.78 + (tap5 + tap6) * 0.11;
+                }
 
                 if (a > 0.004) {
                     tau += a * (ds / lambda);
@@ -1552,25 +1578,44 @@ object HdShaderSources {
             float midBodyGrad = mix(1.0, 0.28, pow(safeD, 0.76));
             float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.46, 0.0, 1.15);
 
-            float surfaceWeight = groundDepth > 0.0
-                ? 1.16 * (1.0 - smoothstep(0.18, 1.0, clamp(groundDepth / groundStripScale, 0.0, 1.0))) *
-                    (1.0 - smoothstep(0.72, 1.0, normDist))
-                : 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+            float surfaceWeight = 0.0;
+            if (groundDepth > 0.0) {
+                float gf = clamp(groundDepth / groundStripScale, 0.0, 1.0);
+                surfaceWeight = 1.16 * (1.0 - smoothstep(0.18, 1.0, gf)) *
+                    (1.0 - smoothstep(0.72, 1.0, normDist));
+                if (tier >= 2.5) {
+                    float rootAo = (1.0 - smoothstep(0.0, 0.30, gf)) * (1.0 - smoothstep(0.0, 0.32, normDist));
+                    surfaceWeight += rootAo * occ * 0.28;
+                }
+            } else {
+                surfaceWeight = 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+                if (tier >= 2.5) {
+                    float rayCoord = dot(fragCoord - bMin, perp) / max(worldScale, 0.25);
+                    float mistWave = 0.5 + 0.5 * sin(rayCoord * 0.085 + hitS / max(worldScale * 22.0, 4.0) - timeSec * 0.25);
+                    surfaceWeight *= mix(0.91, 1.09, mistWave);
+                }
+            }
 
-            float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, 0.82);
+            float maxOutA = tier >= 2.5 ? 0.86 : (tier >= 1.5 ? 0.82 : 0.78);
+            float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, maxOutA);
             if (outA <= 0.004) {
                 return half4(0.0);
             }
-            return half4(iAmbientRgb * outA, outA);
+
+            float penumbraFrac = clamp(normDist * 0.62 + (1.0 - occ) * 0.58, 0.0, 1.0);
+            float3 coreRgb = clamp(iAmbientRgb * float3(0.84, 0.88, 0.96), float3(0.08), float3(1.0));
+            float3 edgeRgb = clamp(iAmbientRgb * float3(1.22, 1.14, 1.02) + float3(0.04, 0.03, 0.01), float3(0.10), float3(1.0));
+            float3 finalRgb = mix(iAmbientRgb, mix(coreRgb, edgeRgb, penumbraFrac), chromaShift);
+            return half4(finalRgb * outA, outA);
         }
     """
 
     /**
      * Pass 18/23 (ULTRA/EXTREME/MAX, API 33+): Bayangan Volumetrik Geometri Persegi Panjang 2D
-     * (*Pure-2D Analytic SDF Box Volumetric Shadow AGSL* — `BlendMode.MULTIPLY`).
+     * (*Pure-2D Tier-Scaled Analytic SDF Box Volumetric Shadow AGSL* — `BlendMode.MULTIPLY`).
      * - Murni koordinat 2D `(x, y)` untuk booth melayang Neraka, pedestal DirtLock, dermaga, rak pancing, & meja makan.
-     * - Menggunakan integral **8-step Beer-Lambert SDF Box** yang melebar mulus sesuai jarak penumbra,
-     *   gradasi titik gelap inti (`exp(-normDist * 1.95)`), dan *platform edge feather* khusus lantai.
+     * - Skalabel per tier (`8/12/16` langkah SDF Beer-Lambert + *IGN dithering* + *chromatic penumbra shift* +
+     *   *ground contact AO boost* pada MAX).
      */
     const val VOLUMETRIC_2D_BOX_SHADOW_AGSL: String = """
         uniform float4 iBoxRect;
@@ -1579,12 +1624,21 @@ object HdShaderSources {
         uniform float4 iShadowStyle;
         uniform float4 iPlatformClip;
         uniform float3 iAmbientRgb;
+        uniform float4 iQualityParams;
+
+        float ign(float2 p) {
+            return fract(52.9829189 * fract(dot(p, float2(0.06711056, 0.00583715))));
+        }
 
         half4 main(float2 fragCoord) {
             float baseAlpha = iShadowStyle.x;
             if (baseAlpha <= 0.004) {
                 return half4(0.0);
             }
+
+            float tier = iQualityParams.x;
+            float ditherStrength = clamp(iQualityParams.y, 0.0, 1.0);
+            float chromaShift = clamp(iQualityParams.z, 0.0, 1.0);
 
             float groundY = iLightVec.w;
             float groundStripScale = max(iPlatformClip.w, 1.0);
@@ -1647,8 +1701,9 @@ object HdShaderSources {
             }
 
             float maxBlurR = clamp(maxCastLen * (0.055 + softness * 0.145) + 3.5 * worldScale, 3.5 * worldScale, 38.0 * worldScale);
-            float2 boxMin = bMin - float2(maxBlurR, maxBlurR);
-            float2 boxMax = bMax + float2(maxBlurR, maxBlurR);
+            float padScale = tier >= 2.5 ? 1.22 : 1.0;
+            float2 boxMin = bMin - float2(maxBlurR * padScale, maxBlurR * padScale);
+            float2 boxMax = bMax + float2(maxBlurR * padScale, maxBlurR * padScale);
             float2 safeRd = float2(
                 abs(rd.x) > 1e-4 ? rd.x : (rd.x >= 0.0 ? 1e-4 : -1e-4),
                 abs(rd.y) > 1e-4 ? rd.y : (rd.y >= 0.0 ? 1e-4 : -1e-4)
@@ -1665,17 +1720,24 @@ object HdShaderSources {
 
             float2 boxHalf = bSize * 0.5;
             float2 boxCenter = bMin + boxHalf;
-            float ds = (tExit - tEnter) / 8.0;
+            int stepCount = tier >= 2.5 ? 16 : (tier >= 1.5 ? 12 : 8);
+            float invSteps = 1.0 / float(stepCount);
+            float ds = (tExit - tEnter) * invSteps;
             float lambda = 12.0 * worldScale;
+            float jitter = (ign(fragCoord) - 0.5) * ditherStrength;
+            float blurMult = tier >= 2.5 ? 1.15 : 1.0;
             float tau = 0.0;
             float weightSum = 0.0;
             float totalWeight = 0.0;
 
-            for (int i = 0; i < 8; i++) {
-                float u = (float(i) + 0.5) / 8.0;
+            for (int i = 0; i < 16; i++) {
+                if (i >= stepCount) {
+                    break;
+                }
+                float u = clamp((float(i) + 0.5 + jitter) * invSteps, 0.0, 1.0);
                 float s = mix(tEnter, tExit, u);
                 float2 pt = traceOrigin + rd * s;
-                float blurR = clamp(s * (0.055 + softness * 0.145) + 3.5 * worldScale, 3.5 * worldScale, maxBlurR);
+                float blurR = clamp((s * (0.055 + softness * 0.145) + 3.5 * worldScale) * blurMult, 3.5 * worldScale, maxBlurR * padScale);
                 float2 dBox = abs(pt - boxCenter) - boxHalf;
                 float boxDist = length(max(dBox, float2(0.0, 0.0))) + min(max(dBox.x, dBox.y), 0.0);
                 float a = 1.0 - smoothstep(-blurR * 0.22, blurR * 1.05, boxDist);
@@ -1699,16 +1761,30 @@ object HdShaderSources {
             float midBodyGrad = mix(1.0, 0.28, pow(safeD, 0.76));
             float distGrad = clamp(midBodyGrad * 0.64 + coreDarkness * 0.46, 0.0, 1.15);
 
-            float surfaceWeight = groundDepth > 0.0
-                ? 1.16 * (1.0 - smoothstep(0.18, 1.0, clamp(groundDepth / groundStripScale, 0.0, 1.0))) *
-                    (1.0 - smoothstep(0.72, 1.0, normDist))
-                : 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+            float surfaceWeight = 0.0;
+            if (groundDepth > 0.0) {
+                float gf = clamp(groundDepth / groundStripScale, 0.0, 1.0);
+                surfaceWeight = 1.16 * (1.0 - smoothstep(0.18, 1.0, gf)) *
+                    (1.0 - smoothstep(0.72, 1.0, normDist));
+                if (tier >= 2.5) {
+                    float rootAo = (1.0 - smoothstep(0.0, 0.30, gf)) * (1.0 - smoothstep(0.0, 0.32, normDist));
+                    surfaceWeight += rootAo * occ * 0.28;
+                }
+            } else {
+                surfaceWeight = 0.92 * (1.0 - smoothstep(0.62, 1.0, normDist));
+            }
 
-            float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, 0.82);
+            float maxOutA = tier >= 2.5 ? 0.86 : (tier >= 1.5 ? 0.82 : 0.78);
+            float outA = clamp(occ * distGrad * surfaceWeight * platClip * lightRangeFade * baseAlpha, 0.0, maxOutA);
             if (outA <= 0.004) {
                 return half4(0.0);
             }
-            return half4(iAmbientRgb * outA, outA);
+
+            float penumbraFrac = clamp(normDist * 0.62 + (1.0 - occ) * 0.58, 0.0, 1.0);
+            float3 coreRgb = clamp(iAmbientRgb * float3(0.84, 0.88, 0.96), float3(0.08), float3(1.0));
+            float3 edgeRgb = clamp(iAmbientRgb * float3(1.22, 1.14, 1.02) + float3(0.04, 0.03, 0.01), float3(0.10), float3(1.0));
+            float3 finalRgb = mix(iAmbientRgb, mix(coreRgb, edgeRgb, penumbraFrac), chromaShift);
+            return half4(finalRgb * outA, outA);
         }
     """
 
