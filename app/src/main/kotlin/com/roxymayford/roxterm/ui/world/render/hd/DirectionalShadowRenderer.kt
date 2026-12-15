@@ -56,8 +56,15 @@ import kotlin.math.sqrt
 class DirectionalShadowRenderer(
     private val apiLevel: Int = Build.VERSION.SDK_INT
 ) {
-    private val agslExecutor: AgslVolumetricExecutor? =
-        if (apiLevel >= Build.VERSION_CODES.TIRAMISU) AgslVolumetricExecutor() else null
+    private val agslExecutor: VolumetricShadowBackend? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            apiLevel >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            val backend = AgslVolumetricExecutor()
+            if (backend.isReady) backend else null
+        } else {
+            null
+        }
 
     // Buffer pre-allocated bebas-alokasi pada loop render 60 Hz.
     private val scratchLights = ResolvedShadowLights()
@@ -1896,10 +1903,9 @@ class DirectionalShadowRenderer(
         )
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun drawPointLightsForSprite(
         drawScope: DrawScope,
-        executor: AgslVolumetricExecutor,
+        executor: VolumetricShadowBackend,
         lights: ResolvedShadowLights,
         sheet: ImageBitmap,
         srcX: Float,
@@ -1945,10 +1951,9 @@ class DirectionalShadowRenderer(
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun drawSinglePointLightSprite(
         drawScope: DrawScope,
-        executor: AgslVolumetricExecutor,
+        executor: VolumetricShadowBackend,
         pt: ResolvedPointLight,
         sheet: ImageBitmap,
         srcX: Float,
@@ -2037,10 +2042,9 @@ class DirectionalShadowRenderer(
         )
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun drawPointLightsForBox(
         drawScope: DrawScope,
-        executor: AgslVolumetricExecutor,
+        executor: VolumetricShadowBackend,
         lights: ResolvedShadowLights,
         bMinX: Float,
         bMinY: Float,
@@ -2080,10 +2084,9 @@ class DirectionalShadowRenderer(
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun drawSinglePointLightBox(
         drawScope: DrawScope,
-        executor: AgslVolumetricExecutor,
+        executor: VolumetricShadowBackend,
         pt: ResolvedPointLight,
         bMinX: Float,
         bMinY: Float,
@@ -2160,10 +2163,9 @@ class DirectionalShadowRenderer(
         )
     }
 
-    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun drawContactAoPatch(
         drawScope: DrawScope,
-        executor: AgslVolumetricExecutor,
+        executor: VolumetricShadowBackend,
         originX: Float,
         originY: Float,
         castVecX: Float,
@@ -2546,11 +2548,111 @@ class DirectionalShadowRenderer(
     }
 
     /**
+     * Kontrak agnostik API untuk backend bayangan volumetrik supaya Lint `NewApi` aman di API 29–32.
+     */
+    private interface VolumetricShadowBackend {
+        val isReady: Boolean
+
+        fun clearCaches()
+
+        fun drawVolumetricSpriteShadow(
+            drawScope: DrawScope,
+            sheet: ImageBitmap,
+            srcX: Float,
+            srcY: Float,
+            srcW: Float,
+            srcH: Float,
+            bMinX: Float,
+            bMinY: Float,
+            bW: Float,
+            bH: Float,
+            lightVecX: Float,
+            lightVecY: Float,
+            maxCastLenPx: Float,
+            groundScreenY: Float,
+            isRadial: Boolean,
+            minTFloorPx: Float,
+            flipXSign: Float,
+            excludeSelf: Boolean,
+            baseAlpha: Float,
+            softness: Float,
+            lightRadiusPx: Float,
+            worldScale: Float,
+            platLeftPx: Float,
+            platRightPx: Float,
+            featherPx: Float,
+            groundStripScale: Float,
+            ambientRgb: FloatArray,
+            qualityParams: FloatArray,
+            drawBounds: FloatArray,
+            shelterClip: FloatArray?
+        )
+
+        fun drawVolumetricBoxShadow(
+            drawScope: DrawScope,
+            bMinX: Float,
+            bMinY: Float,
+            bW: Float,
+            bH: Float,
+            lightVecX: Float,
+            lightVecY: Float,
+            maxCastLenPx: Float,
+            groundScreenY: Float,
+            isRadial: Boolean,
+            minTFloorPx: Float,
+            excludeSelf: Boolean,
+            baseAlpha: Float,
+            softness: Float,
+            lightRadiusPx: Float,
+            worldScale: Float,
+            platLeftPx: Float,
+            platRightPx: Float,
+            featherPx: Float,
+            groundStripScale: Float,
+            ambientRgb: FloatArray,
+            qualityParams: FloatArray,
+            drawBounds: FloatArray,
+            shelterClip: FloatArray?
+        )
+
+        fun drawContactAo(
+            drawScope: DrawScope,
+            originX: Float,
+            originY: Float,
+            castVecX: Float,
+            castVecY: Float,
+            rx: Float,
+            ry: Float,
+            softness: Float,
+            alpha: Float,
+            ambientRgb: FloatArray,
+            left: Float,
+            top: Float,
+            right: Float,
+            bottom: Float
+        )
+
+        fun drawCrepuscularSunbeams(
+            drawScope: DrawScope,
+            canopyCenterX: Float,
+            canopyCenterY: Float,
+            worldScale: Float,
+            groundScreenY: Float,
+            rayDirX: Float,
+            rayDirY: Float,
+            beamIntensity: Float,
+            timeSec: Float,
+            beamRgb: FloatArray,
+            drawBounds: FloatArray
+        )
+    }
+
+    /**
      * Eksekutor AGSL API 33+ terisolasi untuk `VOLUMETRIC_2D_SPRITE_SHADOW_AGSL`,
      * `VOLUMETRIC_2D_BOX_SHADOW_AGSL`, `VOLUMETRIC_2D_SUNBEAM_AGSL`, dan `DIRECTIONAL_SHADOW_AGSL`.
      */
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private class AgslVolumetricExecutor {
+    private class AgslVolumetricExecutor : VolumetricShadowBackend {
         private val spriteShader: RuntimeShader? = compileShader(
             "volumetric_2d_sprite_shadow",
             HdShaderSources.VOLUMETRIC_2D_SPRITE_SHADOW_AGSL
@@ -2578,15 +2680,15 @@ class DirectionalShadowRenderer(
         private val bitmapShaderCache = IdentityHashMap<ImageBitmap, BitmapShader>(32)
         private val bitmapShaderOrder = ArrayDeque<ImageBitmap>(32)
 
-        val isReady: Boolean
+        override val isReady: Boolean
             get() = spriteShader != null && boxShader != null
 
-        fun clearCaches() {
+        override fun clearCaches() {
             bitmapShaderCache.clear()
             bitmapShaderOrder.clear()
         }
 
-        fun drawVolumetricSpriteShadow(
+        override fun drawVolumetricSpriteShadow(
             drawScope: DrawScope,
             sheet: ImageBitmap,
             srcX: Float,
@@ -2657,7 +2759,7 @@ class DirectionalShadowRenderer(
             }
         }
 
-        fun drawVolumetricBoxShadow(
+        override fun drawVolumetricBoxShadow(
             drawScope: DrawScope,
             bMinX: Float,
             bMinY: Float,
@@ -2719,7 +2821,7 @@ class DirectionalShadowRenderer(
             }
         }
 
-        fun drawContactAo(
+        override fun drawContactAo(
             drawScope: DrawScope,
             originX: Float,
             originY: Float,
@@ -2747,7 +2849,7 @@ class DirectionalShadowRenderer(
             drawScope.drawContext.canvas.nativeCanvas.drawRect(left, top, right, bottom, multiplyPaint)
         }
 
-        fun drawCrepuscularSunbeams(
+        override fun drawCrepuscularSunbeams(
             drawScope: DrawScope,
             canopyCenterX: Float,
             canopyCenterY: Float,
