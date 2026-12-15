@@ -322,6 +322,9 @@ class SpriteAtlasTest {
         assertEquals(360, backgrounds.height)
         assertEquals(48, backgrounds.transitionWidthPx)
         assertEquals(setOf("hell", "earth", "heaven"), backgrounds.zones.keys)
+        if (bgAssetFile != null) {
+            assertEquals(setOf("spring", "summer", "autumn", "winter"), backgrounds.earthSeasons.keys)
+        }
 
         assertThrows<IllegalArgumentException> {
             SpriteAtlasParser.parseBackgroundAtlas(

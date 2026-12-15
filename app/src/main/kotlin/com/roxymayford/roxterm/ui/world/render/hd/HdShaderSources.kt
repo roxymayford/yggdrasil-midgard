@@ -178,11 +178,15 @@ object HdShaderSources {
             float band0 = smoothstep(0.14, 0.48, uv.y) * (1.0 - smoothstep(0.76, 1.0, uv.y));
             float layer0 = band0 * mix(0.55, 1.15, n0) * 0.42;
 
-            float x1 = (fragCoord.x / scale + iCameraWorld.x * 0.42 - t * 6.4) * 0.0105;
-            float y1 = (fragCoord.y / scale + iCameraWorld.y * 0.35) * 0.016 + (n0 - 0.5) * 0.55;
-            float n1 = fogFbm2(float2(x1 + 19.3, y1));
-            float band1 = smoothstep(0.24, 0.58, uv.y) * (1.0 - smoothstep(0.84, 1.0, uv.y));
-            float layer1 = band1 * smoothstep(0.22, 0.84, n1) * 0.54;
+            float layer1 = 0.0;
+            float n1 = n0;
+            if (iLayerCount >= 1.5) {
+                float x1 = (fragCoord.x / scale + iCameraWorld.x * 0.42 - t * 6.4) * 0.0105;
+                float y1 = (fragCoord.y / scale + iCameraWorld.y * 0.35) * 0.016 + (n0 - 0.5) * 0.55;
+                n1 = fogFbm2(float2(x1 + 19.3, y1));
+                float band1 = smoothstep(0.24, 0.58, uv.y) * (1.0 - smoothstep(0.84, 1.0, uv.y));
+                layer1 = band1 * smoothstep(0.22, 0.84, n1) * 0.54;
+            }
 
             float layer2 = 0.0;
             float n2 = 0.5;
@@ -540,17 +544,13 @@ object HdShaderSources {
                 rgb.b = float(iContent.eval(cB).b);
             }
 
-            // 3. Opsional HDR Bloom 1-pass dual-ring 8-tap (khusus mode EXTREME, 0 untuk MAX).
+            // 3. Opsional HDR Bloom 1-pass ringan 4-tap diagonal (khusus mode EXTREME, 0 untuk MAX).
             if (iInlineBloomStrength > 0.005) {
                 float4 bSum = float4(0.0);
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(3.5, 0.0), float2(0.0), maxCoord))) * 0.16;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(-3.5, 0.0), float2(0.0), maxCoord))) * 0.16;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(0.0, 3.5), float2(0.0), maxCoord))) * 0.16;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(0.0, -3.5), float2(0.0), maxCoord))) * 0.16;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(5.5, 5.5), float2(0.0), maxCoord))) * 0.09;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(-5.5, 5.5), float2(0.0), maxCoord))) * 0.09;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(5.5, -5.5), float2(0.0), maxCoord))) * 0.09;
-                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(-5.5, -5.5), float2(0.0), maxCoord))) * 0.09;
+                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(4.5, 4.5), float2(0.0), maxCoord))) * 0.25;
+                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(-4.5, 4.5), float2(0.0), maxCoord))) * 0.25;
+                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(4.5, -4.5), float2(0.0), maxCoord))) * 0.25;
+                bSum += extractBright(iContent.eval(clamp(sampleCoord + float2(-4.5, -4.5), float2(0.0), maxCoord))) * 0.25;
                 rgb += bSum.rgb * iInlineBloomStrength;
                 outA = clamp(outA + bSum.a * iInlineBloomStrength * 0.55, 0.0, 1.0);
             }
@@ -1507,9 +1507,9 @@ object HdShaderSources {
                 rd = dirLen > 1e-4 ? (-dir / dirLen) : float2(0.0, -1.0);
             }
 
-            float maxConeCap = tier >= 2.5 ? 54.0 * worldScale : (tier >= 1.5 ? 48.0 * worldScale : 16.0 * worldScale);
-            float minCone = tier >= 2.5 ? 6.2 * worldScale : (tier >= 1.5 ? 5.5 * worldScale : 1.8 * worldScale);
-            float coneSlope = tier >= 2.5 ? (0.105 + softness * 0.215) : (tier >= 1.5 ? (0.095 + softness * 0.195) : (0.025 + softness * 0.055));
+            float maxConeCap = tier >= 2.5 ? 54.0 * worldScale : (tier >= 1.5 ? 34.0 * worldScale : 10.0 * worldScale);
+            float minCone = tier >= 2.5 ? 6.2 * worldScale : (tier >= 1.5 ? 4.5 * worldScale : 1.4 * worldScale);
+            float coneSlope = tier >= 2.5 ? (0.105 + softness * 0.215) : (tier >= 1.5 ? (0.075 + softness * 0.155) : (0.018 + softness * 0.040));
             float maxConeR = min(maxConeCap, max(minCone, maxCastLen * coneSlope + minCone));
             float padScale = tier >= 2.5 ? 1.20 : 1.0;
             float2 boxMin = bMin - float2(maxConeR * padScale, maxConeR * padScale);
@@ -1528,7 +1528,7 @@ object HdShaderSources {
                 return half4(0.0);
             }
 
-            int stepCount = tier >= 2.5 ? 18 : (tier >= 1.5 ? 14 : 10);
+            int stepCount = tier >= 2.5 ? 18 : (tier >= 1.5 ? 6 : 5);
             float invSteps = 1.0 / float(stepCount);
             float ds = (tExit - tEnter) * invSteps;
             float lambda = 12.0 * worldScale;
@@ -1546,20 +1546,27 @@ object HdShaderSources {
                 float s = mix(tEnter, tExit, u);
                 float2 pt = traceOrigin + rd * s;
                 float coneR = min(maxConeR, s * coneSlope + minCone);
-                float alongBlur = min(ds * 0.34, coneR * 0.72);
 
-                float tap0 = sampleSpriteTexel(pt, bMin, bSize, flipX);
-                float tap1 = sampleSpriteTexel(pt + perp * coneR, bMin, bSize, flipX);
-                float tap2 = sampleSpriteTexel(pt - perp * coneR, bMin, bSize, flipX);
-                float tap3 = sampleSpriteTexel(pt + rd * alongBlur + perp * (coneR * 0.45), bMin, bSize, flipX);
-                float tap4 = sampleSpriteTexel(pt - rd * alongBlur - perp * (coneR * 0.45), bMin, bSize, flipX);
-                float a = tap0 * 0.34 + (tap1 + tap2) * 0.21 + (tap3 + tap4) * 0.12;
-
+                float a = 0.0;
                 if (tier >= 2.5) {
+                    float alongBlur = min(ds * 0.34, coneR * 0.72);
+                    float tap0 = sampleSpriteTexel(pt, bMin, bSize, flipX);
+                    float tap1 = sampleSpriteTexel(pt + perp * coneR, bMin, bSize, flipX);
+                    float tap2 = sampleSpriteTexel(pt - perp * coneR, bMin, bSize, flipX);
+                    float tap3 = sampleSpriteTexel(pt + rd * alongBlur + perp * (coneR * 0.45), bMin, bSize, flipX);
+                    float tap4 = sampleSpriteTexel(pt - rd * alongBlur - perp * (coneR * 0.45), bMin, bSize, flipX);
+                    a = tap0 * 0.34 + (tap1 + tap2) * 0.21 + (tap3 + tap4) * 0.12;
                     float wideR = min(maxConeR * padScale, coneR * 1.55);
                     float tap5 = sampleSpriteTexel(pt + perp * wideR, bMin, bSize, flipX);
                     float tap6 = sampleSpriteTexel(pt - perp * wideR, bMin, bSize, flipX);
                     a = a * 0.76 + (tap5 + tap6) * 0.12;
+                } else if (tier >= 1.5) {
+                    float tap0 = sampleSpriteTexel(pt, bMin, bSize, flipX);
+                    float tap1 = sampleSpriteTexel(pt + perp * coneR, bMin, bSize, flipX);
+                    float tap2 = sampleSpriteTexel(pt - perp * coneR, bMin, bSize, flipX);
+                    a = tap0 * 0.50 + (tap1 + tap2) * 0.25;
+                } else {
+                    a = sampleSpriteTexel(pt, bMin, bSize, flipX);
                 }
 
                 if (a > 0.004) {
@@ -1709,9 +1716,9 @@ object HdShaderSources {
                 rd = dirLen > 1e-4 ? (-dir / dirLen) : float2(0.0, -1.0);
             }
 
-            float maxBlurCap = tier >= 2.5 ? 54.0 * worldScale : (tier >= 1.5 ? 48.0 * worldScale : 16.0 * worldScale);
-            float minBlur = tier >= 2.5 ? 6.2 * worldScale : (tier >= 1.5 ? 5.5 * worldScale : 1.8 * worldScale);
-            float blurSlope = tier >= 2.5 ? (0.105 + softness * 0.215) : (tier >= 1.5 ? (0.095 + softness * 0.195) : (0.025 + softness * 0.055));
+            float maxBlurCap = tier >= 2.5 ? 54.0 * worldScale : (tier >= 1.5 ? 34.0 * worldScale : 10.0 * worldScale);
+            float minBlur = tier >= 2.5 ? 6.2 * worldScale : (tier >= 1.5 ? 4.5 * worldScale : 1.4 * worldScale);
+            float blurSlope = tier >= 2.5 ? (0.105 + softness * 0.215) : (tier >= 1.5 ? (0.075 + softness * 0.155) : (0.018 + softness * 0.040));
             float maxBlurR = min(maxBlurCap, max(minBlur, maxCastLen * blurSlope + minBlur));
             float padScale = tier >= 2.5 ? 1.20 : 1.0;
             float2 boxMin = bMin - float2(maxBlurR * padScale, maxBlurR * padScale);
@@ -1732,7 +1739,7 @@ object HdShaderSources {
 
             float2 boxHalf = bSize * 0.5;
             float2 boxCenter = bMin + boxHalf;
-            int stepCount = tier >= 2.5 ? 16 : (tier >= 1.5 ? 12 : 8);
+            int stepCount = tier >= 2.5 ? 16 : (tier >= 1.5 ? 7 : 4);
             float invSteps = 1.0 / float(stepCount);
             float ds = (tExit - tEnter) * invSteps;
             float lambda = 12.0 * worldScale;

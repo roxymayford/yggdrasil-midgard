@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.TorchAnchor
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
@@ -473,12 +474,36 @@ object ParallaxBackgroundRenderer {
     private val heavenZenithColor = Color(0xFF54A8FF)
 
     private val hellUpperCapColor = Color(0xFF08050D)
-    private val earthUpperCapColor = Color(0xFF121E48)
+    private val earthSpringUpperCapColor = Color(0xFF121E48)
+    private val earthSummerUpperCapColor = Color(0xFF0E235C)
+    private val earthAutumnUpperCapColor = Color(0xFF171E38)
+    private val earthWinterUpperCapColor = Color(0xFF0D1B36)
     private val heavenUpperCapColor = Color(0xFF1D4494)
 
     private val hellFallbackMid = Color(0xFF261728)
     private val earthFallbackMid = Color(0xFF6AC0EE)
+    private val earthSummerZenithColor = Color(0xFF1C4BA8)
+    private val earthSummerFallbackMid = Color(0xFF67C6F5)
+    private val earthAutumnZenithColor = Color(0xFF2F426E)
+    private val earthAutumnFallbackMid = Color(0xFFE8C08E)
+    private val earthWinterZenithColor = Color(0xFF1D3354)
+    private val earthWinterFallbackMid = Color(0xFFB6D3EB)
     private val heavenFallbackMid = Color(0xFF9ADBF8)
+
+    private val winterAuroraBitmap: ImageBitmap by lazy {
+        buildVerticalGradientBitmap(
+            stops = floatArrayOf(0.00f, 0.24f, 0.56f, 0.84f, 1.00f),
+            rgbStops = intArrayOf(0x16325C, 0x3CE0C4, 0x7CF5E2, 0x7A7CF0, 0x1D3354),
+            alphaStops = floatArrayOf(0.00f, 0.34f, 0.42f, 0.20f, 0.00f)
+        )
+    }
+
+    private fun earthUpperCapColorForSeason(season: WorldSeason): Color = when (season) {
+        WorldSeason.SPRING -> earthSpringUpperCapColor
+        WorldSeason.SUMMER -> earthSummerUpperCapColor
+        WorldSeason.AUTUMN -> earthAutumnUpperCapColor
+        WorldSeason.WINTER -> earthWinterUpperCapColor
+    }
 
     private val bedrockBottomColor = Color(0xFF120D18)
     private val earthNightTintColor = Color(0xFF060A1C)
@@ -546,7 +571,8 @@ object ParallaxBackgroundRenderer {
         worldScale: Float,
         daySeconds: Float = CelestialOrbitMath.currentLocalSecondsOfDay(),
         elapsedMs: Long = 0L,
-        reduceFlashing: Boolean = false
+        reduceFlashing: Boolean = false,
+        activeSeason: WorldSeason = WorldSeason.DEFAULT
     ) {
         val viewportW = drawScope.size.width
         val viewportH = drawScope.size.height
@@ -561,7 +587,8 @@ object ParallaxBackgroundRenderer {
                 viewportW = viewportW,
                 viewportH = viewportH,
                 hellSeamX = hellSeamScreenX,
-                heavenSeamX = heavenSeamScreenX
+                heavenSeamX = heavenSeamScreenX,
+                activeSeason = activeSeason
             )
             return
         }
@@ -577,6 +604,8 @@ object ParallaxBackgroundRenderer {
         val earthDrawStart = hellDrawEnd
         val earthDrawEnd = (heavenSeamScreenX + halfSeamPx).coerceIn(earthDrawStart, viewportW)
         val heavenDrawStart = earthDrawEnd
+        val earthZoneBg = backgrounds.earthForSeason(activeSeason)
+        val earthCapColor = earthUpperCapColorForSeason(activeSeason)
 
         // Dasar gelap untuk area di bawah horizon latar sebelum tertutup bedrock.
         drawScope.drawRect(color = bedrockBottomColor, size = drawScope.size)
@@ -588,6 +617,7 @@ object ParallaxBackgroundRenderer {
                 zoneBg = backgrounds.hell,
                 upperCapColor = hellUpperCapColor,
                 isEarthZone = false,
+                activeSeason = activeSeason,
                 zoneBounds = zoneBounds,
                 celestialSun = backgrounds.celestialSun,
                 celestialMoon = backgrounds.celestialMoon,
@@ -613,9 +643,10 @@ object ParallaxBackgroundRenderer {
         if (earthDrawEnd > earthDrawStart) {
             drawZoneSpan(
                 drawScope = drawScope,
-                zoneBg = backgrounds.earth,
-                upperCapColor = earthUpperCapColor,
+                zoneBg = earthZoneBg,
+                upperCapColor = earthCapColor,
                 isEarthZone = true,
+                activeSeason = activeSeason,
                 zoneBounds = zoneBounds,
                 celestialSun = backgrounds.celestialSun,
                 celestialMoon = backgrounds.celestialMoon,
@@ -644,6 +675,7 @@ object ParallaxBackgroundRenderer {
                 zoneBg = backgrounds.heaven,
                 upperCapColor = heavenUpperCapColor,
                 isEarthZone = false,
+                activeSeason = activeSeason,
                 zoneBounds = zoneBounds,
                 celestialSun = backgrounds.celestialSun,
                 celestialMoon = backgrounds.celestialMoon,
@@ -670,9 +702,10 @@ object ParallaxBackgroundRenderer {
             drawScope = drawScope,
             seamCenterScreenX = hellSeamScreenX,
             halfSeamScaledPx = halfSeamPx,
-            rightZoneBg = backgrounds.earth,
-            rightUpperCapColor = earthUpperCapColor,
+            rightZoneBg = earthZoneBg,
+            rightUpperCapColor = earthCapColor,
             rightIsEarthZone = true,
+            activeSeason = activeSeason,
             zoneBounds = zoneBounds,
             celestialSun = backgrounds.celestialSun,
             celestialMoon = backgrounds.celestialMoon,
@@ -700,6 +733,7 @@ object ParallaxBackgroundRenderer {
             rightZoneBg = backgrounds.heaven,
             rightUpperCapColor = heavenUpperCapColor,
             rightIsEarthZone = false,
+            activeSeason = activeSeason,
             zoneBounds = zoneBounds,
             celestialSun = backgrounds.celestialSun,
             celestialMoon = backgrounds.celestialMoon,
@@ -726,6 +760,7 @@ object ParallaxBackgroundRenderer {
         zoneBg: LoadedZoneBackground,
         upperCapColor: Color,
         isEarthZone: Boolean,
+        activeSeason: WorldSeason,
         zoneBounds: ZoneBounds,
         celestialSun: LoadedCharacterAtlas?,
         celestialMoon: LoadedCharacterAtlas?,
@@ -854,6 +889,19 @@ object ParallaxBackgroundRenderer {
                         elapsedMs = elapsedMs,
                         reduceFlashing = reduceFlashing
                     )
+                    if (activeSeason == WorldSeason.WINTER && nightFactor > 0.12f) {
+                        drawVerticalShaderOverlay(
+                            drawScope = drawScope,
+                            bitmap = winterAuroraBitmap,
+                            leftPx = leftPx,
+                            rightPx = rightPx,
+                            viewportH = viewportH,
+                            alpha = (nightFactor * 0.24f).coerceIn(0f, 0.24f),
+                            topPx = 0f,
+                            bottomPx = viewportH * 0.55f,
+                            blendMode = BlendMode.Plus
+                        )
+                    }
                 }
             }
             val cullMarginPx = 96f * worldScale
@@ -1248,21 +1296,27 @@ object ParallaxBackgroundRenderer {
         leftPx: Float,
         rightPx: Float,
         viewportH: Float,
-        alpha: Float
+        alpha: Float,
+        topPx: Float = 0f,
+        bottomPx: Float = viewportH,
+        blendMode: BlendMode = BlendMode.SrcOver
     ) {
         val clampedAlpha = alpha.coerceIn(0f, 1f)
         if (clampedAlpha <= 0.005f) return
         val dstLeft = leftPx.roundToInt()
         val dstRight = rightPx.roundToInt()
+        val dstTop = topPx.roundToInt()
+        val dstBottom = bottomPx.roundToInt()
         val dstW = (dstRight - dstLeft).coerceAtLeast(1)
-        val dstH = viewportH.roundToInt().coerceAtLeast(1)
+        val dstH = (dstBottom - dstTop).coerceAtLeast(1)
         drawScope.drawImage(
             image = bitmap,
             srcOffset = IntOffset.Zero,
             srcSize = IntSize(bitmap.width, bitmap.height),
-            dstOffset = IntOffset(dstLeft, 0),
+            dstOffset = IntOffset(dstLeft, dstTop),
             dstSize = IntSize(dstW, dstH),
             alpha = clampedAlpha,
+            blendMode = blendMode,
             filterQuality = FilterQuality.Medium
         )
     }
@@ -1365,6 +1419,7 @@ object ParallaxBackgroundRenderer {
         rightZoneBg: LoadedZoneBackground,
         rightUpperCapColor: Color,
         rightIsEarthZone: Boolean,
+        activeSeason: WorldSeason,
         zoneBounds: ZoneBounds,
         celestialSun: LoadedCharacterAtlas?,
         celestialMoon: LoadedCharacterAtlas?,
@@ -1398,6 +1453,7 @@ object ParallaxBackgroundRenderer {
             zoneBg = rightZoneBg,
             upperCapColor = rightUpperCapColor,
             isEarthZone = rightIsEarthZone,
+            activeSeason = activeSeason,
             zoneBounds = zoneBounds,
             celestialSun = celestialSun,
             celestialMoon = celestialMoon,
@@ -1477,18 +1533,31 @@ object ParallaxBackgroundRenderer {
         viewportW: Float,
         viewportH: Float,
         hellSeamX: Float,
-        heavenSeamX: Float
+        heavenSeamX: Float,
+        activeSeason: WorldSeason = WorldSeason.DEFAULT
     ) {
         val clampedHell = hellSeamX.coerceIn(0f, viewportW)
         val clampedHeaven = heavenSeamX.coerceIn(clampedHell, viewportW)
+        val earthZenith = when (activeSeason) {
+            WorldSeason.SPRING -> earthZenithColor
+            WorldSeason.SUMMER -> earthSummerZenithColor
+            WorldSeason.AUTUMN -> earthAutumnZenithColor
+            WorldSeason.WINTER -> earthWinterZenithColor
+        }
+        val earthMid = when (activeSeason) {
+            WorldSeason.SPRING -> earthFallbackMid
+            WorldSeason.SUMMER -> earthSummerFallbackMid
+            WorldSeason.AUTUMN -> earthAutumnFallbackMid
+            WorldSeason.WINTER -> earthWinterFallbackMid
+        }
         if (clampedHell > 0f) {
             drawScope.drawRect(hellZenithColor, Offset.Zero, Size(clampedHell, viewportH * 0.5f))
             drawScope.drawRect(hellFallbackMid, Offset(0f, viewportH * 0.5f), Size(clampedHell, viewportH * 0.5f))
         }
         if (clampedHeaven > clampedHell) {
             val w = clampedHeaven - clampedHell
-            drawScope.drawRect(earthZenithColor, Offset(clampedHell, 0f), Size(w, viewportH * 0.45f))
-            drawScope.drawRect(earthFallbackMid, Offset(clampedHell, viewportH * 0.45f), Size(w, viewportH * 0.55f))
+            drawScope.drawRect(earthZenith, Offset(clampedHell, 0f), Size(w, viewportH * 0.45f))
+            drawScope.drawRect(earthMid, Offset(clampedHell, viewportH * 0.45f), Size(w, viewportH * 0.55f))
         }
         if (viewportW > clampedHeaven) {
             val w = viewportW - clampedHeaven

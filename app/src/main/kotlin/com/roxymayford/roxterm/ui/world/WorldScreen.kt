@@ -3729,7 +3729,8 @@ private fun WorldPlatformerViewport(
                     worldScale = worldScale,
                     daySeconds = currentDaySeconds,
                     elapsedMs = simulation.elapsedMs,
-                    reduceFlashing = uiState.reduceFlashing
+                    reduceFlashing = uiState.reduceFlashing,
+                    activeSeason = uiState.activeSeason
                 )
                 if (hdEnabled) {
                     hdShaderPipeline.drawBackgroundEffects(this, simulation.weatherController)
@@ -3941,7 +3942,8 @@ private fun WorldPlatformerViewport(
                     worldScale = worldScale,
                     daySeconds = currentDaySeconds,
                     elapsedMs = simulation.elapsedMs,
-                    reduceFlashing = uiState.reduceFlashing
+                    reduceFlashing = uiState.reduceFlashing,
+                    activeSeason = uiState.activeSeason
                 )
 
                 if (hdShaderEnabled) {

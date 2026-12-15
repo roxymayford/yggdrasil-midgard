@@ -7,14 +7,15 @@ import androidx.compose.runtime.Immutable
  *
  * - [OFF]: hanya memakai pencahayaan standar (obor, atmosfer subuh/sore, oklusi badan).
  * - [BALANCED]: 4 efek ringan 60 fps (color grading + vignette, selective bloom, god rays, 48 partikel ambien).
- * - [ULTRA]: seluruh efek [BALANCED] ditambah kabut atmosfer, cuaca dinamis, pantulan air danau,
- *   heat shimmer, dynamic 2D rim-light, serta **bayangan proyeksi arah cahaya 2D** (96 partikel).
- * - [EXTREME]: seluruh efek generasi berikutnya dengan **HDR Bloom 1-pass terpadu**, distorsi UV,
- *   **bayangan shader penumbra lembut (dual-light)**, dan **genangan air hujan interaktif** (112 partikel).
- * - [MAX]: puncak visual — seluruh efek generasi berikutnya lengkap dengan **HDR Bloom multi-pass Gaussian GPU**
- *   (`Threshold -> Blur -> Plus`), distorsi UV terpadu, normal map per-pixel, **bayangan shader multi-cahaya
- *   berpenumbra halus + proyeksi siluet**, **genangan air hujan reflektif + riak fisika**, cuaca dinamis,
- *   pantulan planar Surga/lava, awan & asap volumetrik, DoF parallax jauh, serta CA + film grain (128 partikel).
+ * - [ULTRA]: seluruh efek [BALANCED] ditambah kabut atmosfer 1-lapis, cuaca dinamis, pantulan air danau,
+ *   heat shimmer, dynamic 2D rim-light, serta **bayangan arah cahaya 2D ringan** (96 partikel).
+ * - [EXTREME]: efek **HDR Bloom 1-pass (4-tap cepat)** terpadu, kabut 2-lapis, distorsi UV,
+ *   **bayangan shader penumbra penumbra-lembut cepat (6-step)**, dan **genangan air hujan interaktif** (112 partikel).
+ * - [MAX]: puncak visual (tidak diubah) — seluruh efek generasi berikutnya lengkap dengan **HDR Bloom
+ *   multi-pass Gaussian GPU** (`Threshold -> Blur -> Plus`), distorsi UV terpadu, normal map per-pixel,
+ *   **bayangan shader multi-cahaya berpenumbra halus + proyeksi siluet penuh**, **genangan air hujan
+ *   reflektif + riak fisika**, cuaca dinamis, pantulan planar Surga/lava, awan & asap volumetrik,
+ *   kabut 3-lapis + kabut lantai depan, DoF parallax jauh, serta CA + film grain (128 partikel).
  */
 enum class HdShaderLevel(
     val storageValue: String,
@@ -318,9 +319,9 @@ object HdShaderFeatureResolver {
             trueUvDistortion = extremeOrMax && supportsAgsl,
             hdrSinglePassBloom = isExtreme && supportsAgsl,
             hdrMultiPassBloom = isMax && supportsAgsl,
-            normalMapPerPixelLighting = extremeOrMax && supportsAgsl,
-            // Bayangan proyeksi berlawanan sumber cahaya aktif mulai ULTRA (Tier 1),
-            // meningkat ke shader penumbra lembut dual-light di EXTREME (Tier 2) dan penuh di MAX (Tier 3).
+            normalMapPerPixelLighting = isMax && supportsAgsl,
+            // Bayangan proyeksi berlawanan sumber cahaya aktif mulai ULTRA (Tier 1 ringan),
+            // meningkat ke shader penumbra cepat di EXTREME (Tier 2) dan kualitas penuh di MAX (Tier 3).
             dynamicCastShadows = ultraOrHigher,
             shadowQualityTier = when (effectiveLevel) {
                 HdShaderLevel.OFF,
@@ -336,18 +337,18 @@ object HdShaderFeatureResolver {
             dynamicWeather = ultraOrHigher,
             planarReflections = extremeOrMax,
             volumetricCloudsAndSmoke = extremeOrMax,
-            depthOfFieldBlur = extremeOrMax && supportsAgsl,
+            depthOfFieldBlur = isMax && supportsAgsl,
             cinematicChromaticAndGrain = extremeOrMax && supportsAgsl && cinematicPostFxEnabled && !reduceFlashing,
             allowPulsingEffects = !reduceFlashing,
             requiresAndroid13Note = requestedLevel.isUltraOrHigher && !supportsAgsl,
             volumetricFogLayers = when (effectiveLevel) {
                 HdShaderLevel.OFF,
                 HdShaderLevel.BALANCED -> 0
-                HdShaderLevel.ULTRA -> 2
-                HdShaderLevel.EXTREME,
+                HdShaderLevel.ULTRA -> 1
+                HdShaderLevel.EXTREME -> 2
                 HdShaderLevel.MAX -> 3
             },
-            foregroundVolumetricMist = extremeOrMax,
+            foregroundVolumetricMist = isMax,
             lakeSurfaceReflections = ultraOrHigher,
             lakeFloorCaustics = balancedOrHigher,
             botStatusShaders = balancedOrHigher,

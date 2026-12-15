@@ -16,6 +16,7 @@ import com.roxymayford.roxterm.core.common.AppDispatchers
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.CharacterSkin
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import java.io.IOException
 import kotlin.math.PI
 import kotlin.math.abs
@@ -124,8 +125,12 @@ data class LoadedBackgroundAtlas(
     val heaven: LoadedZoneBackground,
     val ditherSeamMask: ImageBitmap,
     val celestialSun: LoadedCharacterAtlas? = null,
-    val celestialMoon: LoadedCharacterAtlas? = null
-)
+    val celestialMoon: LoadedCharacterAtlas? = null,
+    val earthSeasons: Map<WorldSeason, LoadedZoneBackground> = emptyMap()
+) {
+    /** Mengembalikan lapisan latar Bumi sesuai [season], atau fallback ke [earth]. */
+    fun earthForSeason(season: WorldSeason): LoadedZoneBackground = earthSeasons[season] ?: earth
+}
 
 /**
  * Kumpulan lengkap aset sprite dunia *Seven Sins Realm* (karakter, tileset, UI, FX, dan parallax).
@@ -487,6 +492,9 @@ class SpriteAtlasLoader(
             val spec = SpriteAtlasParser.parseBackgroundAtlas(rawJson)
             val options = BitmapFactory.Options().apply { inScaled = false }
 
+            val bgWidth = spec.width.coerceAtLeast(1)
+            val upperSkyH = ParallaxBackgroundMath.UPPER_SKY_HEIGHT_PX
+
             fun loadZone(key: String): LoadedZoneBackground? {
                 val entry = spec.zones[key] ?: return null
                 val sky = decodeBitmapOrNull(context, "backgrounds/${entry.sky}", options)?.asImageBitmap() ?: return null
@@ -494,8 +502,8 @@ class SpriteAtlasLoader(
                 val near = decodeBitmapOrNull(context, "backgrounds/${entry.near}", options)?.asImageBitmap() ?: return null
                 val upperSky = buildUpperSkyBitmap(
                     zoneKey = key,
-                    width = spec.width.coerceAtLeast(1),
-                    height = ParallaxBackgroundMath.UPPER_SKY_HEIGHT_PX
+                    width = bgWidth,
+                    height = upperSkyH
                 ).asImageBitmap()
                 return LoadedZoneBackground(sky = sky, far = far, near = near, upperSky = upperSky)
             }
@@ -503,6 +511,27 @@ class SpriteAtlasLoader(
             val hell = loadZone("hell") ?: return null
             val earth = loadZone("earth") ?: return null
             val heaven = loadZone("heaven") ?: return null
+            val loadedEarthSeasons = linkedMapOf<WorldSeason, LoadedZoneBackground>()
+            for (season in WorldSeason.entries) {
+                val entry = spec.earthSeasons[season.storageValue] ?: continue
+                val sky = decodeBitmapOrNull(context, "backgrounds/${entry.sky}", options)?.asImageBitmap()
+                    ?: continue
+                val far = decodeBitmapOrNull(context, "backgrounds/${entry.far}", options)?.asImageBitmap()
+                    ?: continue
+                val near = decodeBitmapOrNull(context, "backgrounds/${entry.near}", options)?.asImageBitmap()
+                    ?: continue
+                val upperSky = buildEarthSeasonalUpperSkyBitmap(
+                    season = season,
+                    width = bgWidth,
+                    height = upperSkyH
+                ).asImageBitmap()
+                loadedEarthSeasons[season] = LoadedZoneBackground(
+                    sky = sky,
+                    far = far,
+                    near = near,
+                    upperSky = upperSky
+                )
+            }
             val maskW = spec.transitionWidthPx.coerceAtLeast(16)
             val ditherMask = buildBayerSeamMaskBitmap(width = maskW, height = spec.height).asImageBitmap()
             val celestialSun = loadPropAtlasInternal(context, "celestial_sun")
@@ -514,7 +543,8 @@ class SpriteAtlasLoader(
                 heaven = heaven,
                 ditherSeamMask = ditherMask,
                 celestialSun = celestialSun,
-                celestialMoon = celestialMoon
+                celestialMoon = celestialMoon,
+                earthSeasons = loadedEarthSeasons
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -553,29 +583,102 @@ class SpriteAtlasLoader(
         return bmp
     }
 
+    private fun buildEarthSeasonalUpperSkyBitmap(
+        season: WorldSeason,
+        width: Int,
+        height: Int
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(width * height)
+        fillEarthUpperSkyForSeason(season, pixels, width, height)
+        bmp.setPixels(pixels, 0, width, 0, 0, width, height)
+        return bmp
+    }
+
     private fun fillEarthUpperSky(pixels: IntArray, width: Int, height: Int) {
-        val topDeep = 0xFF121E48.toInt()
-        val upperMid = 0xFF162E6B.toInt()
-        val lowerMid = 0xFF1D4494.toInt()
-        val earthHorizon = 0xFF265BB8.toInt()
+        fillEarthUpperSkyForSeason(WorldSeason.SPRING, pixels, width, height)
+    }
+
+    private fun fillEarthUpperSkyForSeason(
+        season: WorldSeason,
+        pixels: IntArray,
+        width: Int,
+        height: Int
+    ) {
+        val topDeep: Int
+        val upperMid: Int
+        val lowerMid: Int
+        val earthHorizon: Int
+        val cloudShadow: Int
+        val cloudBody: Int
+        when (season) {
+            WorldSeason.SPRING -> {
+                topDeep = 0xFF121E48.toInt()
+                upperMid = 0xFF162E6B.toInt()
+                lowerMid = 0xFF1D4494.toInt()
+                earthHorizon = 0xFF265BB8.toInt()
+                cloudShadow = 0xFFC8EFFF.toInt()
+                cloudBody = 0xFFF7F8FC.toInt()
+            }
+            WorldSeason.SUMMER -> {
+                topDeep = 0xFF0E235C.toInt()
+                upperMid = 0xFF13327A.toInt()
+                lowerMid = 0xFF184094.toInt()
+                earthHorizon = 0xFF1C4BA8.toInt()
+                cloudShadow = 0xFFBCE4FA.toInt()
+                cloudBody = 0xFFFFF8E6.toInt()
+            }
+            WorldSeason.AUTUMN -> {
+                topDeep = 0xFF171E38.toInt()
+                upperMid = 0xFF1F2B4D.toInt()
+                lowerMid = 0xFF27365E.toInt()
+                earthHorizon = 0xFF2F426E.toInt()
+                cloudShadow = 0xFFD9B29C.toInt()
+                cloudBody = 0xFFFFF0DC.toInt()
+            }
+            WorldSeason.WINTER -> {
+                topDeep = 0xFF0D1B36.toInt()
+                upperMid = 0xFF132444.toInt()
+                lowerMid = 0xFF182C4C.toInt()
+                earthHorizon = 0xFF1D3354.toInt()
+                cloudShadow = 0xFF9CBAD6.toInt()
+                cloudBody = 0xFFE3F0FA.toInt()
+            }
+        }
         val starWhite = 0xFFF7F8FC.toInt()
         val starIce = 0xFFC8EFFF.toInt()
+        val auroraCyan = 0xFF6CE6D2.toInt()
+        val auroraBright = 0xFF9AF5E8.toInt()
 
         for (y in 0 until height) {
             val rowOffset = y * width
             for (x in 0 until width) {
-                pixels[rowOffset + x] = when {
+                var color = when {
                     y < 148 -> bayerBand(x, y, 16, 144, topDeep, upperMid)
                     y < 260 -> bayerBand(x, y, 152, 256, upperMid, lowerMid)
                     y < 352 -> bayerBand(x, y, 264, 348, lowerMid, earthHorizon)
                     else -> earthHorizon
                 }
+                if (season == WorldSeason.WINTER && y in 86..240) {
+                    val ribbonCenter = 162.0 +
+                        sin(x * 2.0 * PI / 320.0) * 24.0 +
+                        cos(x * 2.0 * PI / 160.0) * 11.0
+                    val dist = abs(y - ribbonCenter).toFloat()
+                    if (dist < 22f) {
+                        val density = (1f - dist / 22f) * 0.34f
+                        if (density > bayer8Threshold(x, y)) {
+                            color = if (dist < 7f) auroraBright else auroraCyan
+                        }
+                    }
+                }
+                pixels[rowOffset + x] = color
             }
         }
 
-        for (idx in 0 until 28) {
+        val starCount = if (season == WorldSeason.WINTER) 40 else 28
+        for (idx in 0 until starCount) {
             val sx = (idx * 97 + 31) % width
-            val sy = 14 + ((idx * 53) % 128)
+            val sy = 14 + ((idx * 53) % 140)
             if (sy in 0 until height) {
                 pixels[sy * width + sx] = if (idx % 3 == 0) starWhite else starIce
             }
@@ -598,12 +701,12 @@ class SpriteAtlasLoader(
             intArrayOf(12, 4, 9)
         )
 
-        drawPixelCloudWrapped(pixels, width, height, 68, 292, cloudPuffsWide, starIce, starWhite)
-        drawPixelCloudWrapped(pixels, width, height, 218, 224, cloudPuffsWide, starIce, starWhite)
-        drawPixelCloudWrapped(pixels, width, height, 388, 306, cloudPuffsMid, starIce, starWhite)
-        drawPixelCloudWrapped(pixels, width, height, 534, 240, cloudPuffsWide, starIce, starWhite)
-        drawPixelCloudWrapped(pixels, width, height, 148, 138, cloudPuffsSmall, starIce, starWhite)
-        drawPixelCloudWrapped(pixels, width, height, 462, 152, cloudPuffsSmall, starIce, starWhite)
+        drawPixelCloudWrapped(pixels, width, height, 68, 292, cloudPuffsWide, cloudShadow, cloudBody)
+        drawPixelCloudWrapped(pixels, width, height, 218, 224, cloudPuffsWide, cloudShadow, cloudBody)
+        drawPixelCloudWrapped(pixels, width, height, 388, 306, cloudPuffsMid, cloudShadow, cloudBody)
+        drawPixelCloudWrapped(pixels, width, height, 534, 240, cloudPuffsWide, cloudShadow, cloudBody)
+        drawPixelCloudWrapped(pixels, width, height, 148, 138, cloudPuffsSmall, cloudShadow, cloudBody)
+        drawPixelCloudWrapped(pixels, width, height, 462, 152, cloudPuffsSmall, cloudShadow, cloudBody)
     }
 
     private fun fillHellUpperSky(pixels: IntArray, width: Int, height: Int) {

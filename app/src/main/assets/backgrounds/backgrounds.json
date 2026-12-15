@@ -24,5 +24,27 @@
       "far": "heaven_far.png",
       "near": "heaven_near.png"
     }
+  },
+  "earthSeasons": {
+    "spring": {
+      "sky": "earth_spring_sky.png",
+      "far": "earth_spring_far.png",
+      "near": "earth_spring_near.png"
+    },
+    "summer": {
+      "sky": "earth_summer_sky.png",
+      "far": "earth_summer_far.png",
+      "near": "earth_summer_near.png"
+    },
+    "autumn": {
+      "sky": "earth_autumn_sky.png",
+      "far": "earth_autumn_far.png",
+      "near": "earth_autumn_near.png"
+    },
+    "winter": {
+      "sky": "earth_winter_sky.png",
+      "far": "earth_winter_far.png",
+      "near": "earth_winter_near.png"
+    }
   }
 }

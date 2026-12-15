@@ -188,7 +188,8 @@ data class BackgroundAtlasSpec(
     val height: Int = 360,
     val transitionWidthPx: Int = 48,
     val parallaxSpeeds: ParallaxSpeeds = ParallaxSpeeds(),
-    val zones: Map<String, ZoneBackgroundPaths> = emptyMap()
+    val zones: Map<String, ZoneBackgroundPaths> = emptyMap(),
+    val earthSeasons: Map<String, ZoneBackgroundPaths> = emptyMap()
 )
 
 /**
@@ -507,6 +508,12 @@ object SpriteAtlasParser {
             requireSafeRelativeFile(paths.sky, "backgrounds.$zoneKey.sky")
             requireSafeRelativeFile(paths.far, "backgrounds.$zoneKey.far")
             requireSafeRelativeFile(paths.near, "backgrounds.$zoneKey.near")
+        }
+        for ((seasonKey, paths) in parsed.earthSeasons) {
+            require(seasonKey.isNotBlank()) { "Nama musim background tidak boleh kosong" }
+            requireSafeRelativeFile(paths.sky, "backgrounds.earthSeasons.$seasonKey.sky")
+            requireSafeRelativeFile(paths.far, "backgrounds.earthSeasons.$seasonKey.far")
+            requireSafeRelativeFile(paths.near, "backgrounds.earthSeasons.$seasonKey.near")
         }
         return parsed
     }

@@ -105,7 +105,13 @@ class DirectionalShadowRenderer(
         val scale = ctx.worldScale.coerceAtLeast(0.25f)
         val rainLenScale = DirectionalShadowMath.computeRainShadowLengthScale(ctx.weatherRainIntensity)
         val rainSoftBoost = ctx.weatherRainIntensity.coerceIn(0f, 1f) * 0.25f
-        val maxPointLights = if (tier >= 2) 2 else 1
+        val maxPointLights = when {
+            tier >= 3 -> 2
+            tier == 2 -> 1
+            else -> 0
+        }
+        val secondaryPropPointLights = if (tier >= 3) maxPointLights else 0
+        val emitSecondaryAo = tier >= 3
         val hearthActive = isWinterSnow || isSnowstormActive
         val camX = ctx.cameraOriginX
         val visibleW = viewportW / scale
@@ -173,7 +179,8 @@ class DirectionalShadowRenderer(
                 doorY = booth.doorY,
                 hearthActive = hearthActive,
                 isWinterSnow = isWinterSnow,
-                maxPointLights = maxPointLights,
+                maxPointLights = secondaryPropPointLights,
+                emitContactAo = emitSecondaryAo,
                 rainLenScale = rainLenScale,
                 rainSoftBoost = rainSoftBoost
             )
@@ -191,7 +198,8 @@ class DirectionalShadowRenderer(
                 doorY = world.whiteDoorY,
                 hearthActive = hearthActive,
                 isWinterSnow = isWinterSnow,
-                maxPointLights = maxPointLights,
+                maxPointLights = secondaryPropPointLights,
+                emitContactAo = emitSecondaryAo,
                 rainLenScale = rainLenScale,
                 rainSoftBoost = rainSoftBoost
             )
@@ -224,13 +232,14 @@ class DirectionalShadowRenderer(
                 receiverGroundY = receiverY,
                 hearthActive = hearthActive,
                 isWinterSnow = isWinterSnow,
-                maxPointLights = maxPointLights,
+                maxPointLights = secondaryPropPointLights,
                 includeDirectionalLight = true,
                 excludeSelf = true,
                 clipToShelterInterior = false,
                 lengthMultiplier = 1.25f,
                 rainLenScale = rainLenScale,
-                rainSoftBoost = rainSoftBoost
+                rainSoftBoost = rainSoftBoost,
+                emitContactAo = emitSecondaryAo
             )
         }
 
@@ -375,97 +384,114 @@ class DirectionalShadowRenderer(
                     feetWorldY = bushTop + tileSize,
                     isWaterFrozen = ctx.isLakeFrozen
                 )
-                if (tileset != null && bushEntry != null) {
-                    val idx = bushEntry.firstFrameIndex()
-                    val cols = maxOf(1, tileset.spec.columns)
-                    val col = idx % cols
-                    val row = idx / cols
-                    val ts = tileset.spec.tileSize
-                    emitAtlasCellEntityShadows(
-                        drawScope = drawScope,
-                        ctx = ctx,
-                        world = world,
-                        sheet = tileset.tilesSheet,
-                        srcX = col * ts,
-                        srcY = row * ts,
-                        srcW = ts,
-                        srcH = ts,
-                        worldLeft = bushLeft,
-                        worldTop = bushTop,
-                        worldW = tileSize,
-                        worldH = tileSize,
-                        anchorWorldX = bushCenterX,
-                        anchorWorldY = bushTop + tileSize,
-                        flipXSign = 1f,
-                        receiverGroundY = receiverY,
-                        hearthActive = hearthActive,
-                        isWinterSnow = isWinterSnow,
-                        maxPointLights = maxPointLights,
-                        includeDirectionalLight = true,
-                        excludeSelf = true,
-                        clipToShelterInterior = false,
-                        lengthMultiplier = 1.15f,
-                        contactRadiusScale = 0.42f,
-                        rainLenScale = rainLenScale,
-                        rainSoftBoost = rainSoftBoost
-                    )
+                if (tier >= 3) {
+                    if (tileset != null && bushEntry != null) {
+                        val idx = bushEntry.firstFrameIndex()
+                        val cols = maxOf(1, tileset.spec.columns)
+                        val col = idx % cols
+                        val row = idx / cols
+                        val ts = tileset.spec.tileSize
+                        emitAtlasCellEntityShadows(
+                            drawScope = drawScope,
+                            ctx = ctx,
+                            world = world,
+                            sheet = tileset.tilesSheet,
+                            srcX = col * ts,
+                            srcY = row * ts,
+                            srcW = ts,
+                            srcH = ts,
+                            worldLeft = bushLeft,
+                            worldTop = bushTop,
+                            worldW = tileSize,
+                            worldH = tileSize,
+                            anchorWorldX = bushCenterX,
+                            anchorWorldY = bushTop + tileSize,
+                            flipXSign = 1f,
+                            receiverGroundY = receiverY,
+                            hearthActive = hearthActive,
+                            isWinterSnow = isWinterSnow,
+                            maxPointLights = maxPointLights,
+                            includeDirectionalLight = true,
+                            excludeSelf = true,
+                            clipToShelterInterior = false,
+                            lengthMultiplier = 1.15f,
+                            contactRadiusScale = 0.42f,
+                            rainLenScale = rainLenScale,
+                            rainSoftBoost = rainSoftBoost
+                        )
+                    } else {
+                        emitBoxEntityShadows(
+                            drawScope = drawScope,
+                            ctx = ctx,
+                            world = world,
+                            boxLeftWorld = bushLeft + 3f,
+                            boxTopWorld = bushTop + 10f,
+                            boxWWorld = tileSize - 6f,
+                            boxHWorld = tileSize - 10f,
+                            receiverGroundY = receiverY,
+                            hearthActive = hearthActive,
+                            isWinterSnow = isWinterSnow,
+                            maxPointLights = maxPointLights,
+                            includeDirectionalLight = true,
+                            excludeSelf = true,
+                            clipToShelterInterior = false,
+                            lengthMultiplier = 1.10f,
+                            rainLenScale = rainLenScale,
+                            rainSoftBoost = rainSoftBoost
+                        )
+                    }
                 } else {
-                    emitBoxEntityShadows(
+                    drawLightweightBushShadow(
                         drawScope = drawScope,
                         ctx = ctx,
                         world = world,
-                        boxLeftWorld = bushLeft + 3f,
-                        boxTopWorld = bushTop + 10f,
-                        boxWWorld = tileSize - 6f,
-                        boxHWorld = tileSize - 10f,
+                        bushCenterX = bushCenterX,
                         receiverGroundY = receiverY,
-                        hearthActive = hearthActive,
+                        tileSize = tileSize,
                         isWinterSnow = isWinterSnow,
-                        maxPointLights = maxPointLights,
-                        includeDirectionalLight = true,
-                        excludeSelf = true,
-                        clipToShelterInterior = false,
-                        lengthMultiplier = 1.10f,
+                        scale = scale,
                         rainLenScale = rainLenScale,
-                        rainSoftBoost = rainSoftBoost
+                        tier = tier
                     )
                 }
             }
         }
 
-        // 7. Tiang Obor & Lentera (hanya menerima cahaya arah global / sumber luar diri sendiri).
-        for (i in world.torches.indices) {
-            val torch = world.torches[i]
-            if (torch.x + SHADOW_CULL_PAD_WORLD < camX ||
-                torch.x - SHADOW_CULL_PAD_WORLD > camX + visibleW
-            ) {
-                continue
+        // 7. Tiang Obor & Lentera (hanya aktif pada MAX Tier 3 agar Ultra/Extreme tetap 60 fps).
+        if (tier >= 3) {
+            for (i in world.torches.indices) {
+                val torch = world.torches[i]
+                if (torch.x + SHADOW_CULL_PAD_WORLD < camX ||
+                    torch.x - SHADOW_CULL_PAD_WORLD > camX + visibleW
+                ) {
+                    continue
+                }
+                val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
+                    tileMap = world.tileMap,
+                    worldX = torch.x,
+                    feetWorldY = torch.y + 14f,
+                    isWaterFrozen = ctx.isLakeFrozen
+                )
+                emitBoxEntityShadows(
+                    drawScope = drawScope,
+                    ctx = ctx,
+                    world = world,
+                    boxLeftWorld = torch.x - 4f,
+                    boxTopWorld = torch.y - 8f,
+                    boxWWorld = 8f,
+                    boxHWorld = 22f,
+                    receiverGroundY = receiverY,
+                    hearthActive = false,
+                    isWinterSnow = isWinterSnow,
+                    maxPointLights = 0,
+                    includeDirectionalLight = true,
+                    excludeSelf = true,
+                    clipToShelterInterior = false,
+                    lengthMultiplier = 1.0f,
+                    rainLenScale = rainLenScale,
+                    rainSoftBoost = rainSoftBoost
+                )
             }
-            val receiverY = DirectionalShadowMath.raycastReceiverGroundY(
-                tileMap = world.tileMap,
-                worldX = torch.x,
-                feetWorldY = torch.y + 14f,
-                isWaterFrozen = ctx.isLakeFrozen
-            )
-            emitBoxEntityShadows(
-                drawScope = drawScope,
-                ctx = ctx,
-                world = world,
-                boxLeftWorld = torch.x - 4f,
-                boxTopWorld = torch.y - 8f,
-                boxWWorld = 8f,
-                boxHWorld = 22f,
-                receiverGroundY = receiverY,
-                hearthActive = false,
-                isWinterSnow = isWinterSnow,
-                maxPointLights = 0,
-                includeDirectionalLight = true,
-                excludeSelf = true,
-                clipToShelterInterior = false,
-                lengthMultiplier = 1.0f,
-                rainLenScale = rainLenScale,
-                rainSoftBoost = rainSoftBoost
-            )
         }
     }
 
@@ -653,12 +679,108 @@ class DirectionalShadowRenderer(
         val scale = ctx.worldScale.coerceAtLeast(0.25f)
         val rainLenScale = DirectionalShadowMath.computeRainShadowLengthScale(ctx.weatherRainIntensity)
         val rainSoftBoost = ctx.weatherRainIntensity.coerceIn(0f, 1f) * 0.25f
-        val tierPointLights = if (tier >= 2) 2 else 1
+        val tierPointLights = if (tier >= 3) 2 else 1
         val maxPointLights = if (includePointLights) tierPointLights else 0
+        val isPostLightPass = !includeDirectionalLight && includePointLights
         val hearthActive = isWinterSnow || isSnowstormActive
         val camX = ctx.cameraOriginX
         val visibleW = viewportW / scale
 
+        if (!isPostLightPass || tier >= 2) {
+            drawSecondaryLivingEntityShadows(
+                drawScope = drawScope,
+                ctx = ctx,
+                world = world,
+                spriteBundle = spriteBundle,
+                playerPose = playerPose,
+                agentNodes = agentNodes,
+                animalNpcs = animalNpcs,
+                snowmen = snowmen,
+                hearthActive = hearthActive,
+                isWinterSnow = isWinterSnow,
+                elapsedMs = elapsedMs,
+                butlerWorldX = butlerWorldX,
+                butlerWorldY = butlerWorldY,
+                butlerFacingRight = butlerFacingRight,
+                butlerAnimName = butlerAnimName,
+                butlerAnimElapsedMs = butlerAnimElapsedMs,
+                camX = camX,
+                visibleW = visibleW,
+                tier = tier,
+                tierPointLights = tierPointLights,
+                maxPointLights = maxPointLights,
+                includeDirectionalLight = includeDirectionalLight,
+                includePointLights = includePointLights,
+                excludeSelf = excludeSelf,
+                rainLenScale = rainLenScale,
+                rainSoftBoost = rainSoftBoost
+            )
+        }
+
+        // 7. Karakter Pemain utama (Devil).
+        val playerAtlas = if (isHoldingDefaultSwords) {
+            spriteBundle?.characters?.get("devil")
+        } else {
+            spriteBundle?.devilUnarmedAtlas ?: spriteBundle?.characters?.get("devil")
+        }
+        val playerReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
+            tileMap = world.tileMap,
+            worldX = playerPose.x,
+            feetWorldY = playerPose.y,
+            isWaterFrozen = ctx.isLakeFrozen
+        )
+        emitLivingCharacterShadow(
+            drawScope = drawScope,
+            ctx = ctx,
+            world = world,
+            atlas = playerAtlas,
+            worldX = playerPose.x,
+            worldY = playerPose.y,
+            facingRight = playerPose.facingRight,
+            animName = playerPose.animName,
+            animElapsedMs = playerPose.animElapsedMs,
+            fallbackWWorld = 34f,
+            fallbackHWorld = 50f,
+            receiverGroundY = playerReceiverY,
+            hearthActive = hearthActive,
+            isWinterSnow = isWinterSnow,
+            maxPointLights = maxPointLights,
+            includeDirectionalLight = includeDirectionalLight,
+            excludeSelf = excludeSelf,
+            clipToShelterInterior = world.nestShelter.isInsideShelter(playerPose.x, playerPose.y - 8f),
+            rainLenScale = rainLenScale,
+            rainSoftBoost = rainSoftBoost
+        )
+    }
+
+    private fun drawSecondaryLivingEntityShadows(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        spriteBundle: WorldSpriteBundle?,
+        playerPose: WorldPlayerPose,
+        agentNodes: List<WorldAgentNode>,
+        animalNpcs: List<AmbientAnimalNpc>,
+        snowmen: List<SnowmanEntity>,
+        hearthActive: Boolean,
+        isWinterSnow: Boolean,
+        elapsedMs: Long,
+        butlerWorldX: Float,
+        butlerWorldY: Float,
+        butlerFacingRight: Boolean,
+        butlerAnimName: String,
+        butlerAnimElapsedMs: Long,
+        camX: Float,
+        visibleW: Float,
+        tier: Int,
+        tierPointLights: Int,
+        maxPointLights: Int,
+        includeDirectionalLight: Boolean,
+        includePointLights: Boolean,
+        excludeSelf: Boolean,
+        rainLenScale: Float,
+        rainSoftBoost: Float
+    ) {
         // 1. Butler Ratatoskr.
         if (butlerWorldX + SHADOW_CULL_PAD_WORLD >= camX &&
             butlerWorldX - SHADOW_CULL_PAD_WORLD <= camX + visibleW
@@ -846,6 +968,7 @@ class DirectionalShadowRenderer(
         }
 
         // 6. Entitas Snowman aktif di Bumi.
+        val snowmanPointLights = if (tier >= 3) tierPointLights else if (includePointLights && tier == 2) 1 else 0
         for (i in snowmen.indices) {
             val sm = snowmen[i]
             if (!sm.active || sm.buildProgress <= 0.05f) continue
@@ -874,7 +997,7 @@ class DirectionalShadowRenderer(
                 receiverGroundY = receiverY,
                 hearthActive = hearthActive,
                 isWinterSnow = isWinterSnow,
-                maxPointLights = tierPointLights,
+                maxPointLights = snowmanPointLights,
                 includeDirectionalLight = includeDirectionalLight,
                 excludeSelf = excludeSelf,
                 clipToShelterInterior = world.nestShelter.isInsideShelter(sm.x, sm.groundY - 6f),
@@ -883,41 +1006,6 @@ class DirectionalShadowRenderer(
                 rainSoftBoost = rainSoftBoost
             )
         }
-
-        // 7. Karakter Pemain utama (Devil).
-        val playerAtlas = if (isHoldingDefaultSwords) {
-            spriteBundle?.characters?.get("devil")
-        } else {
-            spriteBundle?.devilUnarmedAtlas ?: spriteBundle?.characters?.get("devil")
-        }
-        val playerReceiverY = DirectionalShadowMath.raycastReceiverGroundY(
-            tileMap = world.tileMap,
-            worldX = playerPose.x,
-            feetWorldY = playerPose.y,
-            isWaterFrozen = ctx.isLakeFrozen
-        )
-        emitLivingCharacterShadow(
-            drawScope = drawScope,
-            ctx = ctx,
-            world = world,
-            atlas = playerAtlas,
-            worldX = playerPose.x,
-            worldY = playerPose.y,
-            facingRight = playerPose.facingRight,
-            animName = playerPose.animName,
-            animElapsedMs = playerPose.animElapsedMs,
-            fallbackWWorld = 34f,
-            fallbackHWorld = 50f,
-            receiverGroundY = playerReceiverY,
-            hearthActive = hearthActive,
-            isWinterSnow = isWinterSnow,
-            maxPointLights = maxPointLights,
-            includeDirectionalLight = includeDirectionalLight,
-            excludeSelf = excludeSelf,
-            clipToShelterInterior = world.nestShelter.isInsideShelter(playerPose.x, playerPose.y - 8f),
-            rainLenScale = rainLenScale,
-            rainSoftBoost = rainSoftBoost
-        )
     }
 
     private fun drawDoorShadow(
@@ -931,6 +1019,7 @@ class DirectionalShadowRenderer(
         hearthActive: Boolean,
         isWinterSnow: Boolean,
         maxPointLights: Int,
+        emitContactAo: Boolean = true,
         rainLenScale: Float,
         rainSoftBoost: Float
     ) {
@@ -976,7 +1065,8 @@ class DirectionalShadowRenderer(
                 lengthMultiplier = 1.15f,
                 contactRadiusScale = 0.44f,
                 rainLenScale = rainLenScale,
-                rainSoftBoost = rainSoftBoost
+                rainSoftBoost = rainSoftBoost,
+                emitContactAo = emitContactAo
             )
         } else {
             emitBoxEntityShadows(
@@ -996,7 +1086,8 @@ class DirectionalShadowRenderer(
                 clipToShelterInterior = false,
                 lengthMultiplier = 1.12f,
                 rainLenScale = rainLenScale,
-                rainSoftBoost = rainSoftBoost
+                rainSoftBoost = rainSoftBoost,
+                emitContactAo = emitContactAo
             )
         }
     }
@@ -1015,6 +1106,10 @@ class DirectionalShadowRenderer(
         rainLenScale: Float,
         rainSoftBoost: Float
     ) {
+        val tier = ctx.features.shadowQualityTier
+        val secondaryPropPointLights = if (tier >= 3) maxPointLights else 0
+        val emitSecondaryAo = tier >= 3
+
         if (world.nestX + SANCTUARY_CULL_PAD_WORLD >= camX &&
             world.nestX - SANCTUARY_CULL_PAD_WORLD <= camX + visibleW
         ) {
@@ -1085,14 +1180,15 @@ class DirectionalShadowRenderer(
                     receiverGroundY = shelterReceiverY,
                     hearthActive = hearthActive,
                     isWinterSnow = isWinterSnow,
-                    maxPointLights = maxPointLights,
+                    maxPointLights = secondaryPropPointLights,
                     includeDirectionalLight = true,
                     excludeSelf = true,
                     clipToShelterInterior = true,
                     lengthMultiplier = 1.0f,
                     contactRadiusScale = 0.45f,
                     rainLenScale = rainLenScale,
-                    rainSoftBoost = rainSoftBoost
+                    rainSoftBoost = rainSoftBoost,
+                    emitContactAo = emitSecondaryAo
                 )
             }
         }
@@ -1177,14 +1273,15 @@ class DirectionalShadowRenderer(
                     receiverGroundY = dockReceiverY,
                     hearthActive = hearthActive,
                     isWinterSnow = isWinterSnow,
-                    maxPointLights = maxPointLights,
+                    maxPointLights = secondaryPropPointLights,
                     includeDirectionalLight = true,
                     excludeSelf = true,
                     clipToShelterInterior = false,
                     lengthMultiplier = 1.12f,
                     contactRadiusScale = 0.45f,
                     rainLenScale = rainLenScale,
-                    rainSoftBoost = rainSoftBoost
+                    rainSoftBoost = rainSoftBoost,
+                    emitContactAo = emitSecondaryAo
                 )
             } else {
                 emitBoxEntityShadows(
@@ -1198,13 +1295,14 @@ class DirectionalShadowRenderer(
                     receiverGroundY = dockReceiverY,
                     hearthActive = hearthActive,
                     isWinterSnow = isWinterSnow,
-                    maxPointLights = maxPointLights,
+                    maxPointLights = secondaryPropPointLights,
                     includeDirectionalLight = true,
                     excludeSelf = true,
                     clipToShelterInterior = false,
                     lengthMultiplier = 1.10f,
                     rainLenScale = rainLenScale,
-                    rainSoftBoost = rainSoftBoost
+                    rainSoftBoost = rainSoftBoost,
+                    emitContactAo = emitSecondaryAo
                 )
             }
         }
@@ -1237,14 +1335,15 @@ class DirectionalShadowRenderer(
                     receiverGroundY = rackReceiverY,
                     hearthActive = hearthActive,
                     isWinterSnow = isWinterSnow,
-                    maxPointLights = maxPointLights,
+                    maxPointLights = secondaryPropPointLights,
                     includeDirectionalLight = true,
                     excludeSelf = true,
                     clipToShelterInterior = rackInsideShelter,
                     lengthMultiplier = 1.08f,
                     contactRadiusScale = 0.42f,
                     rainLenScale = rainLenScale,
-                    rainSoftBoost = rainSoftBoost
+                    rainSoftBoost = rainSoftBoost,
+                    emitContactAo = emitSecondaryAo
                 )
             } else {
                 emitBoxEntityShadows(
@@ -1258,16 +1357,71 @@ class DirectionalShadowRenderer(
                     receiverGroundY = rackReceiverY,
                     hearthActive = hearthActive,
                     isWinterSnow = isWinterSnow,
-                    maxPointLights = maxPointLights,
+                    maxPointLights = secondaryPropPointLights,
                     includeDirectionalLight = true,
                     excludeSelf = true,
                     clipToShelterInterior = rackInsideShelter,
                     lengthMultiplier = 1.08f,
                     rainLenScale = rainLenScale,
-                    rainSoftBoost = rainSoftBoost
+                    rainSoftBoost = rainSoftBoost,
+                    emitContactAo = emitSecondaryAo
                 )
             }
         }
+    }
+
+    private fun drawLightweightBushShadow(
+        drawScope: DrawScope,
+        ctx: HdFrameContext,
+        world: RealmWorld,
+        bushCenterX: Float,
+        receiverGroundY: Float,
+        tileSize: Float,
+        isWinterSnow: Boolean,
+        scale: Float,
+        rainLenScale: Float,
+        tier: Int
+    ) {
+        val zone = world.zoneBounds.zoneAtWorldX(bushCenterX)
+        DirectionalShadowMath.solveShadowLights(
+            occluderCenterX = bushCenterX,
+            occluderMidY = receiverGroundY - tileSize * 0.4f,
+            groundClearanceWorld = 0f,
+            zone = zone,
+            sunAngleRad = ctx.sunAngleRad,
+            sunElev = ctx.sunElev,
+            rainIntensity = ctx.weatherRainIntensity,
+            isWinterSnow = isWinterSnow,
+            torches = world.torches,
+            hearthLightActive = false,
+            hearthLightX = world.hearthBotX,
+            hearthLightY = world.hearthBotY,
+            maxPointLights = 0,
+            out = scratchLights,
+            torchLitStates = ctx.torchLitStates,
+            includeDirectionalLight = true
+        )
+        if (!scratchLights.dirActive || scratchLights.dirAlpha <= 0.01f) return
+        DirectionalShadowMath.resolveMultiplyAmbientTint(
+            zone = zone,
+            sunElev = ctx.sunElev,
+            isWinterSnow = isWinterSnow,
+            outRgb = scratchAmbientRgb
+        )
+        applyTierAmbientRichness(tier = tier, outRgb = scratchAmbientRgb)
+        val castOffset = scratchLights.dirSlopeX * 8f * rainLenScale * scale
+        drawSingleCastPatch(
+            drawScope = drawScope,
+            centerX = (bushCenterX - ctx.cameraOriginX) * scale + castOffset,
+            groundScreenY = (receiverGroundY - ctx.cameraOriginY) * scale,
+            radiusX = tileSize * 0.48f * scale,
+            radiusY = 5.5f * scale,
+            alpha = (scratchLights.dirAlpha * tierAlphaMultiplier(tier) * 0.65f).coerceIn(0f, 0.56f),
+            ambientRgb = scratchAmbientRgb,
+            platLeftPx = UNBOUNDED_CLIP_LEFT,
+            platRightPx = UNBOUNDED_CLIP_RIGHT,
+            isFloating = false
+        )
     }
 
     private fun emitLivingCharacterShadow(
@@ -1358,7 +1512,8 @@ class DirectionalShadowRenderer(
         lengthMultiplier: Float,
         contactRadiusScale: Float,
         rainLenScale: Float,
-        rainSoftBoost: Float
+        rainSoftBoost: Float,
+        emitContactAo: Boolean = true
     ) {
         val atlas = loaded.atlas
         val clip = selectAnimation(atlas, animName)
@@ -1405,7 +1560,8 @@ class DirectionalShadowRenderer(
             lengthMultiplier = lengthMultiplier,
             contactRadiusScale = contactRadiusScale,
             rainLenScale = rainLenScale,
-            rainSoftBoost = rainSoftBoost
+            rainSoftBoost = rainSoftBoost,
+            emitContactAo = emitContactAo
         )
     }
 
@@ -1435,7 +1591,8 @@ class DirectionalShadowRenderer(
         lengthMultiplier: Float,
         contactRadiusScale: Float,
         rainLenScale: Float,
-        rainSoftBoost: Float
+        rainSoftBoost: Float,
+        emitContactAo: Boolean = true
     ) {
         val zone = world.zoneBounds.zoneAtWorldX(anchorWorldX)
         val groundClearance = (receiverGroundY - anchorWorldY).coerceAtLeast(0f)
@@ -1565,8 +1722,8 @@ class DirectionalShadowRenderer(
                     )
                 }
 
-                // Oklusi kontak halus tepat di telapak agar entitas terasa menapak lantai solid.
-                if (groundClearance < MAX_CONTACT_CLEARANCE_WORLD) {
+                // Oklusi kontak halus tepat di telapak agar entitas terasa menapak lantai solid (EXTREME & MAX).
+                if (emitContactAo && tier >= 2 && groundClearance < MAX_CONTACT_CLEARANCE_WORLD) {
                     val contactFactor = 1f - (groundClearance / MAX_CONTACT_CLEARANCE_WORLD).coerceIn(0f, 1f)
                     val rx = max(bW * contactRadiusScale, 12f * scale)
                     val ry = max(rx * 0.28f, 4.5f * scale)
@@ -1685,7 +1842,8 @@ class DirectionalShadowRenderer(
         clipToShelterInterior: Boolean,
         lengthMultiplier: Float,
         rainLenScale: Float,
-        rainSoftBoost: Float
+        rainSoftBoost: Float,
+        emitContactAo: Boolean = true
     ) {
         val centerX = boxLeftWorld + boxWWorld * 0.5f
         val botY = boxTopWorld + boxHWorld
@@ -1811,7 +1969,7 @@ class DirectionalShadowRenderer(
                     )
                 }
 
-                if (groundClearance < MAX_CONTACT_CLEARANCE_WORLD) {
+                if (emitContactAo && tier >= 2 && groundClearance < MAX_CONTACT_CLEARANCE_WORLD) {
                     val contactFactor = 1f - (groundClearance / MAX_CONTACT_CLEARANCE_WORLD).coerceIn(0f, 1f)
                     val rx = max(bW * 0.48f, 12f * scale)
                     val ry = max(4.5f * scale, min(bW * 0.14f, 10f * scale))
@@ -2480,7 +2638,7 @@ class DirectionalShadowRenderer(
             }
             else -> {
                 outParams[0] = 1f
-                outParams[1] = 0f
+                outParams[1] = 0.55f
                 outParams[2] = 0f
                 outParams[3] = 0f
             }
@@ -2489,14 +2647,14 @@ class DirectionalShadowRenderer(
 
     private fun tierReachMultiplier(tier: Int): Float = when {
         tier >= 3 -> 1.22f
-        tier == 2 -> 1.08f
-        else -> 0.92f
+        tier == 2 -> 0.96f
+        else -> 0.78f
     }
 
     private fun tierConePadMultiplier(tier: Int): Float = when {
         tier >= 3 -> 1.65f
-        tier == 2 -> 1.45f
-        else -> 0.80f
+        tier == 2 -> 0.95f
+        else -> 0.55f
     }
 
     private fun tierGroundStripWorld(tier: Int): Float = when {
