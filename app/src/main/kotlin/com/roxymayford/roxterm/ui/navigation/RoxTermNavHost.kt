@@ -63,9 +63,11 @@ import com.roxymayford.roxterm.audio.SfxId
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.data.export.ExportIntentLaunchResult
 import com.roxymayford.roxterm.data.export.ExportShareHelper
+import com.roxymayford.roxterm.data.local.WorldPreferencesSnapshot
 import com.roxymayford.roxterm.domain.model.AgentStatus
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.TunnelStatus
+import com.roxymayford.roxterm.domain.model.WorldSeasonCalendar
 import com.roxymayford.roxterm.midgard.ui.MidgardHomeRoute
 import com.roxymayford.roxterm.midgard.ui.NotebookRoute
 import com.roxymayford.roxterm.service.ButlerReminderNotificationHelper
@@ -797,9 +799,22 @@ fun RoxTermNavHost(
             }
 
             composable(route = RoxRoutes.YGGDRASIL) {
+                val worldPrefs by deps.worldPreferencesDataStore.preferencesFlow
+                    .collectAsStateWithLifecycle(initialValue = WorldPreferencesSnapshot())
+                val seasonStatus = remember(
+                    worldPrefs.seasonAnchorEpochMs,
+                    worldPrefs.seasonOverrideMode
+                ) {
+                    WorldSeasonCalendar.resolveStatus(
+                        nowEpochMs = System.currentTimeMillis(),
+                        anchorEpochMs = worldPrefs.seasonAnchorEpochMs,
+                        overrideMode = worldPrefs.seasonOverrideMode
+                    )
+                }
                 YggdrasilRoute(
                     viewModel = yggdrasilViewModel,
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    activeSeason = seasonStatus.activeSeason
                 )
             }
 

@@ -306,6 +306,11 @@ class SpriteAtlasLoader(
         }
     }
 
+    /** Memuat hanya bundel sprite Pohon Dunia Yggdrasil secara asinkron di `Dispatchers.IO`. */
+    suspend fun loadYggdrasilAtlas(context: Context): LoadedCharacterAtlas? = withContext(dispatchers.io) {
+        loadPropAtlasInternal(context.applicationContext, "yggdrasil")
+    }
+
     private fun loadPropAtlasInternal(context: Context, propId: String): LoadedCharacterAtlas? {
         val jsonPath = "props/$propId/$propId.json"
         if (!assetExists(context, jsonPath)) return null

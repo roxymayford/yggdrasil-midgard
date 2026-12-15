@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -34,11 +35,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -47,10 +50,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roxymayford.roxterm.domain.model.GitCommitNode
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.domain.model.YggdrasilLayout
 import com.roxymayford.roxterm.domain.model.YggdrasilLayoutEngine
 import com.roxymayford.roxterm.domain.model.YggdrasilPlacedEdge
@@ -75,6 +80,10 @@ import com.roxymayford.roxterm.ui.theme.RoxTextSecondary
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaFramePanel
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaOutlinedPixelText
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaWoodButton
+import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
+import com.roxymayford.roxterm.ui.world.render.LoadedCharacterAtlas
+import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
+import com.roxymayford.roxterm.ui.world.render.SpriteAtlasParser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -147,7 +156,7 @@ private val NineRealmsGemColors = arrayOf(
     GrowtopiaEmeraldOnline
 )
 
-private class RootRibbonScratch(capacity: Int = 96) {
+private class RootRibbonScratch(capacity: Int = 160) {
     val px = FloatArray(capacity)
     val py = FloatArray(capacity)
     val nx = FloatArray(capacity)
@@ -155,20 +164,101 @@ private class RootRibbonScratch(capacity: Int = 96) {
     val hw = FloatArray(capacity)
 }
 
+private data class YggdrasilRootPalette(
+    val barkHighlight: Color,
+    val barkMid: Color,
+    val barkShadow: Color,
+    val barkCrevice: Color,
+    val sapCore: Color,
+    val sapGlow: Color,
+    val turfBright: Color,
+    val turfMid: Color,
+    val turfShadow: Color,
+    val haloPrimary: Color,
+    val haloSecondary: Color
+)
+
+private val SpringRootPalette = YggdrasilRootPalette(
+    barkHighlight = Color(0xFFE6D4C9),
+    barkMid = Color(0xFFB59F98),
+    barkShadow = Color(0xFF7D6B68),
+    barkCrevice = Color(0xFF473A3B),
+    sapCore = Color(0xFFFFB2D8),
+    sapGlow = Color(0xFF76EED8),
+    turfBright = Color(0xFF9AE04B),
+    turfMid = Color(0xFF5C9D43),
+    turfShadow = Color(0xFF2D5E38),
+    haloPrimary = Color(0xFFFFA8D6),
+    haloSecondary = Color(0xFF7AECE0)
+)
+
+private val SummerRootPalette = YggdrasilRootPalette(
+    barkHighlight = Color(0xFFDDA86E),
+    barkMid = Color(0xFFA76E3E),
+    barkShadow = Color(0xFF6E4325),
+    barkCrevice = Color(0xFF3E2414),
+    sapCore = Color(0xFF6AC0EE),
+    sapGlow = Color(0xFFA0F478),
+    turfBright = Color(0xFF90E04B),
+    turfMid = Color(0xFF499E3D),
+    turfShadow = Color(0xFF265C3B),
+    haloPrimary = Color(0xFF6AC0EE),
+    haloSecondary = Color(0xFF9AE04B)
+)
+
+private val AutumnRootPalette = YggdrasilRootPalette(
+    barkHighlight = Color(0xFFE6B676),
+    barkMid = Color(0xFFB37B3E),
+    barkShadow = Color(0xFF754B22),
+    barkCrevice = Color(0xFF422712),
+    sapCore = Color(0xFFFFCF5C),
+    sapGlow = Color(0xFF76DAFF),
+    turfBright = Color(0xFFC8B24B),
+    turfMid = Color(0xFF8A7A34),
+    turfShadow = Color(0xFF514620),
+    haloPrimary = Color(0xFFFFD566),
+    haloSecondary = Color(0xFFEE8E36)
+)
+
+private val WinterRootPalette = YggdrasilRootPalette(
+    barkHighlight = Color(0xFFE0ECFA),
+    barkMid = Color(0xFFA8B6CC),
+    barkShadow = Color(0xFF6D7A92),
+    barkCrevice = Color(0xFF3E4558),
+    sapCore = Color(0xFF8CEBFF),
+    sapGlow = Color(0xFFE8F7FF),
+    turfBright = Color(0xFFF2FAFF),
+    turfMid = Color(0xFFC2DEF2),
+    turfShadow = Color(0xFF7CA0C0),
+    haloPrimary = Color(0xFF8CEBFF),
+    haloSecondary = Color(0xFFE0F4FF)
+)
+
+private fun yggdrasilRootPaletteFor(season: WorldSeason): YggdrasilRootPalette = when (season) {
+    WorldSeason.SPRING -> SpringRootPalette
+    WorldSeason.SUMMER -> SummerRootPalette
+    WorldSeason.AUTUMN -> AutumnRootPalette
+    WorldSeason.WINTER -> WinterRootPalette
+}
+
 /**
- * Kanvas interaktif **World Tree Yggdrasil** bergaya faux-N64 low-poly pixel art dengan latar
- * langit Bifrost dan lapisan tanah bawah tanah: Pohon Dunia Yggdrasil raksasa berdiri di
- * permukaan rumput atas sementara seluruh cabang & riwayat commit Git memanjang ke bawah tanah
- * sebagai jaringan akar organik yang berkelok, dan setiap ujung branch maupun `main` menyambung
- * langsung ke pangkal batang pohon.
+ * Kanvas interaktif **World Tree Yggdrasil** bergaya HD-2D 4-musim dengan latar langit Bifrost dan
+ * jaringan akar Git bawah tanah: menampilkan sprite Yggdrasil 4 musim beranimasi daun tertanam
+ * di gundukan tanah serta akar berpilin organik bercahaya untuk setiap branch dan riwayat commit.
  */
 @Composable
 fun YggdrasilTreeCanvas(
     layout: YggdrasilLayout,
     selectedCommitHash: String?,
     onCommitTapped: (GitCommitNode) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeSeason: WorldSeason = WorldSeason.DEFAULT
 ) {
+    val context = LocalContext.current
+    val yggAtlas by produceState<LoadedCharacterAtlas?>(initialValue = null, context) {
+        value = SpriteAtlasLoader().loadYggdrasilAtlas(context)
+    }
+    val seasonPalette = yggdrasilRootPaletteFor(activeSeason)
     val density = LocalDensity.current
     val densityScale = density.density.coerceAtLeast(1f)
     val maxFitZoom = maxOf(1.25f, densityScale * 0.85f).coerceAtMost(2.6f)
@@ -258,6 +348,15 @@ fun YggdrasilTreeCanvas(
             repeatMode = RepeatMode.Reverse
         ),
         label = "yggPulse"
+    )
+    val spriteLoopState = ambientTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1_200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "yggSpriteLoop"
     )
 
     val textMeasurer = rememberTextMeasurer()
@@ -375,6 +474,7 @@ fun YggdrasilTreeCanvas(
             val growProgress = growAnim.value
             val leyFlow = leyFlowState.value
             val pulse = pulseState.value
+            val animElapsedMs = (spriteLoopState.value * 1_200f).roundToInt().toLong()
             val surfaceY = depthBounds.first
             val maxY = depthBounds.second
 
@@ -383,6 +483,7 @@ fun YggdrasilTreeCanvas(
                 panOffset = panOffset,
                 zoom = zoom,
                 pulse = pulse,
+                palette = seasonPalette,
                 path = reusablePath
             )
 
@@ -390,12 +491,13 @@ fun YggdrasilTreeCanvas(
                 translate(left = panOffset.x, top = panOffset.y)
                 scale(scaleX = zoom, scaleY = zoom, pivot = Offset.Zero)
             }) {
-                // 1. Akar penahan permukaan yang menjalar lebar ke kiri dan kanan di lapisan tanah atas.
+                // 1. Mahkota & akar penahan permukaan yang menjalar lebar menembus gundukan tanah atas.
                 drawSurfaceLateralRoots(
                     centerX = layout.centerX,
                     surfaceY = surfaceY,
                     maxY = maxY,
                     growProgress = growProgress,
+                    palette = seasonPalette,
                     path = reusablePath,
                     scratch = scratch
                 )
@@ -406,11 +508,12 @@ fun YggdrasilTreeCanvas(
                     growProgress = growProgress,
                     surfaceY = surfaceY,
                     maxY = maxY,
+                    palette = seasonPalette,
                     path = reusablePath,
                     scratch = scratch
                 )
 
-                // 3. Jaringan akar antar-commit yang berkelok organik di dalam tanah.
+                // 3. Jaringan akar antar-commit yang berkelok halus di dalam tanah.
                 for (edgeIndex in layout.edges.indices) {
                     drawUndergroundRootEdge(
                         layout = layout,
@@ -420,6 +523,7 @@ fun YggdrasilTreeCanvas(
                         leyFlow = leyFlow,
                         surfaceY = surfaceY,
                         maxY = maxY,
+                        palette = seasonPalette,
                         path = reusablePath,
                         scratch = scratch
                     )
@@ -435,31 +539,46 @@ fun YggdrasilTreeCanvas(
                         leyFlow = leyFlow,
                         surfaceY = surfaceY,
                         maxY = maxY,
+                        palette = seasonPalette,
                         path = reusablePath,
                         scratch = scratch
                     )
                 }
 
-                // 5. Pohon Dunia Yggdrasil kolosal berdiri di permukaan rumput, mencengkeram pangkal semua akar.
-                drawSurfaceYggdrasilTree(
-                    centerX = layout.centerX,
-                    surfaceY = layout.surfaceY,
-                    growProgress = growProgress,
-                    leyFlow = leyFlow,
-                    pulse = pulse,
-                    path = reusablePath,
-                    scratch = scratch
-                )
+                // 5. Sprite Pohon Dunia Yggdrasil 4-musim HD-2D teranimasi berdiri tertanam di permukaan tanah.
+                val loadedTree = yggAtlas
+                if (loadedTree != null) {
+                    drawSurfaceYggdrasilSprite(
+                        loaded = loadedTree,
+                        season = activeSeason,
+                        palette = seasonPalette,
+                        centerX = layout.centerX,
+                        surfaceY = layout.surfaceY,
+                        growProgress = growProgress,
+                        leyFlow = leyFlow,
+                        pulse = pulse,
+                        animElapsedMs = animElapsedMs,
+                        path = reusablePath
+                    )
+                } else {
+                    drawSurfaceYggdrasilTree(
+                        centerX = layout.centerX,
+                        surfaceY = layout.surfaceY,
+                        growProgress = growProgress,
+                        leyFlow = leyFlow,
+                        pulse = pulse,
+                        path = reusablePath,
+                        scratch = scratch
+                    )
+                    drawCanopyRuneMotes(
+                        centerX = layout.centerX,
+                        surfaceY = layout.surfaceY,
+                        growProgress = growProgress,
+                        leyFlow = leyFlow
+                    )
+                }
 
-                // 6. Partikel rune kosmik & percikan daun di sekitar tajuk pohon dunia.
-                drawCanopyRuneMotes(
-                    centerX = layout.centerX,
-                    surfaceY = layout.surfaceY,
-                    growProgress = growProgress,
-                    leyFlow = leyFlow
-                )
-
-                // 7. Simpul commit (permata rune berbingkai bonggol kayu akar) & lencana nama branch.
+                // 6. Simpul commit (permata rune berbingkai bonggol kayu akar) & lencana nama branch.
                 for (i in layout.nodes.indices) {
                     val node = layout.nodes[i]
                     val nodeDepth = YggdrasilTreeMotion.depthFractionFromSurface(node.y, surfaceY, maxY)
@@ -470,6 +589,7 @@ fun YggdrasilTreeCanvas(
                         isSelected = isSelected,
                         nodeReveal = nodeReveal,
                         pulse = pulse,
+                        palette = seasonPalette,
                         path = reusablePath
                     )
                 }
@@ -598,6 +718,7 @@ private fun DrawScope.drawEarthAndSkyBackdrop(
     panOffset: Offset,
     zoom: Float,
     pulse: Float,
+    palette: YggdrasilRootPalette,
     path: Path
 ) {
     val w = size.width
@@ -795,23 +916,23 @@ private fun DrawScope.drawEarthAndSkyBackdrop(
             }
         }
 
-        // --- 3. PERMUKAAN RUMPUT & KERAK TANAH ATAS ---
+        // --- 3. PERMUKAAN RUMPUT / SALJU MUSIMAN & KERAK TANAH ATAS ---
         if (screenSurfaceY >= -24f * zoom && screenSurfaceY <= h + 24f * zoom) {
             val turfTop = screenSurfaceY - 4f * zoom
             drawRect(GrowtopiaOutline, Offset(0f, turfTop - 1.5f * zoom), Size(w, 11.5f * zoom))
-            drawRect(GrassMid, Offset(0f, turfTop), Size(w, 6f * zoom))
-            drawRect(GrassBright, Offset(0f, turfTop), Size(w, 2.2f * zoom))
-            drawRect(GrassShadow, Offset(0f, turfTop + 5f * zoom), Size(w, 3f * zoom))
+            drawRect(palette.turfMid, Offset(0f, turfTop), Size(w, 6f * zoom))
+            drawRect(palette.turfBright, Offset(0f, turfTop), Size(w, 2.2f * zoom))
+            drawRect(palette.turfShadow, Offset(0f, turfTop + 5f * zoom), Size(w, 3f * zoom))
             drawRect(SoilRimWarm, Offset(0f, turfTop + 8f * zoom), Size(w, 5f * zoom))
 
-            // Rumput kecil & bunga piksel di luar area pangkal akar lebar Yggdrasil.
+            // Rumput kecil & aksen bunga musiman di luar area pangkal akar lebar Yggdrasil.
             for (c in colStart..colEnd) {
                 val wx = c * 32f
                 val sx = panOffset.x + wx * zoom
                 val seed = abs(c * 97 + 13)
                 val toothH = (2.5f + (seed % 3) * 1.5f) * zoom
                 drawRect(
-                    color = GrassShadow,
+                    color = palette.turfShadow,
                     topLeft = Offset(sx + 6f * zoom, turfTop + 6f * zoom),
                     size = Size(12f * zoom, toothH)
                 )
@@ -826,16 +947,16 @@ private fun DrawScope.drawEarthAndSkyBackdrop(
                     if (seed % 2 == 0) {
                         val tuftX = sx + (6f + (seed % 14)) * zoom
                         drawRect(
-                            color = GrassBright,
+                            color = palette.turfBright,
                             topLeft = Offset(tuftX, turfTop - 3f * zoom),
                             size = Size(3.5f * zoom, 3f * zoom)
                         )
                     }
                     if (seed % 5 == 0) {
                         val flowerX = sx + (14f + (seed % 10)) * zoom
-                        val flowerColor = if (seed % 10 == 0) LeyLineCyan else GrowtopiaGoldTrim
+                        val flowerColor = if (seed % 10 == 0) palette.sapCore else palette.sapGlow
                         drawRect(
-                            color = GrassShadow,
+                            color = palette.turfShadow,
                             topLeft = Offset(flowerX + 1f * zoom, turfTop - 4f * zoom),
                             size = Size(2f * zoom, 4f * zoom)
                         )
@@ -887,6 +1008,79 @@ private fun DrawScope.drawSteppedStratumSeam(
             )
         }
     }
+}
+
+private fun DrawScope.drawSurfaceYggdrasilSprite(
+    loaded: LoadedCharacterAtlas,
+    season: WorldSeason,
+    palette: YggdrasilRootPalette,
+    centerX: Float,
+    surfaceY: Float,
+    growProgress: Float,
+    leyFlow: Float,
+    pulse: Float,
+    animElapsedMs: Long,
+    path: Path
+) {
+    val treeReveal = (growProgress / 0.35f).coerceIn(0f, 1f)
+    if (treeReveal <= 0.02f) return
+
+    val cx = snap2(centerX)
+    val sy = snap2(surfaceY)
+
+    // 1. Cincin astrolabe kosmik selaras musim di langit belakang tajuk pohon.
+    drawWorldTreeCosmicHalo(
+        cx = cx,
+        cy = sy - 138f,
+        outerRadius = 132f,
+        innerRadius = 108f,
+        pulse = pulse,
+        leyFlow = leyFlow,
+        alpha = treeReveal * 0.85f,
+        path = path,
+        outerColor = palette.haloPrimary,
+        innerColor = palette.haloSecondary
+    )
+
+    // 2. Bayangan lembut penambat akar ke tanah permukaan.
+    drawOval(
+        color = GrowtopiaOutline,
+        topLeft = Offset(cx - 114f, sy - 4f),
+        size = Size(228f, 12f),
+        alpha = 0.28f * treeReveal
+    )
+
+    // 3. Gambar langsung sprite HD-2D Yggdrasil musiman 8-frame gerak daun natural.
+    val atlas = loaded.atlas
+    val clipKey = CharacterRenderer.resolveYggdrasilAnimName(
+        season = season,
+        isHighlighted = false,
+        availableAnimations = atlas.animations
+    )
+    val clip = atlas.animations[clipKey] ?: atlas.animations["idle"] ?: atlas.animations.values.firstOrNull()
+    val frameIndex = if (clip != null) {
+        SpriteAtlasParser.resolveAnimationFrame(clip, animElapsedMs)
+    } else {
+        0
+    }
+    val cols = atlas.columns.coerceAtLeast(1)
+    val col = frameIndex % cols
+    val row = frameIndex / cols
+    val spriteScale = 1.22f
+    val dstLeft = (cx - atlas.anchor.x * spriteScale).roundToInt()
+    val dstTop = (sy + 2f - atlas.anchor.y * spriteScale).roundToInt()
+    val dstW = (atlas.frameWidth * spriteScale).roundToInt().coerceAtLeast(1)
+    val dstH = (atlas.frameHeight * spriteScale).roundToInt().coerceAtLeast(1)
+
+    drawImage(
+        image = loaded.bodySheet,
+        srcOffset = IntOffset(col * atlas.frameWidth, row * atlas.frameHeight),
+        srcSize = IntSize(atlas.frameWidth, atlas.frameHeight),
+        dstOffset = IntOffset(dstLeft, dstTop),
+        dstSize = IntSize(dstW, dstH),
+        alpha = treeReveal,
+        filterQuality = FilterQuality.None
+    )
 }
 
 private fun DrawScope.drawSurfaceYggdrasilTree(
@@ -1330,13 +1524,15 @@ private fun DrawScope.drawWorldTreeCosmicHalo(
     pulse: Float,
     leyFlow: Float,
     alpha: Float,
-    path: Path
+    path: Path,
+    outerColor: Color = LeyLineCyan,
+    innerColor: Color = GrowtopiaGoldTrim
 ) {
     val ringAlpha = (0.20f + 0.12f * pulse) * alpha
     val segments = 16
     val rotOffset = leyFlow * (2.0 * PI / segments).toFloat()
 
-    // Cincin astrolabe luar putus-putus bernuansa cyan Bifrost
+    // Cincin astrolabe luar putus-putus
     for (i in 0 until segments) {
         if ((i and 1) == 1) continue
         val a0 = rotOffset + (i.toFloat() / segments) * (2f * PI).toFloat()
@@ -1349,10 +1545,10 @@ private fun DrawScope.drawWorldTreeCosmicHalo(
         val y2 = cy + sin(a1) * (outerRadius - 2.4f)
         val x3 = cx + cos(a0) * (outerRadius - 2.4f)
         val y3 = cy + sin(a0) * (outerRadius - 2.4f)
-        fillQuad(path, x0, y0, x1, y1, x2, y2, x3, y3, LeyLineCyan, ringAlpha)
+        fillQuad(path, x0, y0, x1, y1, x2, y2, x3, y3, outerColor, ringAlpha)
     }
 
-    // Cincin dalam emas terang halus
+    // Cincin dalam selaras musim
     for (i in 0 until 12) {
         val a0 = -rotOffset * 0.7f + (i.toFloat() / 12f) * (2f * PI).toFloat()
         val a1 = a0 + 0.24f
@@ -1364,7 +1560,7 @@ private fun DrawScope.drawWorldTreeCosmicHalo(
         val y2 = cy + sin(a1) * (innerRadius - 2f)
         val x3 = cx + cos(a0) * (innerRadius - 2f)
         val y3 = cy + sin(a0) * (innerRadius - 2f)
-        fillQuad(path, x0, y0, x1, y1, x2, y2, x3, y3, GrowtopiaGoldTrim, ringAlpha * 0.72f)
+        fillQuad(path, x0, y0, x1, y1, x2, y2, x3, y3, innerColor, ringAlpha * 0.72f)
     }
 
     // 8 bintang kompas kecil pada orbit cincin luar
@@ -1372,7 +1568,7 @@ private fun DrawScope.drawWorldTreeCosmicHalo(
         val angle = (i * PI / 4.0).toFloat()
         val sx = snap2(cx + cos(angle) * (outerRadius + 5f))
         val sy = snap2(cy + sin(angle) * (outerRadius + 5f))
-        val pipColor = if (i % 2 == 0) GrowtopiaGoldTrim else LeyLineCyan
+        val pipColor = if (i % 2 == 0) innerColor else outerColor
         drawRect(pipColor, Offset(sx - 1.5f, sy - 1.5f), Size(3f, 3f), alpha = (0.34f + 0.18f * pulse) * alpha)
     }
 }
@@ -1711,82 +1907,148 @@ private fun DrawScope.drawSurfaceLateralRoots(
     surfaceY: Float,
     maxY: Float,
     growProgress: Float,
+    palette: YggdrasilRootPalette,
     path: Path,
     scratch: RootRibbonScratch
 ) {
     val startDepth = 0f
-    val endDepth = YggdrasilTreeMotion.depthFractionFromSurface(surfaceY + 112f, surfaceY, maxY)
+    val endDepth = YggdrasilTreeMotion.depthFractionFromSurface(surfaceY + 128f, surfaceY, maxY)
     val reveal = YggdrasilTreeMotion.segmentGrowProgress(growProgress, startDepth, endDepth)
     if (reveal <= 0.04f) return
 
-    // 4 akar penyangga dangkal yang menyebar melebar ke kiri & kanan menembus tanah atas.
+    // Mahkota pangkal akar lebar beranyam tepat di bawah gundukan tanah agar menyambung mulus dengan sprite pohon.
+    path.rewind()
+    path.moveTo(centerX - 96f, surfaceY + 2f)
+    path.quadraticTo(centerX - 48f, surfaceY + 16f, centerX - 24f, surfaceY + 34f)
+    path.quadraticTo(centerX, surfaceY + 46f, centerX + 24f, surfaceY + 34f)
+    path.quadraticTo(centerX + 48f, surfaceY + 16f, centerX + 96f, surfaceY + 2f)
+    path.close()
+    drawPath(path, GrowtopiaOutline, alpha = 0.88f * reveal)
+
+    path.rewind()
+    path.moveTo(centerX - 88f, surfaceY + 3f)
+    path.quadraticTo(centerX - 44f, surfaceY + 14f, centerX - 20f, surfaceY + 30f)
+    path.quadraticTo(centerX, surfaceY + 41f, centerX + 20f, surfaceY + 30f)
+    path.quadraticTo(centerX + 44f, surfaceY + 14f, centerX + 88f, surfaceY + 3f)
+    path.close()
+    drawPath(path, palette.barkShadow, alpha = reveal)
+
+    path.rewind()
+    path.moveTo(centerX - 72f, surfaceY + 3f)
+    path.quadraticTo(centerX - 30f, surfaceY + 11f, centerX - 8f, surfaceY + 28f)
+    path.lineTo(centerX + 6f, surfaceY + 22f)
+    path.quadraticTo(centerX - 18f, surfaceY + 8f, centerX - 58f, surfaceY + 3f)
+    path.close()
+    drawPath(path, palette.barkMid, alpha = 0.90f * reveal)
+
+    // 6 akar penyangga melengkung organik menyebar ke kiri & kanan menembus lapisan loam atas.
     drawShallowSpreadingRoot(
         path = path,
         scratch = scratch,
-        x0 = centerX - 78f,
+        x0 = centerX - 82f,
         y0 = surfaceY + 5f,
-        c1x = centerX - 134f,
-        c1y = surfaceY + 16f,
-        c2x = centerX - 172f,
-        c2y = surfaceY + 46f,
-        x1 = centerX - 216f,
-        y1 = surfaceY + 62f,
-        startHalfW = 7.4f,
+        c1x = centerX - 138f,
+        c1y = surfaceY + 14f,
+        c2x = centerX - 182f,
+        c2y = surfaceY + 38f,
+        x1 = centerX - 228f,
+        y1 = surfaceY + 54f,
+        startHalfW = 7.6f,
         endHalfW = 1.4f,
         revealFraction = reveal,
         phase = 0.7f,
-        veinColor = CanopyDeepTeal
+        veinColor = palette.sapGlow,
+        palette = palette
     )
     drawShallowSpreadingRoot(
         path = path,
         scratch = scratch,
-        x0 = centerX - 48f,
-        y0 = surfaceY + 6f,
-        c1x = centerX - 96f,
-        c1y = surfaceY + 34f,
-        c2x = centerX - 118f,
-        c2y = surfaceY + 84f,
-        x1 = centerX - 154f,
-        y1 = surfaceY + 114f,
-        startHalfW = 7.8f,
-        endHalfW = 1.5f,
+        x0 = centerX - 54f,
+        y0 = surfaceY + 7f,
+        c1x = centerX - 104f,
+        c1y = surfaceY + 32f,
+        c2x = centerX - 132f,
+        c2y = surfaceY + 78f,
+        x1 = centerX - 166f,
+        y1 = surfaceY + 112f,
+        startHalfW = 8.4f,
+        endHalfW = 1.6f,
         revealFraction = reveal,
         phase = 1.9f,
-        veinColor = CanopyDeepTeal
+        veinColor = palette.sapCore,
+        palette = palette
     )
     drawShallowSpreadingRoot(
         path = path,
         scratch = scratch,
-        x0 = centerX + 78f,
+        x0 = centerX - 24f,
+        y0 = surfaceY + 10f,
+        c1x = centerX - 54f,
+        c1y = surfaceY + 46f,
+        c2x = centerX - 66f,
+        c2y = surfaceY + 96f,
+        x1 = centerX - 88f,
+        y1 = surfaceY + 132f,
+        startHalfW = 6.2f,
+        endHalfW = 1.3f,
+        revealFraction = reveal,
+        phase = 2.6f,
+        veinColor = palette.sapGlow,
+        palette = palette
+    )
+    drawShallowSpreadingRoot(
+        path = path,
+        scratch = scratch,
+        x0 = centerX + 82f,
         y0 = surfaceY + 5f,
-        c1x = centerX + 134f,
-        c1y = surfaceY + 18f,
-        c2x = centerX + 174f,
-        c2y = surfaceY + 44f,
-        x1 = centerX + 216f,
-        y1 = surfaceY + 64f,
-        startHalfW = 7.4f,
+        c1x = centerX + 138f,
+        c1y = surfaceY + 16f,
+        c2x = centerX + 184f,
+        c2y = surfaceY + 40f,
+        x1 = centerX + 228f,
+        y1 = surfaceY + 56f,
+        startHalfW = 7.6f,
         endHalfW = 1.4f,
         revealFraction = reveal,
         phase = 3.1f,
-        veinColor = CanopyDeepTeal
+        veinColor = palette.sapGlow,
+        palette = palette
     )
     drawShallowSpreadingRoot(
         path = path,
         scratch = scratch,
-        x0 = centerX + 48f,
-        y0 = surfaceY + 6f,
-        c1x = centerX + 94f,
-        c1y = surfaceY + 36f,
-        c2x = centerX + 120f,
-        c2y = surfaceY + 82f,
-        x1 = centerX + 152f,
-        y1 = surfaceY + 116f,
-        startHalfW = 7.8f,
-        endHalfW = 1.5f,
+        x0 = centerX + 54f,
+        y0 = surfaceY + 7f,
+        c1x = centerX + 104f,
+        c1y = surfaceY + 34f,
+        c2x = centerX + 134f,
+        c2y = surfaceY + 80f,
+        x1 = centerX + 164f,
+        y1 = surfaceY + 114f,
+        startHalfW = 8.4f,
+        endHalfW = 1.6f,
         revealFraction = reveal,
         phase = 4.3f,
-        veinColor = CanopyDeepTeal
+        veinColor = palette.sapCore,
+        palette = palette
+    )
+    drawShallowSpreadingRoot(
+        path = path,
+        scratch = scratch,
+        x0 = centerX + 24f,
+        y0 = surfaceY + 10f,
+        c1x = centerX + 54f,
+        c1y = surfaceY + 48f,
+        c2x = centerX + 68f,
+        c2y = surfaceY + 98f,
+        x1 = centerX + 90f,
+        y1 = surfaceY + 134f,
+        startHalfW = 6.2f,
+        endHalfW = 1.3f,
+        revealFraction = reveal,
+        phase = 5.0f,
+        veinColor = palette.sapGlow,
+        palette = palette
     )
 }
 
@@ -1805,9 +2067,10 @@ private fun DrawScope.drawShallowSpreadingRoot(
     endHalfW: Float,
     revealFraction: Float,
     phase: Float,
-    veinColor: Color
+    veinColor: Color,
+    palette: YggdrasilRootPalette
 ) {
-    val steps = 11
+    val steps = 16
     val count = steps + 1
     for (i in 0 until count) {
         val rawT = i.toFloat() / steps.toFloat()
@@ -1816,7 +2079,7 @@ private fun DrawScope.drawShallowSpreadingRoot(
         val by = YggdrasilTreeMotion.cubicBezier(y0, c1y, c2y, y1, u)
         val env = sin(u * PI).toFloat()
         scratch.px[i] = bx
-        scratch.py[i] = by + sin(u * PI * 2.5 + phase).toFloat() * 4.5f * env
+        scratch.py[i] = by + sin(u * PI * 2.5 + phase).toFloat() * 4.2f * env
         scratch.hw[i] = YggdrasilTreeMotion.lerpFloat(startHalfW, endHalfW, u) *
             YggdrasilTreeMotion.rootBurlRadiusMultiplier(by, phase)
     }
@@ -1826,11 +2089,12 @@ private fun DrawScope.drawShallowSpreadingRoot(
         count = count,
         isMainTaproot = false,
         veinColor = veinColor,
-        startHalfW = startHalfW
+        startHalfW = startHalfW,
+        palette = palette
     )
 
-    if (revealFraction > 0.55f) {
-        val tendrilAlpha = ((revealFraction - 0.55f) / 0.45f).coerceIn(0f, 1f) * 0.86f
+    if (revealFraction > 0.50f) {
+        val tendrilAlpha = ((revealFraction - 0.50f) / 0.50f).coerceIn(0f, 1f) * 0.88f
         val midIdx = count / 2
         val dir = if (x1 < x0) -1f else 1f
         drawCurvedForkedRootlet(
@@ -1838,11 +2102,12 @@ private fun DrawScope.drawShallowSpreadingRoot(
             x0 = scratch.px[midIdx],
             y0 = scratch.py[midIdx],
             dirX = dir,
-            length = 24f,
-            dropY = 18f,
-            baseHalfW = 2.0f,
+            length = 26f,
+            dropY = 20f,
+            baseHalfW = 2.1f,
             curveSign = 1f,
-            alpha = tendrilAlpha
+            alpha = tendrilAlpha,
+            palette = palette
         )
     }
 }
@@ -1855,6 +2120,7 @@ private fun DrawScope.drawTreeRootConnector(
     leyFlow: Float,
     surfaceY: Float,
     maxY: Float,
+    palette: YggdrasilRootPalette,
     path: Path,
     scratch: RootRibbonScratch
 ) {
@@ -1869,14 +2135,14 @@ private fun DrawScope.drawTreeRootConnector(
     val y1 = connector.nodeY
     val dy = (y1 - y0).coerceAtLeast(12f)
     val spanDist = hypot(x1 - x0, dy)
-    val steps = (spanDist / 15f).roundToInt().coerceIn(if (connector.isTrunkConnector) 8 else 10, 86)
+    val steps = (spanDist / 9f).roundToInt().coerceIn(if (connector.isTrunkConnector) 12 else 14, 140)
     val count = steps + 1
 
-    val startHalfW = if (connector.isTrunkConnector) 13.0f else 8.2f
+    val startHalfW = if (connector.isTrunkConnector) 13.6f else 8.4f
     val endHalfW = if (connector.isTrunkConnector) {
-        YggdrasilTreeMotion.rootRadiusAtDepth(11.5f, 6.2f, endDepth)
+        YggdrasilTreeMotion.rootRadiusAtDepth(11.8f, 6.4f, endDepth)
     } else {
-        YggdrasilTreeMotion.rootRadiusAtDepth(6.4f, 4.2f, endDepth)
+        YggdrasilTreeMotion.rootRadiusAtDepth(6.6f, 4.3f, endDepth)
     }
     val burlPhase = connectorIndex * 1.17f
 
@@ -1899,7 +2165,7 @@ private fun DrawScope.drawTreeRootConnector(
     }
 
     val veinColor = if (connector.isTrunkConnector) {
-        LeyLineCyan
+        palette.sapCore
     } else {
         BranchLimbColors[abs(connector.lane) % BranchLimbColors.size]
     }
@@ -1910,15 +2176,16 @@ private fun DrawScope.drawTreeRootConnector(
         count = count,
         isMainTaproot = connector.isTrunkConnector,
         veinColor = veinColor,
-        startHalfW = startHalfW
+        startHalfW = startHalfW,
+        palette = palette
     )
 
     // Akar serabut melengkung & bercabang sepanjang konektor panjang maupun dekat pangkal pohon.
-    if (segProgress > 0.45f) {
-        val tendrilAlpha = ((segProgress - 0.45f) / 0.55f).coerceIn(0f, 1f) * 0.90f
-        val rootletCount = (dy / 115f).toInt().coerceIn(1, 5)
+    if (segProgress > 0.42f) {
+        val tendrilAlpha = ((segProgress - 0.42f) / 0.58f).coerceIn(0f, 1f) * 0.90f
+        val rootletCount = (dy / 96f).toInt().coerceIn(2, 6)
         for (rIdx in 0 until rootletCount) {
-            val frac = (rIdx + 0.55f) / (rootletCount + 0.35f)
+            val frac = (rIdx + 0.45f) / (rootletCount + 0.30f)
             if (frac > segProgress * 0.94f) continue
             val sampleIdx = (frac * steps).roundToInt().coerceIn(1, count - 2)
             val dir = when {
@@ -1931,23 +2198,25 @@ private fun DrawScope.drawTreeRootConnector(
                 x0 = scratch.px[sampleIdx],
                 y0 = scratch.py[sampleIdx],
                 dirX = dir,
-                length = if (connector.isTrunkConnector) 28f else 22f,
-                dropY = 18f,
-                baseHalfW = if (connector.isTrunkConnector) 2.6f else 2.0f,
+                length = if (connector.isTrunkConnector) 30f else 24f,
+                dropY = 20f,
+                baseHalfW = if (connector.isTrunkConnector) 2.7f else 2.1f,
                 curveSign = if (rIdx % 2 == 0) 1f else -1f,
-                alpha = tendrilAlpha
+                alpha = tendrilAlpha,
+                palette = palette
             )
         }
     }
 
-    // Pulsa energi akar mengalir NAIK tepat mengikuti garis tengah akar yang berkelok.
+    // Pulsa energi berlian akar mengalir NAIK tepat mengikuti garis tengah akar yang melengkung halus.
     if (segProgress >= 0.98f) {
         val upCycle = 1f - YggdrasilTreeMotion.leyLinePulsePosition(leyFlow, connectorIndex + 17)
         val sx = sampleScratchCoord(scratch.px, count, upCycle)
         val sy = sampleScratchCoord(scratch.py, count, upCycle)
-        val sparkColor = if (connector.isTrunkConnector) GrowtopiaBubbleWhite else GrowtopiaGoldTrim
-        drawRect(GrowtopiaOutline, Offset(sx - 3.5f, sy - 3.5f), Size(7f, 7f), alpha = 0.78f)
-        drawRect(sparkColor, Offset(sx - 2f, sy - 2f), Size(4f, 4f), alpha = 0.94f)
+        val sparkColor = if (connector.isTrunkConnector) palette.sapGlow else veinColor
+        drawDiamondPath(sx, sy, 5.2f, sparkColor, path, alpha = 0.34f)
+        drawDiamondPath(sx, sy, 3.0f, GrowtopiaOutline, path, alpha = 0.80f)
+        drawDiamondPath(sx, sy, 2.2f, GrowtopiaBubbleWhite, path, alpha = 0.96f)
     }
 }
 
@@ -1959,6 +2228,7 @@ private fun DrawScope.drawUndergroundRootEdge(
     leyFlow: Float,
     surfaceY: Float,
     maxY: Float,
+    palette: YggdrasilRootPalette,
     path: Path,
     scratch: RootRibbonScratch
 ) {
@@ -1974,25 +2244,25 @@ private fun DrawScope.drawUndergroundRootEdge(
     val isSameLane = edge.fromLane == edge.toLane
     val spanDist = hypot(x1 - x0, y1 - y0).coerceAtLeast(10f)
     val steps = if (isSameLane) {
-        (abs(y1 - y0) / 14f).roundToInt().coerceIn(7, 86)
+        (abs(y1 - y0) / 9f).roundToInt().coerceIn(10, 140)
     } else {
-        (spanDist / 14f).roundToInt().coerceIn(10, 48)
+        (spanDist / 9f).roundToInt().coerceIn(14, 72)
     }
     val count = steps + 1
 
     val startHalfW = if (edge.isTrunkEdge) {
-        YggdrasilTreeMotion.rootRadiusAtDepth(10.5f, 6.2f, startDepth)
+        YggdrasilTreeMotion.rootRadiusAtDepth(11.0f, 6.4f, startDepth)
     } else if (edge.isMergeEdge) {
-        4.2f
+        4.4f
     } else {
-        YggdrasilTreeMotion.rootRadiusAtDepth(5.8f, 3.8f, startDepth)
+        YggdrasilTreeMotion.rootRadiusAtDepth(6.0f, 4.0f, startDepth)
     }
     val endHalfW = if (edge.isTrunkEdge) {
-        YggdrasilTreeMotion.rootRadiusAtDepth(10.5f, 5.8f, endDepth)
+        YggdrasilTreeMotion.rootRadiusAtDepth(11.0f, 6.0f, endDepth)
     } else if (edge.isMergeEdge) {
-        3.6f
+        3.8f
     } else {
-        YggdrasilTreeMotion.rootRadiusAtDepth(5.8f, 3.4f, endDepth)
+        YggdrasilTreeMotion.rootRadiusAtDepth(6.0f, 3.6f, endDepth)
     }
 
     val seedPhase = edgeIndex * 0.93f
@@ -2019,8 +2289,8 @@ private fun DrawScope.drawUndergroundRootEdge(
 
     val branchLane = if (edge.fromLane != 0) edge.fromLane else edge.toLane
     val veinColor = when {
-        edge.isTrunkEdge -> LeyLineCyan
-        edge.isMergeEdge -> GrowtopiaGoldBorder
+        edge.isTrunkEdge -> palette.sapCore
+        edge.isMergeEdge -> palette.sapGlow
         else -> BranchLimbColors[abs(branchLane) % BranchLimbColors.size]
     }
 
@@ -2030,12 +2300,13 @@ private fun DrawScope.drawUndergroundRootEdge(
         count = count,
         isMainTaproot = edge.isTrunkEdge,
         veinColor = veinColor,
-        startHalfW = startHalfW
+        startHalfW = startHalfW,
+        palette = palette
     )
 
     // Akar serabut melengkung & bercabang menempel persis pada tubuh akar yang berkelok.
-    if (edgeProgress > 0.60f && !edge.isMergeEdge && edgeIndex % 2 == 0) {
-        val tendrilAlpha = ((edgeProgress - 0.60f) / 0.40f).coerceIn(0f, 1f) * 0.88f
+    if (edgeProgress > 0.55f && !edge.isMergeEdge && edgeIndex % 2 == 0) {
+        val tendrilAlpha = ((edgeProgress - 0.55f) / 0.45f).coerceIn(0f, 1f) * 0.88f
         val dir = if ((edgeIndex / 2) % 2 == 0) -1f else 1f
         val midIdx = ((count - 1) * 0.5f).roundToInt().coerceIn(1, count - 1)
         drawCurvedForkedRootlet(
@@ -2043,22 +2314,24 @@ private fun DrawScope.drawUndergroundRootEdge(
             x0 = scratch.px[midIdx],
             y0 = scratch.py[midIdx],
             dirX = dir,
-            length = if (edge.isTrunkEdge) 25f else 20f,
-            dropY = 16f,
-            baseHalfW = if (edge.isTrunkEdge) 2.2f else 1.8f,
+            length = if (edge.isTrunkEdge) 26f else 22f,
+            dropY = 18f,
+            baseHalfW = if (edge.isTrunkEdge) 2.3f else 1.9f,
             curveSign = if ((edgeIndex + 1) % 2 == 0) 1f else -1f,
-            alpha = tendrilAlpha
+            alpha = tendrilAlpha,
+            palette = palette
         )
     }
 
-    // Pulsa energi akar mengalir naik tepat di dalam urat akar yang melengkung.
+    // Pulsa energi berlian mengalir naik tepat di dalam urat akar yang melengkung.
     if (edgeProgress >= 0.98f) {
         val upCycle = 1f - YggdrasilTreeMotion.leyLinePulsePosition(leyFlow, edgeIndex)
         val sx = sampleScratchCoord(scratch.px, count, upCycle)
         val sy = sampleScratchCoord(scratch.py, count, upCycle)
-        val pulseCol = if (edge.isTrunkEdge) GrowtopiaBubbleWhite else GrowtopiaGoldTrim
-        drawRect(GrowtopiaOutline, Offset(sx - 3f, sy - 3f), Size(6f, 6f), alpha = 0.72f)
-        drawRect(pulseCol, Offset(sx - 2f, sy - 2f), Size(4f, 4f), alpha = 0.90f)
+        val pulseCol = if (edge.isTrunkEdge) palette.sapGlow else veinColor
+        drawDiamondPath(sx, sy, 4.6f, pulseCol, path, alpha = 0.30f)
+        drawDiamondPath(sx, sy, 2.7f, GrowtopiaOutline, path, alpha = 0.76f)
+        drawDiamondPath(sx, sy, 1.9f, GrowtopiaBubbleWhite, path, alpha = 0.92f)
     }
 }
 
@@ -2067,6 +2340,7 @@ private fun DrawScope.drawDeepAnchorRootTips(
     growProgress: Float,
     surfaceY: Float,
     maxY: Float,
+    palette: YggdrasilRootPalette,
     path: Path,
     scratch: RootRibbonScratch
 ) {
@@ -2079,12 +2353,12 @@ private fun DrawScope.drawDeepAnchorRootTips(
 
         val x = node.x
         val y = node.y
-        val tipDepth = if (node.isTrunk) 74f else 52f
-        val startW = if (node.isTrunk) 6.4f else 4.2f
-        val veinColor = if (node.isTrunk) LeyLineCyan else BranchLimbColors[abs(node.lane) % BranchLimbColors.size]
+        val tipDepth = if (node.isTrunk) 78f else 56f
+        val startW = if (node.isTrunk) 6.6f else 4.4f
+        val veinColor = if (node.isTrunk) palette.sapCore else BranchLimbColors[abs(node.lane) % BranchLimbColors.size]
         val sideDir = if (node.lane < 0) -1f else if (node.lane > 0) 1f else if (idx % 2 == 0) -1f else 1f
 
-        val steps = 10
+        val steps = 14
         val count = steps + 1
         val endY = y + tipDepth
         val c1x = x + sideDir * 14f
@@ -2110,7 +2384,8 @@ private fun DrawScope.drawDeepAnchorRootTips(
             count = count,
             isMainTaproot = node.isTrunk,
             veinColor = veinColor,
-            startHalfW = startW
+            startHalfW = startW,
+            palette = palette
         )
 
         // Jaring akar sekunder bercabang yang menyebar ke batuan dasar terdalam.
@@ -2125,7 +2400,8 @@ private fun DrawScope.drawDeepAnchorRootTips(
                 dropY = if (node.isTrunk) 36f else 26f,
                 baseHalfW = if (node.isTrunk) 2.8f else 2.2f,
                 curveSign = 1f,
-                alpha = subAlpha
+                alpha = subAlpha,
+                palette = palette
             )
             drawCurvedForkedRootlet(
                 path = path,
@@ -2136,19 +2412,21 @@ private fun DrawScope.drawDeepAnchorRootTips(
                 dropY = if (node.isTrunk) 38f else 28f,
                 baseHalfW = if (node.isTrunk) 2.8f else 2.2f,
                 curveSign = -1f,
-                alpha = subAlpha
+                alpha = subAlpha,
+                palette = palette
             )
             if (node.isTrunk) {
                 drawCurvedForkedRootlet(
                     path = path,
-                    x0 = scratch.px[5],
-                    y0 = scratch.py[5],
+                    x0 = scratch.px[7],
+                    y0 = scratch.py[7],
                     dirX = -sideDir,
                     length = 30f,
                     dropY = 26f,
                     baseHalfW = 2.2f,
                     curveSign = 1f,
-                    alpha = subAlpha * 0.92f
+                    alpha = subAlpha * 0.92f,
+                    palette = palette
                 )
             }
         }
@@ -2182,37 +2460,48 @@ private fun DrawScope.drawPopulatedWoodyRootRibbon(
     count: Int,
     isMainTaproot: Boolean,
     veinColor: Color,
-    startHalfW: Float
+    startHalfW: Float,
+    palette: YggdrasilRootPalette = SummerRootPalette
 ) {
     if (count < 2) return
     computeRibbonNormals(scratch, count)
 
-    // 1. Outline gelap #120D18
-    buildRibbonBandPath(path, scratch, count, -1f, 1f, -1.9f, 1.9f)
+    // 1. Bayangan ambien tanah di sekitar akar agar akar tampak tertanam di dalam tanah.
+    buildRibbonBandPath(path, scratch, count, -1f, 1f, -4.2f, 4.2f)
+    drawPath(path, SoilBedrock, alpha = 0.34f)
+
+    // 2. Outline gelap #120D18
+    buildRibbonBandPath(path, scratch, count, -1f, 1f, -1.7f, 1.7f)
     drawPath(path, GrowtopiaOutline)
 
-    // 2. Badan kayu akar
+    // 3. Badan kayu akar dasar
     buildRibbonBandPath(path, scratch, count, -1f, 1f, 0f, 0f)
-    drawPath(path, if (isMainTaproot) BarkMid else BarkShadow)
+    drawPath(path, if (isMainTaproot) palette.barkMid else palette.barkShadow)
 
-    // 3. Faset sorotan kulit kayu kiri-atas (225 deg)
-    buildRibbonBandPath(path, scratch, count, -1f, -0.18f, 0f, 0f)
-    drawPath(path, if (isMainTaproot) BarkHighlight else BarkMid)
+    // 4. Faset sorotan kulit kayu kiri-atas (225 deg)
+    buildRibbonBandPath(path, scratch, count, -0.92f, -0.24f, 0f, 0f)
+    drawPath(path, if (isMainTaproot) palette.barkHighlight else palette.barkMid)
 
-    // 4. Bayangan kanan akar
-    buildRibbonBandPath(path, scratch, count, 0.30f, 1f, 0f, 0f)
-    drawPath(path, if (isMainTaproot) BarkShadow else BarkCrevice)
+    // 5. Bayangan dalam sisi kanan akar
+    buildRibbonBandPath(path, scratch, count, 0.28f, 1f, 0f, 0f)
+    drawPath(path, if (isMainTaproot) palette.barkShadow else palette.barkCrevice)
 
-    // 5. Alur urat kulit kayu berpilin pada akar utama yang tebal agar terasa bertekstur kuno.
-    if (isMainTaproot && startHalfW >= 6.5f) {
-        buildRibbonBandPath(path, scratch, count, -0.42f, -0.28f, 0f, 0f)
-        drawPath(path, BarkCrevice, alpha = 0.45f)
+    // 6. Alur urat celah kulit kayu yang berpilin alami.
+    if (startHalfW >= 5.5f) {
+        buildRibbonBandPath(path, scratch, count, -0.32f, -0.16f, 0f, 0f)
+        drawPath(path, palette.barkCrevice, alpha = 0.56f)
     }
 
-    // 6. Urat energi/identitas branch di inti akar mengikuti lekuk organik.
-    val veinSpan = if (isMainTaproot) 0.19f else 0.24f
-    buildRibbonBandPath(path, scratch, count, -veinSpan, veinSpan, 0f, 0f)
-    drawPath(path, veinColor, alpha = if (isMainTaproot) 0.80f else 0.88f)
+    // 7. Urat sap energi ley-line berlapis bercahaya (bloom lembut + inti terang, bukan garis kotak datar).
+    buildRibbonBandPath(path, scratch, count, -0.28f, 0.28f, 0f, 0f)
+    drawPath(path, veinColor, alpha = 0.22f)
+
+    val coreSpan = if (isMainTaproot) 0.13f else 0.12f
+    buildRibbonBandPath(path, scratch, count, -coreSpan, coreSpan, 0f, 0f)
+    drawPath(path, veinColor, alpha = if (isMainTaproot) 0.72f else 0.78f)
+
+    buildRibbonBandPath(path, scratch, count, -0.045f, 0.045f, 0f, 0f)
+    drawPath(path, GrowtopiaBubbleWhite, alpha = if (isMainTaproot) 0.44f else 0.34f)
 }
 
 private fun sampleScratchCoord(
@@ -2237,18 +2526,39 @@ private fun buildRibbonBandPath(
     rightPad: Float
 ) {
     path.rewind()
-    for (i in 0 until count) {
+    val startLeftOff = scratch.hw[0] * leftFactor + leftPad
+    path.moveTo(scratch.px[0] + scratch.nx[0] * startLeftOff, scratch.py[0] + scratch.ny[0] * startLeftOff)
+    for (i in 1 until count - 1) {
         val off = scratch.hw[i] * leftFactor + leftPad
-        val vx = scratch.px[i] + scratch.nx[i] * off
-        val vy = scratch.py[i] + scratch.ny[i] * off
-        if (i == 0) path.moveTo(vx, vy) else path.lineTo(vx, vy)
+        val cx = scratch.px[i] + scratch.nx[i] * off
+        val cy = scratch.py[i] + scratch.ny[i] * off
+        val nOff = scratch.hw[i + 1] * leftFactor + leftPad
+        val nx = scratch.px[i + 1] + scratch.nx[i + 1] * nOff
+        val ny = scratch.py[i + 1] + scratch.ny[i + 1] * nOff
+        path.quadraticTo(cx, cy, (cx + nx) * 0.5f, (cy + ny) * 0.5f)
     }
-    for (i in count - 1 downTo 0) {
+    val endLeftOff = scratch.hw[count - 1] * leftFactor + leftPad
+    path.lineTo(
+        scratch.px[count - 1] + scratch.nx[count - 1] * endLeftOff,
+        scratch.py[count - 1] + scratch.ny[count - 1] * endLeftOff
+    )
+
+    val endRightOff = scratch.hw[count - 1] * rightFactor + rightPad
+    path.lineTo(
+        scratch.px[count - 1] + scratch.nx[count - 1] * endRightOff,
+        scratch.py[count - 1] + scratch.ny[count - 1] * endRightOff
+    )
+    for (i in count - 2 downTo 1) {
         val off = scratch.hw[i] * rightFactor + rightPad
-        val vx = scratch.px[i] + scratch.nx[i] * off
-        val vy = scratch.py[i] + scratch.ny[i] * off
-        path.lineTo(vx, vy)
+        val cx = scratch.px[i] + scratch.nx[i] * off
+        val cy = scratch.py[i] + scratch.ny[i] * off
+        val pOff = scratch.hw[i - 1] * rightFactor + rightPad
+        val px = scratch.px[i - 1] + scratch.nx[i - 1] * pOff
+        val py = scratch.py[i - 1] + scratch.ny[i - 1] * pOff
+        path.quadraticTo(cx, cy, (cx + px) * 0.5f, (cy + py) * 0.5f)
     }
+    val startRightOff = scratch.hw[0] * rightFactor + rightPad
+    path.lineTo(scratch.px[0] + scratch.nx[0] * startRightOff, scratch.py[0] + scratch.ny[0] * startRightOff)
     path.close()
 }
 
@@ -2261,7 +2571,8 @@ private fun DrawScope.drawCurvedForkedRootlet(
     dropY: Float,
     baseHalfW: Float,
     curveSign: Float,
-    alpha: Float
+    alpha: Float,
+    palette: YggdrasilRootPalette = SummerRootPalette
 ) {
     val c1x = x0 + dirX * length * 0.38f
     val c1y = y0 + dropY * 0.14f - curveSign * 6.5f
@@ -2281,7 +2592,8 @@ private fun DrawScope.drawCurvedForkedRootlet(
         x1 = p3x,
         y1 = p3y,
         baseHalfW = baseHalfW,
-        alpha = alpha
+        alpha = alpha,
+        palette = palette
     )
 
     // Anak cabang serabut halus melengkung dari tengah lengkungan utama.
@@ -2300,7 +2612,8 @@ private fun DrawScope.drawCurvedForkedRootlet(
         x1 = forkEndX,
         y1 = forkEndY,
         baseHalfW = baseHalfW * 0.62f,
-        alpha = alpha * 0.92f
+        alpha = alpha * 0.92f,
+        palette = palette
     )
 }
 
@@ -2315,9 +2628,10 @@ private fun DrawScope.drawSmoothRootletSpline(
     x1: Float,
     y1: Float,
     baseHalfW: Float,
-    alpha: Float
+    alpha: Float,
+    palette: YggdrasilRootPalette = SummerRootPalette
 ) {
-    val segs = 5
+    val segs = 8
     val dx = x1 - x0
     val dy = y1 - y0
     val len = hypot(dx, dy).coerceAtLeast(1f)
@@ -2365,7 +2679,7 @@ private fun DrawScope.drawSmoothRootletSpline(
         path.lineTo(px + nx * hw, py + ny * hw)
     }
     path.close()
-    drawPath(path, BarkShadow, alpha = alpha)
+    drawPath(path, palette.barkShadow, alpha = alpha)
 
     // Sorotan tepi atas tipis (225 deg)
     path.rewind()
@@ -2385,7 +2699,7 @@ private fun DrawScope.drawSmoothRootletSpline(
         path.lineTo(px, py)
     }
     path.close()
-    drawPath(path, BarkMid, alpha = alpha * 0.80f)
+    drawPath(path, palette.barkMid, alpha = alpha * 0.85f)
 }
 
 private fun DrawScope.drawFacetedCommitNode(
@@ -2393,6 +2707,7 @@ private fun DrawScope.drawFacetedCommitNode(
     isSelected: Boolean,
     nodeReveal: Float,
     pulse: Float,
+    palette: YggdrasilRootPalette,
     path: Path
 ) {
     if (nodeReveal <= 0.01f) return
@@ -2427,7 +2742,7 @@ private fun DrawScope.drawFacetedCommitNode(
     path.lineTo(cx + knotRx * 0.52f, cy + knotRy - 1.5f)
     path.lineTo(cx - knotRx * 0.52f, cy + knotRy - 1.5f)
     path.close()
-    drawPath(path, BarkShadow, alpha = nodeReveal)
+    drawPath(path, palette.barkShadow, alpha = nodeReveal)
 
     fillTriangle(
         path,
@@ -2437,31 +2752,31 @@ private fun DrawScope.drawFacetedCommitNode(
         cy - knotRy + 1.5f,
         cx + knotRx * 0.40f,
         cy - knotRy + 1.5f,
-        BarkMid,
-        alpha = nodeReveal * 0.85f
+        palette.barkMid,
+        alpha = nodeReveal * 0.88f
     )
 
     val primaryColor = when {
-        node.isHead -> LeyLineCyan
+        node.isHead -> palette.sapCore
         node.isBranchTip -> GrowtopiaGoldBorder
-        node.isTrunk -> BarkHighlight
+        node.isTrunk -> palette.barkHighlight
         else -> BranchLimbColors[abs(node.lane) % BranchLimbColors.size]
     }
     val highlightColor = when {
         node.isHead -> GrowtopiaBubbleWhite
         node.isBranchTip -> GrowtopiaGoldTrim
-        else -> GrowtopiaEmeraldOnline
+        else -> palette.sapGlow
     }
 
     if (node.isHead) {
         val outerPulseR = radius + 4.5f + pulse * 5f
         val outerAlpha = (0.52f - pulse * 0.28f) * nodeReveal
-        drawDiamondPath(cx, cy, outerPulseR, LeyLineCyan, path, alpha = outerAlpha)
+        drawDiamondPath(cx, cy, outerPulseR, palette.sapCore, path, alpha = outerAlpha)
         drawDiamondPath(
             cx = cx,
             cy = cy,
             r = radius + 3.5f,
-            color = GrowtopiaGoldTrim,
+            color = palette.sapGlow,
             path = path,
             alpha = (0.34f + 0.30f * pulse) * nodeReveal
         )

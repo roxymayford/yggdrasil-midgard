@@ -80,6 +80,7 @@ import com.roxymayford.roxterm.domain.model.GitCommitNode
 import com.roxymayford.roxterm.domain.model.GitDiffLine
 import com.roxymayford.roxterm.domain.model.GitDiffLineKind
 import com.roxymayford.roxterm.domain.model.GitRepoSummary
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.theme.GrowtopiaAmberAction
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
 import com.roxymayford.roxterm.ui.theme.GrowtopiaCrimson
@@ -124,7 +125,8 @@ private val CommitTimeFormatter: DateTimeFormatter =
 fun YggdrasilRoute(
     viewModel: YggdrasilViewModel,
     onNavigateBack: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeSeason: WorldSeason = WorldSeason.DEFAULT
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -181,7 +183,8 @@ fun YggdrasilRoute(
             Toast.makeText(context, "Hash commit disalin: ${fullHash.take(7)}", Toast.LENGTH_SHORT).show()
         },
         onDismissError = viewModel::dismissError,
-        modifier = modifier
+        modifier = modifier,
+        activeSeason = activeSeason
     )
 }
 
@@ -218,7 +221,8 @@ fun YggdrasilScreen(
     onDismissCommitDetail: () -> Unit,
     onCopyCommitHash: (String) -> Unit,
     onDismissError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    activeSeason: WorldSeason = WorldSeason.DEFAULT
 ) {
     val isConnected = uiState.connectionState is ConnectionState.Connected
     val isBusy = uiState.isScanning || uiState.isLoadingGraph || uiState.runningAction != null
@@ -297,7 +301,8 @@ fun YggdrasilScreen(
                         onRequestPushRepo = onRequestPushRepo,
                         onSelectTreeViewMode = onSelectTreeViewMode,
                         onCommitSelected = onCommitSelected,
-                        onBackToRealms = { onSelectTab(YggdrasilTab.REALMS) }
+                        onBackToRealms = { onSelectTab(YggdrasilTab.REALMS) },
+                        activeSeason = activeSeason
                     )
                 }
             }
@@ -1032,7 +1037,8 @@ private fun WorldTreeTabContent(
     onRequestPushRepo: (GitRepoSummary) -> Unit,
     onSelectTreeViewMode: (YggdrasilTreeViewMode) -> Unit,
     onCommitSelected: (GitCommitNode) -> Unit,
-    onBackToRealms: () -> Unit
+    onBackToRealms: () -> Unit,
+    activeSeason: WorldSeason = WorldSeason.DEFAULT
 ) {
     if (uiState.repos.isEmpty()) {
         YggdrasilCenterStateCard(
@@ -1182,7 +1188,8 @@ private fun WorldTreeTabContent(
                     onCommitTapped = onCommitSelected,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
+                        .fillMaxWidth(),
+                    activeSeason = activeSeason
                 )
             }
             else -> {
