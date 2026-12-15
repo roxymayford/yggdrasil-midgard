@@ -17,6 +17,7 @@ import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.FishSpecies
 import com.roxymayford.roxterm.domain.model.PaletteVariant
 import com.roxymayford.roxterm.domain.model.WorldEquippedItem
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.navigation.RoxPaletteVariants
 import com.roxymayford.roxterm.ui.world.DiningFeastController
 import com.roxymayford.roxterm.ui.world.FishingController
@@ -48,6 +49,9 @@ object CharacterRenderer {
     private val nameplateTextColor = Color(0xFFF7F8FC)
     private val nameplateCrownRubyColor = Color(0xFFE6253A)
     private val yggdrasilAuraColor = Color(0xFF7BF08C)
+    private val yggdrasilSpringAuraColor = Color(0xFFFFA8D6)
+    private val yggdrasilAutumnAuraColor = Color(0xFFFFD566)
+    private val yggdrasilWinterAuraColor = Color(0xFF8CEBFF)
     private val yggdrasilTrunkFallbackColor = Color(0xFF966246)
     private val yggdrasilCanopyFallbackColor = Color(0xFF499E3D)
     private val nestStrawFallbackColor = Color(0xFFFFF2CE)
@@ -446,9 +450,41 @@ object CharacterRenderer {
     }
 
     /**
+     * Memilih nama klip animasi Yggdrasil sesuai [season] dan status sorot [isHighlighted],
+     * dengan fallback aman ke `"glow"` atau `"idle"` bila klip musiman belum terdaftar.
+     */
+    fun resolveYggdrasilAnimName(
+        season: WorldSeason,
+        isHighlighted: Boolean,
+        availableAnimations: Map<String, AtlasAnimation>?
+    ): String {
+        val primary = when (season) {
+            WorldSeason.SPRING -> if (isHighlighted) "spring_glow" else "spring_idle"
+            WorldSeason.SUMMER -> if (isHighlighted) "glow" else "idle"
+            WorldSeason.AUTUMN -> if (isHighlighted) "autumn_glow" else "autumn_idle"
+            WorldSeason.WINTER -> if (isHighlighted) "winter_glow" else "winter_idle"
+        }
+        if (availableAnimations == null || availableAnimations.containsKey(primary)) {
+            return primary
+        }
+        if (isHighlighted && availableAnimations.containsKey("glow")) {
+            return "glow"
+        }
+        return "idle"
+    }
+
+    /** Mengembalikan warna cincin sorot interaktif Yggdrasil yang selaras dengan [season]. */
+    fun resolveYggdrasilAuraColor(season: WorldSeason): Color = when (season) {
+        WorldSeason.SPRING -> yggdrasilSpringAuraColor
+        WorldSeason.SUMMER -> yggdrasilAuraColor
+        WorldSeason.AUTUMN -> yggdrasilAutumnAuraColor
+        WorldSeason.WINTER -> yggdrasilWinterAuraColor
+    }
+
+    /**
      * Menggambar prop **Pohon Dunia Raksasa Yggdrasil** (`192×224`, anchor `(96, 220)`) di zona Bumi dengan
-     * animasi `idle` / `glow` saat pemain berada dalam jangkauan interaksi, serta fallback prosedural
-     * bila atlas aset belum tersedia.
+     * klip musiman [season] & animasi `idle` / `glow` saat pemain berada dalam jangkauan interaksi, serta
+     * fallback prosedural bila atlas aset belum tersedia.
      */
     fun drawYggdrasilTreeProp(
         drawScope: DrawScope,
@@ -460,7 +496,8 @@ object CharacterRenderer {
         cameraOriginY: Float,
         worldScale: Float,
         elapsedMs: Long,
-        reduceFlashing: Boolean
+        reduceFlashing: Boolean,
+        season: WorldSeason = WorldSeason.SUMMER
     ) {
         val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
         val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
@@ -486,15 +523,25 @@ object CharacterRenderer {
             val borderPx = maxOf(2f, worldScale.roundToInt().toFloat())
             val ringLeft = anchorScreenX - ringW * 0.5f
             val ringTop = anchorScreenY - ringH * 0.5f
-            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft, ringTop), Size(ringW, borderPx), alpha = pulseAlpha)
-            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft, ringTop + ringH), Size(ringW, borderPx), alpha = pulseAlpha)
-            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft, ringTop), Size(borderPx, ringH + borderPx), alpha = pulseAlpha)
-            drawScope.drawRect(yggdrasilAuraColor, Offset(ringLeft + ringW - borderPx, ringTop), Size(borderPx, ringH + borderPx), alpha = pulseAlpha)
+            val auraColor = resolveYggdrasilAuraColor(season)
+            drawScope.drawRect(auraColor, Offset(ringLeft, ringTop), Size(ringW, borderPx), alpha = pulseAlpha)
+            drawScope.drawRect(auraColor, Offset(ringLeft, ringTop + ringH), Size(ringW, borderPx), alpha = pulseAlpha)
+            drawScope.drawRect(auraColor, Offset(ringLeft, ringTop), Size(borderPx, ringH + borderPx), alpha = pulseAlpha)
+            drawScope.drawRect(
+                color = auraColor,
+                topLeft = Offset(ringLeft + ringW - borderPx, ringTop),
+                size = Size(borderPx, ringH + borderPx),
+                alpha = pulseAlpha
+            )
         }
 
         if (loaded != null) {
             val atlas = loaded.atlas
-            val clipKey = if (isHighlighted && atlas.animations.containsKey("glow")) "glow" else "idle"
+            val clipKey = resolveYggdrasilAnimName(
+                season = season,
+                isHighlighted = isHighlighted,
+                availableAnimations = atlas.animations
+            )
             val clip = selectAnimation(atlas = atlas, requestedName = clipKey)
             val frameIndex = if (clip != null) {
                 SpriteAtlasParser.resolveAnimationFrame(clip, elapsedMs)

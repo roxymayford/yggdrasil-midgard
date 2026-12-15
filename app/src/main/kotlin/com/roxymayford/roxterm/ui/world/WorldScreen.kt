@@ -2779,11 +2779,11 @@ private fun WorldPlatformerViewport(
                 worldLayout.yggdrasilX - 112f <= effectiveCamX + visibleWorldW
             ) {
                 val yggAtlas = spriteBundle?.yggdrasilAtlas
-                val yggClip = if (uiState.isNearYggdrasil && yggAtlas?.atlas?.animations?.containsKey("glow") == true) {
-                    "glow"
-                } else {
-                    "idle"
-                }
+                val yggClip = CharacterRenderer.resolveYggdrasilAnimName(
+                    season = uiState.activeSeason,
+                    isHighlighted = uiState.isNearYggdrasil,
+                    availableAnimations = yggAtlas?.atlas?.animations
+                )
                 val drewNormalYgg = yggAtlas != null &&
                     !uiState.isNearYggdrasil &&
                     hdShaderEnabled &&
@@ -2811,7 +2811,8 @@ private fun WorldPlatformerViewport(
                         cameraOriginY = effectiveCamY,
                         worldScale = worldScale,
                         elapsedMs = simulation.elapsedMs,
-                        reduceFlashing = uiState.reduceFlashing
+                        reduceFlashing = uiState.reduceFlashing,
+                        season = uiState.activeSeason
                     )
                 }
             }

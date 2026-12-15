@@ -1,6 +1,8 @@
 package com.roxymayford.roxterm.ui.world
 
+import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.ui.world.render.AtlasAnimation
+import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasParser
 import java.io.File
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -423,6 +425,71 @@ class SpriteAtlasTest {
         assertEquals(4, atlas.animations.getValue("idle").frames.size)
         assertEquals(4, atlas.animations.getValue("glow").frames.size)
         assertEquals(0, atlas.wearables.size)
+    }
+
+    @Test
+    fun `parses seasonal yggdrasil animations and resolves seasonal clip selection with fallback`() {
+        val yggFile = listOf(
+            File("src/main/assets/props/yggdrasil/yggdrasil.json"),
+            File("app/src/main/assets/props/yggdrasil/yggdrasil.json")
+        ).firstOrNull { it.isFile }
+        val resolvedYggFile = requireNotNull(yggFile) { "yggdrasil.json harus tersedia" }
+        val atlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedYggFile.readText(Charsets.UTF_8),
+            expectedId = "yggdrasil"
+        )
+        for (clip in listOf(
+            "idle",
+            "glow",
+            "spring_idle",
+            "spring_glow",
+            "autumn_idle",
+            "autumn_glow",
+            "winter_idle",
+            "winter_glow"
+        )) {
+            assertEquals(4, atlas.animations[clip]?.frames?.size, "Klip '$clip' harus memiliki 4 frame")
+        }
+
+        assertEquals(
+            "spring_idle",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.SPRING, false, atlas.animations)
+        )
+        assertEquals(
+            "spring_glow",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.SPRING, true, atlas.animations)
+        )
+        assertEquals(
+            "idle",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.SUMMER, false, atlas.animations)
+        )
+        assertEquals(
+            "glow",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.SUMMER, true, atlas.animations)
+        )
+        assertEquals(
+            "autumn_idle",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.AUTUMN, false, atlas.animations)
+        )
+        assertEquals(
+            "autumn_glow",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.AUTUMN, true, atlas.animations)
+        )
+        assertEquals(
+            "winter_idle",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.WINTER, false, atlas.animations)
+        )
+        assertEquals(
+            "winter_glow",
+            CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.WINTER, true, atlas.animations)
+        )
+
+        val legacyOnly = mapOf(
+            "idle" to atlas.animations.getValue("idle"),
+            "glow" to atlas.animations.getValue("glow")
+        )
+        assertEquals("idle", CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.WINTER, false, legacyOnly))
+        assertEquals("glow", CharacterRenderer.resolveYggdrasilAnimName(WorldSeason.SPRING, true, legacyOnly))
     }
 
     @Test
