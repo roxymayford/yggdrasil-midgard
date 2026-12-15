@@ -419,11 +419,11 @@ class SpriteAtlasTest {
         assertTrue(File(resolvedYggFile.parentFile, "icon.png").isFile)
         assertEquals(192, atlas.frameWidth)
         assertEquals(224, atlas.frameHeight)
-        assertEquals(4, atlas.columns)
+        assertEquals(8, atlas.columns)
         assertEquals(96, atlas.anchor.x)
         assertEquals(220, atlas.anchor.y)
-        assertEquals(4, atlas.animations.getValue("idle").frames.size)
-        assertEquals(4, atlas.animations.getValue("glow").frames.size)
+        assertEquals(8, atlas.animations.getValue("idle").frames.size)
+        assertEquals(8, atlas.animations.getValue("glow").frames.size)
         assertEquals(0, atlas.wearables.size)
     }
 
@@ -448,7 +448,7 @@ class SpriteAtlasTest {
             "winter_idle",
             "winter_glow"
         )) {
-            assertEquals(4, atlas.animations[clip]?.frames?.size, "Klip '$clip' harus memiliki 4 frame")
+            assertEquals(8, atlas.animations[clip]?.frames?.size, "Klip '$clip' harus memiliki 8 frame")
         }
 
         assertEquals(
