@@ -3666,7 +3666,10 @@ private fun WorldPlatformerViewport(
                     hydraIntroAtlas = spriteBundle?.hydraIntro,
                     leviathanIntroAtlas = spriteBundle?.leviathanIntro,
                     aspidocheloneAtlas = spriteBundle?.aspidocheloneBoss,
-                    aspidocheloneIntroAtlas = spriteBundle?.aspidocheloneIntro
+                    aspidocheloneIntroAtlas = spriteBundle?.aspidocheloneIntro,
+                    bossVfx = spriteBundle?.bossVfx,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
                 )
             }
 
@@ -3699,7 +3702,8 @@ private fun WorldPlatformerViewport(
                     cameraOriginY = effectiveCamY,
                     worldScale = worldScale,
                     elapsedMs = simulation.elapsedMs,
-                    reduceFlashing = uiState.reduceFlashing
+                    reduceFlashing = uiState.reduceFlashing,
+                    bossVfx = spriteBundle?.bossVfx
                 )
             }
             if (!isWinterNow && uiState.effectiveHdShaderLevel.isUltraOrHigher) {

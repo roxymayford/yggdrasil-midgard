@@ -27,6 +27,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 /**
  * Bundel bitmap karakter siap-render (`body_sheet` + daftar `wearables` terpisah menurut `zOrder`)
@@ -143,6 +144,29 @@ data class LoadedBackgroundAtlas(
 }
 
 /**
+ * Satu strip animasi VFX Boss MITOS/SAGA yang dipaket horizontal di `assets/fx/boss_vfx/`.
+ * Atribusi aset VFX: "Super Pixel Effects Gigapack - Will Tice / unTied Games".
+ */
+@Immutable
+data class LoadedBossVfxStrip(
+    val sheet: ImageBitmap,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val frameCount: Int,
+    val fps: Float
+)
+
+/**
+ * Bundel seluruh strip VFX animasi pixel-art khusus Boss MITOS & SAGA (zero-allocation 60 Hz).
+ */
+@Immutable
+data class LoadedBossVfxBundle(
+    val strips: Map<String, LoadedBossVfxStrip>
+) {
+    operator fun get(id: String): LoadedBossVfxStrip? = strips[id]
+}
+
+/**
  * Kumpulan lengkap aset sprite dunia *Seven Sins Realm* (karakter, tileset, UI, FX, dan parallax).
  */
 @Immutable
@@ -174,6 +198,7 @@ data class WorldSpriteBundle(
     val hydraIntro: LoadedCharacterAtlas? = null,
     val leviathanIntro: LoadedCharacterAtlas? = null,
     val aspidocheloneIntro: LoadedCharacterAtlas? = null,
+    val bossVfx: LoadedBossVfxBundle? = null,
     val inventoryItems: LoadedInventoryItemsAtlas? = null,
     val animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap(),
     val chibiPetIcons: Map<FishSpecies, ImageBitmap> = emptyMap()
@@ -352,10 +377,49 @@ class SpriteAtlasLoader(
             hydraIntro = loadPropAtlasInternal(appContext, "hydra_intro"),
             leviathanIntro = loadPropAtlasInternal(appContext, "leviathan_intro"),
             aspidocheloneIntro = loadPropAtlasInternal(appContext, "aspidochelone_intro"),
+            bossVfx = loadBossVfxInternal(appContext),
             inventoryItems = loadInventoryItemsInternal(appContext),
             animatedFish = animatedFishMap,
             chibiPetIcons = chibiPetIconsMap
         )
+    }
+
+    private fun loadBossVfxInternal(context: Context): LoadedBossVfxBundle? {
+        val jsonPath = "fx/boss_vfx/boss_vfx.json"
+        if (!assetExists(context, jsonPath)) return null
+        return try {
+            val rawJson = context.assets.open(jsonPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONObject(rawJson)
+            val effectsObj = root.optJSONObject("effects") ?: return null
+            val options = BitmapFactory.Options().apply { inScaled = false }
+            val strips = LinkedHashMap<String, LoadedBossVfxStrip>()
+            val keys = effectsObj.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val obj = effectsObj.optJSONObject(id) ?: continue
+                val imgName = obj.optString("image", "")
+                if (imgName.isBlank()) continue
+                val bmp = decodeBitmapOrNull(context, "fx/boss_vfx/$imgName", options)?.asImageBitmap()
+                    ?: continue
+                val fw = obj.optInt("frameWidth", 64).coerceAtLeast(1)
+                val fh = obj.optInt("frameHeight", 64).coerceAtLeast(1)
+                val fc = obj.optInt("frameCount", 1).coerceAtLeast(1)
+                val fps = obj.optDouble("fps", 12.0).toFloat().coerceAtLeast(1f)
+                strips[id] = LoadedBossVfxStrip(
+                    sheet = bmp,
+                    frameWidth = fw,
+                    frameHeight = fh,
+                    frameCount = fc,
+                    fps = fps
+                )
+            }
+            if (strips.isEmpty()) null else LoadedBossVfxBundle(strips = strips)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.w(TAG, "Gagal memuat $jsonPath: ${ex.message}")
+            null
+        }
     }
 
     private fun loadFishAtlasInternal(context: Context, fishId: String): LoadedCharacterAtlas? {

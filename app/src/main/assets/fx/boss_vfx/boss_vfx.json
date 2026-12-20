@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "attribution": "Super Pixel Effects Gigapack - Will Tice / unTied Games",
+  "effects": {
+    "aspid_geyser": {
+      "image": "aspid_geyser.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 12,
+      "fps": 14.0
+    },
+    "aspid_sparkle": {
+      "image": "aspid_sparkle.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "umibozu_lightning": {
+      "image": "umibozu_lightning.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 12.0
+    },
+    "umibozu_vortex": {
+      "image": "umibozu_vortex.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 10,
+      "fps": 12.0
+    },
+    "umibozu_death_kanji": {
+      "image": "umibozu_death_kanji.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 17,
+      "fps": 12.0
+    },
+    "hydra_poison": {
+      "image": "hydra_poison.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 17,
+      "fps": 12.0
+    },
+    "hydra_splatter": {
+      "image": "hydra_splatter.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 8,
+      "fps": 14.0
+    },
+    "hydra_ring": {
+      "image": "hydra_ring.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 10,
+      "fps": 13.0
+    },
+    "leviathan_fire": {
+      "image": "leviathan_fire.png",
+      "frameWidth": 80,
+      "frameHeight": 128,
+      "frameCount": 5,
+      "fps": 11.0
+    },
+    "leviathan_explosion": {
+      "image": "leviathan_explosion.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 13,
+      "fps": 13.0
+    },
+    "leviathan_steam": {
+      "image": "leviathan_steam.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 15,
+      "fps": 11.0
+    },
+    "kraken_lightning": {
+      "image": "kraken_lightning.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 9,
+      "fps": 14.0
+    },
+    "kraken_orb": {
+      "image": "kraken_orb.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 10,
+      "fps": 13.0
+    },
+    "boss_water_impact": {
+      "image": "boss_water_impact.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 10,
+      "fps": 14.0
+    },
+    "boss_catch_burst": {
+      "image": "boss_catch_burst.png",
+      "frameWidth": 256,
+      "frameHeight": 144,
+      "frameCount": 9,
+      "fps": 14.0
+    }
+  }
+}
