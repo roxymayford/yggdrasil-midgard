@@ -235,6 +235,34 @@ fun GrowtopiaInventoryBar(
                         overflow = TextOverflow.Ellipsis
                     )
 
+                    if (inventoryState.isHoldingFishingRod) {
+                        val baitNow = inventoryState.activeBait
+                        val baitLabel = if (baitNow != null) {
+                            "Umpan:${inventoryState.baitCount(baitNow)}"
+                        } else {
+                            "Umpan:0"
+                        }
+                        Text(
+                            text = baitLabel,
+                            color = if (baitNow != null) Color(0xFF7BF08C) else Color(0xFFFF6A6A),
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            maxLines = 1
+                        )
+                    }
+
+                    if (inventoryState.coins > 0) {
+                        Text(
+                            text = "${inventoryState.coins}g",
+                            color = GrowtopiaGoldBorder,
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            maxLines = 1
+                        )
+                    }
+
                     if (isExpanded && heldFish != null) {
                         Text(
                             text = heldFish.dropRateLabel,

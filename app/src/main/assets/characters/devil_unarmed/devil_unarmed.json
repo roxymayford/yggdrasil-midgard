@@ -191,6 +191,86 @@
       ],
       "fps": 7.14,
       "loop": true
+    },
+    "fish_cast": {
+      "frames": [
+        51,
+        52,
+        53,
+        54
+      ],
+      "durationsMs": [
+        90,
+        95,
+        90,
+        110
+      ],
+      "fps": 10.4,
+      "loop": false
+    },
+    "fish_wait": {
+      "frames": [
+        55,
+        56,
+        57,
+        58
+      ],
+      "durationsMs": [
+        260,
+        260,
+        220,
+        260
+      ],
+      "fps": 4.0,
+      "loop": true
+    },
+    "fish_bite": {
+      "frames": [
+        59,
+        60,
+        61,
+        62
+      ],
+      "durationsMs": [
+        110,
+        110,
+        110,
+        110
+      ],
+      "fps": 9.1,
+      "loop": true
+    },
+    "fish_fight": {
+      "frames": [
+        63,
+        64,
+        65,
+        66
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.5,
+      "loop": true
+    },
+    "fish_catch": {
+      "frames": [
+        67,
+        68,
+        69,
+        70
+      ],
+      "durationsMs": [
+        140,
+        150,
+        150,
+        140
+      ],
+      "fps": 6.9,
+      "loop": true
     }
   },
   "wearables": []

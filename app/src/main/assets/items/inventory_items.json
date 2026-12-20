@@ -3,6 +3,16 @@
   "id": "inventory_items",
   "image": "items_sheet.png",
   "heldRodImage": "held_fishing_rod.png",
+  "heldRods": {
+    "fishing_rod": "held_fishing_rod.png",
+    "rod_steel": "held_rod_steel.png",
+    "rod_diamond": "held_rod_diamond.png",
+    "rod_zombie": "held_rod_zombie.png",
+    "rod_golden": "held_rod_golden.png",
+    "rod_heavenly": "held_rod_heavenly.png",
+    "rod_hell": "held_rod_hell.png",
+    "rod_yggdrasil": "held_rod_yggdrasil.png"
+  },
   "iconSize": 32,
   "columns": 4,
   "icons": {
@@ -18,6 +28,20 @@
     "fish_kraken": 9,
     "fish_mosasaurus": 10,
     "fish_megalodon": 11,
-    "fish_moby_dick": 12
+    "fish_moby_dick": 12,
+    "rod_steel": 13,
+    "rod_diamond": 14,
+    "rod_zombie": 15,
+    "rod_golden": 16,
+    "rod_heavenly": 17,
+    "rod_hell": 18,
+    "rod_yggdrasil": 19,
+    "gold_coin": 20,
+    "bait_normal": 21,
+    "bait_worm": 22,
+    "bait_shrimp": 23,
+    "bait_squid": 24,
+    "bait_blood": 25,
+    "bait_royal": 26
   }
 }

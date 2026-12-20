@@ -463,9 +463,11 @@ mod tests {
             ("characters/dog_bot", "dog_bot"),
             ("characters/dragon_bot", "dragon_bot"),
             ("characters/wild_dragon", "wild_dragon"),
+            ("characters/fisherman_npc", "fisherman_npc"),
             ("props/yggdrasil", "yggdrasil"),
             ("props/npc_nest", "npc_nest"),
             ("props/npc_dining", "npc_dining"),
+            ("props/bait_shop", "bait_shop"),
             ("props/celestial_sun", "celestial_sun"),
             ("props/celestial_moon", "celestial_moon"),
         ] {

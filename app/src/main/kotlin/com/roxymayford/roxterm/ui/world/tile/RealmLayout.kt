@@ -98,6 +98,8 @@ data class RealmWorld(
     val lakeWidthTiles: Int = RealmLayout.LAKE_WIDTH_TILES,
     val lakeDockX: Float = (lakeStartTileX + lakeWidthTiles) * RealmLayout.TILE_SIZE.toFloat() + 12f,
     val lakeDockY: Float = spawnY,
+    val baitShopX: Float = spawnX - RealmLayout.TILE_SIZE * 23f,
+    val baitShopY: Float = spawnY,
     val fishingRackX: Float = nestX - 88f,
     val fishingRackY: Float = nestY
 ) {
@@ -137,11 +139,11 @@ object RealmLayout {
 
     const val TILE_SIZE = 32
     const val EARTH_RADIUS_TILES = 23
-    const val EARTH_LEFT_EXTENSION_TILES = 14
+    const val EARTH_LEFT_EXTENSION_TILES = 19
     const val EARTH_LEFT_RADIUS_TILES = EARTH_RADIUS_TILES + EARTH_LEFT_EXTENSION_TILES
     const val EARTH_WIDTH_TILES = EARTH_LEFT_RADIUS_TILES + 1 + EARTH_RADIUS_TILES
     const val LAKE_WIDTH_TILES = 9
-    const val LAKE_OFFSET_FROM_CENTER_TILES = 32
+    const val LAKE_OFFSET_FROM_CENTER_TILES = 37
     const val EARTH_BASE_BOOTH_COUNT = 2
     const val BASE_HEIGHT_TILES = 24
     const val BASE_BOOTH_CAPACITY = 12
@@ -410,6 +412,7 @@ object RealmLayout {
         val erebusX = (centerTileX + 2) * TILE_SIZE + 16f
 
         val lakeDockX = (lakeStartTileX + LAKE_WIDTH_TILES) * TILE_SIZE.toFloat() + 12f
+        val baitShopX = (centerTileX - 23) * TILE_SIZE + 16f
         val fishingRackX = nestX - 88f
 
         return RealmWorld(
@@ -440,6 +443,8 @@ object RealmLayout {
             lakeWidthTiles = LAKE_WIDTH_TILES,
             lakeDockX = lakeDockX,
             lakeDockY = spawnY,
+            baitShopX = baitShopX,
+            baitShopY = spawnY,
             fishingRackX = fishingRackX,
             fishingRackY = spawnY
         )

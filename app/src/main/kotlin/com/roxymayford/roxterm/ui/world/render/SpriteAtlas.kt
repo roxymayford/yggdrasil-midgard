@@ -16,6 +16,7 @@ import com.roxymayford.roxterm.core.common.AppDispatchers
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.CharacterSkin
+import com.roxymayford.roxterm.domain.model.FishingRodTier
 import com.roxymayford.roxterm.domain.model.WorldSeason
 import java.io.IOException
 import kotlin.math.PI
@@ -88,12 +89,15 @@ data class LoadedInventoryItemsAtlas(
     val spec: InventoryItemsAtlasSpec,
     val itemsSheet: ImageBitmap,
     val heldRodBitmap: ImageBitmap?,
+    val heldRodBitmaps: Map<FishingRodTier, ImageBitmap> = emptyMap(),
     val sharkWorldBitmap: ImageBitmap? = null,
     val tunaWorldBitmap: ImageBitmap? = null,
     val megalodonWorldBitmap: ImageBitmap? = null,
     val mosasaurusWorldBitmap: ImageBitmap? = null,
     val mobyDickWorldBitmap: ImageBitmap? = null
 ) {
+    /** Mengembalikan sprite joran di tangan Devil sesuai [tier], fallback ke joran bambu default. */
+    fun heldRodBitmapFor(tier: FishingRodTier): ImageBitmap? = heldRodBitmaps[tier] ?: heldRodBitmap
     /** Mengembalikan koordinat potongan `srcOffset` untuk [itemId] di `items_sheet.png`, atau `null` bila tak ada. */
     fun iconSrcOffset(itemId: String): IntOffset? {
         val index = spec.icons[itemId] ?: return null
@@ -154,6 +158,8 @@ data class WorldSpriteBundle(
     val npcDining: LoadedCharacterAtlas? = null,
     val fishingRack: LoadedCharacterAtlas? = null,
     val lakeDock: LoadedCharacterAtlas? = null,
+    val baitShop: LoadedCharacterAtlas? = null,
+    val baitShopFrontSheet: ImageBitmap? = null,
     val krakenBoss: LoadedCharacterAtlas? = null,
     val inventoryItems: LoadedInventoryItemsAtlas? = null,
     val animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap()
@@ -169,6 +175,14 @@ data class WorldSpriteBundle(
     /** Mengembalikan atlas karakter Erebus penjaga brankas file Outbox & transfer. */
     val erebusAtlas: LoadedCharacterAtlas?
         get() = characters["erebus_npc"]
+
+    /** Mengembalikan atlas NPC Pak Nelayan penjaga Bait Shop tepi Danau Bumi. */
+    val fishermanAtlas: LoadedCharacterAtlas?
+        get() = characters["fisherman_npc"]
+
+    /** Mengembalikan atlas prop Bait Shop (`112×80`, animasi `open` dan `closed`). */
+    val baitShopAtlas: LoadedCharacterAtlas?
+        get() = baitShop
 
     /** Mengembalikan atlas Hearth Bot (bot penghangat musim dingin yang menyala saat snowstorm). */
     val hearthBotAtlas: LoadedCharacterAtlas?
@@ -245,6 +259,7 @@ class SpriteAtlasLoader(
         val dogBot = loadCharacterInternal(appContext, "dog_bot")
         val dragonBot = loadCharacterInternal(appContext, "dragon_bot")
         val wildDragon = loadCharacterInternal(appContext, "wild_dragon")
+        val fishermanNpc = loadCharacterInternal(appContext, "fisherman_npc")
 
         val characters = linkedMapOf(
             "devil" to devil,
@@ -264,7 +279,8 @@ class SpriteAtlasLoader(
             "cat_bot" to catBot,
             "dog_bot" to dogBot,
             "dragon_bot" to dragonBot,
-            "wild_dragon" to wildDragon
+            "wild_dragon" to wildDragon,
+            "fisherman_npc" to fishermanNpc
         )
 
         val icons = linkedMapOf<CharacterSkin, ImageBitmap>()
@@ -283,6 +299,9 @@ class SpriteAtlasLoader(
             loadFishAtlasInternal(appContext, fishId)?.let { animatedFishMap[fishId] = it }
         }
 
+        val baitShopOptions = BitmapFactory.Options().apply { inScaled = false }
+        val baitShopFront = decodeBitmapOrNull(appContext, "props/bait_shop/front_sheet.png", baitShopOptions)?.asImageBitmap()
+
         WorldSpriteBundle(
             characters = characters,
             tileset = loadTilesetInternal(appContext),
@@ -296,6 +315,8 @@ class SpriteAtlasLoader(
             npcDining = loadPropAtlasInternal(appContext, "npc_dining"),
             fishingRack = loadPropAtlasInternal(appContext, "fishing_rack"),
             lakeDock = loadPropAtlasInternal(appContext, "lake_dock"),
+            baitShop = loadPropAtlasInternal(appContext, "bait_shop"),
+            baitShopFrontSheet = baitShopFront,
             krakenBoss = loadPropAtlasInternal(appContext, "kraken_boss"),
             inventoryItems = loadInventoryItemsInternal(appContext),
             animatedFish = animatedFishMap
@@ -336,6 +357,16 @@ class SpriteAtlasLoader(
             val sheet = decodeBitmapOrNull(context, "items/${spec.image}", options)?.asImageBitmap()
                 ?: return null
             val rod = decodeBitmapOrNull(context, "items/${spec.heldRodImage}", options)?.asImageBitmap()
+            val heldRodBitmaps = LinkedHashMap<FishingRodTier, ImageBitmap>(FishingRodTier.entries.size)
+            if (rod != null) {
+                heldRodBitmaps[FishingRodTier.BAMBOO] = rod
+            }
+            for (tier in FishingRodTier.SHOP_RODS) {
+                val fileName = spec.heldRods[tier.itemId] ?: "held_${tier.itemId}.png"
+                decodeBitmapOrNull(context, "items/$fileName", options)?.asImageBitmap()?.let {
+                    heldRodBitmaps[tier] = it
+                }
+            }
             val sharkWorld = decodeBitmapOrNull(context, "items/shark_world.png", options)?.asImageBitmap()
             val tunaWorld = decodeBitmapOrNull(context, "items/tuna_world.png", options)?.asImageBitmap()
             val megalodonWorld = decodeBitmapOrNull(context, "items/megalodon_world.png", options)?.asImageBitmap()
@@ -345,6 +376,7 @@ class SpriteAtlasLoader(
                 spec = spec,
                 itemsSheet = sheet,
                 heldRodBitmap = rod,
+                heldRodBitmaps = heldRodBitmaps,
                 sharkWorldBitmap = sharkWorld,
                 tunaWorldBitmap = tunaWorld,
                 megalodonWorldBitmap = megalodonWorld,

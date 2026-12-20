@@ -233,6 +233,179 @@ def build_devil_unarmed() -> tuple[Image.Image, dict[str, Any]]:
             canvas = Image.alpha_composite(canvas, temp)
         frames.append(canvas)
 
+    def draw_devil_fishing_arm(
+        img: Image.Image,
+        sx: float,
+        sy: float,
+        hx: float,
+        hy: float,
+        is_front: bool,
+    ) -> None:
+        """Draws a crisp pixel-art tailored Devil suit arm + white cuff + clenched fist
+        reaching from shoulder (sx, sy) directly to rod grip point (hx, hy)."""
+        # Build on a tiny indexed buffer so exterior outline stays crisp 1px #120D18
+        buf: dict[tuple[int, int], str] = {}
+
+        def plot_disc(cx: float, cy: float, radius: float, key: str) -> None:
+            r_int = int(math.ceil(radius)) + 1
+            icx, icy = int(round(cx)), int(round(cy))
+            for dy_p in range(-r_int, r_int + 1):
+                for dx_p in range(-r_int, r_int + 1):
+                    if dx_p * dx_p + dy_p * dy_p <= radius * radius + 0.15:
+                        buf[(icx + dx_p, icy + dy_p)] = key
+
+        dx_a = hx - sx
+        dy_a = hy - sy
+        dist = max(1.0, math.hypot(dx_a, dy_a))
+        # Subtle natural elbow bend slightly downward/outward
+        mx = (sx + hx) * 0.5 + (0.0 if is_front else -1.5)
+        my = (sy + hy) * 0.5 + 2.8
+
+        steps = max(12, int(dist * 2.2))
+        sleeve_dark = "n" if not is_front else "u"
+        sleeve_hi = "u" if not is_front else "g"
+        for i in range(steps + 1):
+            t = i / steps
+            # Quadratic bezier from shoulder -> elbow -> wrist
+            inv = 1.0 - t
+            px_f = inv * inv * sx + 2.0 * inv * t * mx + t * t * hx
+            py_f = inv * inv * sy + 2.0 * inv * t * my + t * t * hy
+            if t < 0.72:
+                plot_disc(px_f, py_f, 2.25, sleeve_dark)
+                plot_disc(px_f - 0.6, py_f - 0.7, 1.25, sleeve_hi)
+            elif t < 0.84:
+                # Crisp white shirt cuff just before fist
+                plot_disc(px_f, py_f, 1.8, "c")
+                plot_disc(px_f - 0.4, py_f - 0.5, 1.0, "w")
+            else:
+                # Clenched tan fist wrapping directly onto rod handle!
+                plot_disc(px_f, py_f, 2.35, "3")
+                plot_disc(px_f - 0.5, py_f - 0.6, 1.55, "4")
+                buf[(int(round(px_f - 0.7)), int(round(py_f - 0.8)))] = "5"
+                buf[(int(round(px_f + 1.1)), int(round(py_f + 1.1)))] = "2"
+
+        # Add clean 1px dark outline around arm+fist
+        outline_pts: list[tuple[int, int]] = []
+        for (bx, by) in list(buf.keys()):
+            for nx, ny in ((bx - 1, by), (bx + 1, by), (bx, by - 1), (bx, by + 1)):
+                if (nx, ny) not in buf:
+                    outline_pts.append((nx, ny))
+        for pt in outline_pts:
+            buf[pt] = "k"
+
+        temp = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        tpx = temp.load()
+        for (bx, by), key in buf.items():
+            if 0 <= bx < width and 0 <= by < height:
+                tpx[bx, by] = PALETTE_RGBA[key]
+        img.alpha_composite(temp)
+
+    def compose_fishing_frame(
+        dx: int,
+        dy: int,
+        wing_pose: str,
+        tail_part: str,
+        leg_pose: str,
+        grip_x: int,
+        grip_y: int,
+        two_handed: bool,
+        head_part: str,
+        hair_part: str,
+        extra_fx: list[tuple[str, int, int, int]] | None = None,
+    ) -> Image.Image:
+        # Base layers BEFORE front arm (back arm goes between torso & head or over torso reaching to rod butt)
+        back_layers: list[tuple[str, int, int, int]] = [
+            (f"wing_demon_davinci_{wing_pose}", 61 + dx, 43 + dy, -30),
+            (f"wing_angel_davinci_{wing_pose}", 6 + dx, 43 + dy, -20),
+            (tail_part, 38 + dx, 99 + dy, -15),
+            (f"leg_back_{leg_pose}", 51 + (dx // 2), 102 + min(0, dy), -1),
+            (f"leg_front_{leg_pose}", 51 + (dx // 2), 102 + min(0, dy), 1),
+            ("torso_idle0", 56 + dx, 85 + dy, 5),
+            (head_part, 50 + dx, 67 + dy, 10),
+            (hair_part, 47 + dx, 52 + dy, 15),
+            ("horns_idle0", 43 + dx, 42 + dy, 18),
+            ("crown_idle0", 57 + dx, 51 + dy, 20),
+        ]
+        if extra_fx:
+            back_layers.extend(extra_fx)
+        canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        for part_name, ox, oy, _ in sorted(back_layers, key=lambda item: (item[3], item[0])):
+            if part_name not in parts:
+                continue
+            temp = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+            temp.paste(parts[part_name], (ox, oy))
+            canvas = Image.alpha_composite(canvas, temp)
+
+        # Back arm (left shoulder at 58+dx, 88+dy): reaches across chest to grip rod butt!
+        if two_handed:
+            draw_devil_fishing_arm(
+                canvas,
+                sx=58 + dx,
+                sy=88 + dy,
+                hx=grip_x - 3,
+                hy=grip_y + 2,
+                is_front=False,
+            )
+        else:
+            # Victory catch frame: back arm pumps up cheerfully!
+            draw_devil_fishing_arm(
+                canvas,
+                sx=58 + dx,
+                sy=88 + dy,
+                hx=50 + dx,
+                hy=78 + dy,
+                is_front=False,
+            )
+
+        # Front arm (right shoulder at 72+dx, 88+dy): reaches directly onto main rod handle grip!
+        draw_devil_fishing_arm(
+            canvas,
+            sx=72 + dx,
+            sy=88 + dy,
+            hx=grip_x,
+            hy=grip_y,
+            is_front=True,
+        )
+        return canvas
+
+    # --- Append 20 Dynamic Living Fishing Animation Frames (frames 51..70) ---
+    # Every frame stores exact (grip_x, grip_y) & rod_angle_deg matching CharacterRenderer.kt 1:1!
+    # Format: (dx, dy, wing, tail, leg, grip_x, grip_y, two_handed, head, hair, fx, rod_angle_deg)
+    fishing_specs = [
+        # 1) fish_cast [51..54]: windup back behind horns -> peak -> explosive forward whip -> settle!
+        (-1, 1, "default", "tail_idle0", "crouch", 70, 86, True, "head_idle0", "hair_idle0", [], -38),
+        (-2, 1, "open_wide", "tail_up", "crouch", 66, 81, True, "head_angry", "hair_wind", [("fx_angel_sparkle_0", 13, 46, 36)], -68),
+        (2, 0, "flap_mid", "tail_down", "slash", 81, 89, True, "head_idle0", "hair_wind", [("dust_land_0", 42, 108, 34)], 24),
+        (1, 0, "flap_low", "tail_idle0", "slash", 79, 93, True, "head_idle0", "hair_idle0", [("dust_land_1", 40, 108, 34)], 8),
+        # 2) fish_wait [55..58]: relaxed two-handed lakeside stance, gentle breathe & blink!
+        (0, 0, "default", "tail_idle0", "idle0", 78, 94, True, "head_idle0", "hair_idle0", [("fx_angel_sparkle_0", 15, 47, 36)], 0),
+        (0, 1, "flap_low", "tail_down", "idle0", 78, 95, True, "head_idle0", "hair_idle0", [("fx_angel_sparkle_1", 15, 48, 36)], 2),
+        (0, 1, "default", "tail_idle0", "idle0", 78, 95, True, "head_blink", "hair_idle0", [("fx_angel_sparkle_2", 15, 48, 36)], 2),
+        (0, 0, "default", "tail_up", "idle0", 78, 94, True, "head_idle0", "hair_idle0", [("fx_angel_sparkle_0", 15, 47, 36)], -1),
+        # 3) fish_bite [59..62]: sudden electric strike yank!
+        (-1, -1, "open_wide", "tail_up", "crouch", 76, 89, True, "head_shocked", "hair_wind", [("fx_shock_0", 45, 32, 40)], -18),
+        (-2, 0, "flap_mid", "tail_up", "crouch", 74, 87, True, "head_shocked", "hair_wind", [("fx_shock_1", 45, 31, 40)], -26),
+        (-1, -1, "open_wide", "tail_up", "crouch", 76, 89, True, "head_shocked", "hair_wind", [("fx_shock_0", 45, 32, 40)], -16),
+        (0, 0, "flap_low", "tail_up", "crouch", 77, 91, True, "head_shocked", "hair_wind", [("fx_shock_1", 45, 32, 40)], -10),
+        # 4) fish_fight [63..66]: full-body two-handed tug-of-war leaning hard back + bracing dust!
+        (-2, 1, "open_wide", "tail_up", "slash", 74, 93, True, "head_angry", "hair_wind", [("dust_land_0", 44, 108, 34), ("fx_anger_0", 50, 32, 40)], -18),
+        (-4, 2, "flap_mid", "tail_up", "crouch", 70, 91, True, "head_angry", "hair_wind", [("dust_land_1", 42, 108, 34), ("fx_anger_1", 48, 32, 40)], -34),
+        (-1, 0, "open_wide", "tail_down", "slash", 77, 95, True, "head_angry", "hair_wind", [("dust_land_0", 46, 108, 34)], 6),
+        (-3, 1, "flap_mid", "tail_up", "crouch", 71, 91, True, "head_angry", "hair_wind", [("dust_land_1", 43, 108, 34), ("fx_anger_0", 49, 32, 40)], -30),
+        # 5) fish_catch [67..70]: triumphant victory hop raising rod high!
+        (0, 0, "default", "tail_up", "crouch", 78, 91, False, "head_happy", "hair_idle0", [("fx_happy_heart_0", 47, 34, 40)], -12),
+        (0, -4, "open_wide", "tail_up", "jump", 79, 82, False, "head_happy", "hair_wind", [("fx_angel_sparkle_jump_0", 4, 38, 36), ("fx_happy_heart_1", 47, 30, 40)], -28),
+        (0, -2, "flap_mid", "tail_up", "jump", 79, 84, False, "head_happy", "hair_wind", [("fx_angel_sparkle_jump_1", 4, 40, 36), ("fx_happy_heart_0", 47, 32, 40)], -24),
+        (0, 0, "flap_low", "tail_idle0", "idle0", 78, 92, False, "head_happy", "hair_idle0", [("fx_angel_sparkle_0", 15, 47, 36)], -8),
+    ]
+    fishing_frames: list[tuple[Image.Image, int, int, int]] = []
+    for spec in fishing_specs:
+        *body_args, rod_ang = spec
+        grip_x, grip_y = spec[5], spec[6]
+        f_im = compose_fishing_frame(*body_args)
+        frames.append(f_im)
+        fishing_frames.append((f_im, grip_x, grip_y, rod_ang))
+
     sheet = pack_sheet(frames, columns)
     validate_image(sheet, "devil_unarmed", max_colors=48)
 
@@ -241,6 +414,38 @@ def build_devil_unarmed() -> tuple[Image.Image, dict[str, Any]]:
     unarmed_manifest["id"] = "devil_unarmed"
     unarmed_manifest["image"] = "body_sheet.png"
     unarmed_manifest.pop("compositeImage", None)
+    unarmed_anims = dict(unarmed_manifest["animations"])
+    unarmed_anims["fish_cast"] = {
+        "frames": [51, 52, 53, 54],
+        "durationsMs": [90, 95, 90, 110],
+        "fps": 10.4,
+        "loop": False,
+    }
+    unarmed_anims["fish_wait"] = {
+        "frames": [55, 56, 57, 58],
+        "durationsMs": [260, 260, 220, 260],
+        "fps": 4.0,
+        "loop": True,
+    }
+    unarmed_anims["fish_bite"] = {
+        "frames": [59, 60, 61, 62],
+        "durationsMs": [110, 110, 110, 110],
+        "fps": 9.1,
+        "loop": True,
+    }
+    unarmed_anims["fish_fight"] = {
+        "frames": [63, 64, 65, 66],
+        "durationsMs": [105, 105, 105, 105],
+        "fps": 9.5,
+        "loop": True,
+    }
+    unarmed_anims["fish_catch"] = {
+        "frames": [67, 68, 69, 70],
+        "durationsMs": [140, 150, 150, 140],
+        "fps": 6.9,
+        "loop": True,
+    }
+    unarmed_manifest["animations"] = unarmed_anims
 
     out_dir = CHARS_DIR / "devil_unarmed"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -250,7 +455,7 @@ def build_devil_unarmed() -> tuple[Image.Image, dict[str, Any]]:
         json.dumps(unarmed_manifest, indent=2) + "\n",
         encoding="utf-8",
     )
-    return frames[0], unarmed_manifest
+    return frames[0], unarmed_manifest, fishing_frames
 
 
 # ============================================================================
@@ -795,11 +1000,408 @@ def draw_held_fishing_rod(palette: dict[str, Rgba]) -> Image.Image:
     return canvas_to_image(c, palette)
 
 
-def build_inventory_items(palette: dict[str, Rgba]) -> tuple[Image.Image, Image.Image]:
+# ============================================================================
+# 4B. 7 SPECIAL FISHING RODS (32x32 ICONS + 48x48 HELD SPRITES) + GOLD COIN
+# ============================================================================
+
+ROD_STYLES: list[dict[str, Any]] = [
+    {
+        "id": "rod_steel",
+        "label": "Steel Rod (+100%)",
+        "grip_dark": "n",
+        "grip_mid": "u",
+        "shaft_dark": "g",
+        "shaft_light": "l",
+        "shaft_tip": "w",
+        "reel_outer": "g",
+        "reel_inner": "l",
+        "reel_core": "x",
+        "ring": "l",
+        "bobber_top": "Z",
+        "bobber_bot": "w",
+        "ornament": "steel",
+    },
+    {
+        "id": "rod_diamond",
+        "label": "Diamond Rod (+120%)",
+        "grip_dark": "z",
+        "grip_mid": "Z",
+        "shaft_dark": "Z",
+        "shaft_light": "X",
+        "shaft_tip": "q",
+        "reel_outer": "z",
+        "reel_inner": "X",
+        "reel_core": "w",
+        "ring": "q",
+        "bobber_top": "X",
+        "bobber_bot": "w",
+        "ornament": "diamond",
+    },
+    {
+        "id": "rod_zombie",
+        "label": "Zombie Rod (+135%)",
+        "grip_dark": "b",
+        "grip_mid": "h",
+        "shaft_dark": "f",
+        "shaft_light": "F",
+        "shaft_tip": "G",
+        "reel_outer": "f",
+        "reel_inner": "G",
+        "reel_core": "j",
+        "ring": "i",
+        "bobber_top": "G",
+        "bobber_bot": "i",
+        "ornament": "zombie",
+    },
+    {
+        "id": "rod_golden",
+        "label": "Golden Rod (+150%)",
+        "grip_dark": "r",
+        "grip_mid": "R",
+        "shaft_dark": "o",
+        "shaft_light": "y",
+        "shaft_tip": "Y",
+        "reel_outer": "o",
+        "reel_inner": "y",
+        "reel_core": "e",
+        "ring": "Y",
+        "bobber_top": "y",
+        "bobber_bot": "e",
+        "ornament": "golden",
+    },
+    {
+        "id": "rod_heavenly",
+        "label": "Heavenly Rod (+170%)",
+        "grip_dark": "z",
+        "grip_mid": "x",
+        "shaft_dark": "l",
+        "shaft_light": "w",
+        "shaft_tip": "Y",
+        "reel_outer": "y",
+        "reel_inner": "Y",
+        "reel_core": "q",
+        "ring": "Y",
+        "bobber_top": "q",
+        "bobber_bot": "Y",
+        "ornament": "heavenly",
+    },
+    {
+        "id": "rod_hell",
+        "label": "Hell Rod (+185%)",
+        "grip_dark": "n",
+        "grip_mid": "r",
+        "shaft_dark": "r",
+        "shaft_light": "e",
+        "shaft_tip": "o",
+        "reel_outer": "n",
+        "reel_inner": "e",
+        "reel_core": "Y",
+        "ring": "o",
+        "bobber_top": "e",
+        "bobber_bot": "y",
+        "ornament": "hell",
+    },
+    {
+        "id": "rod_yggdrasil",
+        "label": "Yggdrasil Rod (+200%)",
+        "grip_dark": "h",
+        "grip_mid": "d",
+        "shaft_dark": "f",
+        "shaft_light": "G",
+        "shaft_tip": "Y",
+        "reel_outer": "y",
+        "reel_inner": "G",
+        "reel_core": "q",
+        "ring": "Y",
+        "bobber_top": "G",
+        "bobber_bot": "Y",
+        "ornament": "yggdrasil",
+    },
+]
+
+
+def draw_icon_special_rod(palette: dict[str, Rgba], style: dict[str, Any]) -> Image.Image:
+    """Draws a distinctive 32x32 Growtopia-style pixel icon for each of the 7 shop fishing rods."""
+    c = create_canvas(32, 32)
+    orn = style["ornament"]
+
+    # Diagonal rod shaft from bottom-left (5, 26) to top-right (25, 5)
+    draw_line(c, 5, 26, 25, 5, style["shaft_dark"], thickness=2)
+    draw_line(c, 6, 25, 25, 5, style["shaft_light"], thickness=1)
+    # Grip wrap at handle (5..10, 21..26)
+    draw_line(c, 4, 27, 10, 21, style["grip_dark"], thickness=3)
+    draw_line(c, 5, 26, 10, 21, style["grip_mid"], thickness=1)
+    # Reel housing beside handle
+    fill_rect(c, 10, 19, 14, 23, style["reel_outer"])
+    fill_rect(c, 11, 20, 13, 22, style["reel_inner"])
+    set_px(c, 12, 21, style["reel_core"])
+
+    # Line + themed bobber dangling from rod tip (25, 5)
+    draw_line(c, 25, 6, 25, 16, "l", thickness=1)
+    fill_rect(c, 23, 16, 27, 18, style["bobber_top"])
+    fill_rect(c, 23, 19, 27, 20, style["bobber_bot"])
+    set_px(c, 25, 21, "l")
+
+    # Signature visual ornament per rod so every single one has an unmistakable 1x silhouette!
+    if orn == "steel":
+        # Reinforced metallic eyelet rings & silver shine
+        for rx, ry in ((14, 16), (19, 11)):
+            set_px(c, rx, ry, "w")
+            set_px(c, rx + 1, ry + 1, "g")
+    elif orn == "diamond":
+        # Faceted diamond crystal tip & twin sparkles
+        fill_rect(c, 23, 4, 27, 7, "X")
+        set_px(c, 25, 3, "q")
+        set_px(c, 25, 5, "w")
+    elif orn == "zombie":
+        # Gnarled bone nubs + toxic green skull glow
+        set_px(c, 15, 13, "i")
+        set_px(c, 16, 13, "I")
+        set_px(c, 20, 8, "i")
+        set_px(c, 12, 24, "G")
+        set_px(c, 25, 4, "j")
+    elif orn == "golden":
+        # Crown guard at reel & gleaming gold tip
+        fill_rect(c, 9, 17, 14, 18, "Y")
+        set_px(c, 10, 16, "Y")
+        set_px(c, 13, 16, "Y")
+        set_px(c, 25, 4, "w")
+    elif orn == "heavenly":
+        # Mini angel feather wing at the reel + golden halo tip!
+        fill_rect(c, 6, 16, 10, 18, "w")
+        fill_rect(c, 5, 15, 8, 16, "q")
+        set_px(c, 7, 19, "l")
+        fill_rect(c, 23, 4, 27, 4, "Y")
+        set_px(c, 25, 3, "w")
+    elif orn == "hell":
+        # Curved crimson demon horns at the reel + flame tip!
+        set_px(c, 9, 18, "e")
+        set_px(c, 8, 17, "R")
+        set_px(c, 14, 18, "e")
+        set_px(c, 15, 17, "R")
+        fill_rect(c, 24, 3, 26, 5, "o")
+        set_px(c, 25, 2, "Y")
+    elif orn == "yggdrasil":
+        # Living World-Tree golden wood + emerald leaves & cyan rune orb at tip!
+        draw_line(c, 11, 20, 22, 9, "D", thickness=1)
+        set_px(c, 13, 15, "G")
+        set_px(c, 14, 14, "j")
+        set_px(c, 18, 10, "G")
+        set_px(c, 19, 9, "j")
+        fill_rect(c, 23, 4, 27, 7, "G")
+        fill_rect(c, 24, 5, 26, 6, "q")
+        set_px(c, 25, 5, "w")
+
+    apply_outline(c, "k")
+    if orn in ("diamond", "golden", "heavenly", "yggdrasil"):
+        draw_sparkle(c, 8, 8, "w" if orn == "diamond" else "Y", cross=True)
+    elif orn == "hell":
+        draw_sparkle(c, 9, 8, "o", cross=False)
+        draw_sparkle(c, 27, 8, "Y", cross=False)
+    elif orn == "zombie":
+        draw_sparkle(c, 9, 10, "G", cross=False)
+    return canvas_to_image(c, palette)
+
+
+def draw_held_special_rod(palette: dict[str, Rgba], style: dict[str, Any]) -> Image.Image:
+    """48x48 held fishing rod matching each shop rod tier (handle at (8, 38), tip at (44, 6))."""
+    c = create_canvas(48, 48)
+    orn = style["ornament"]
+
+    # Handle grip
+    draw_line(c, 7, 39, 14, 33, style["grip_dark"], thickness=3)
+    draw_line(c, 8, 38, 13, 33, style["grip_mid"], thickness=1)
+
+    # Reel housing
+    fill_rect(c, 13, 33, 18, 37, style["reel_outer"])
+    fill_rect(c, 14, 34, 17, 36, style["reel_inner"])
+    set_px(c, 15, 35, style["reel_core"])
+
+    # Tapered rod shaft curving gracefully up-right
+    pts = [(13, 33), (20, 26), (27, 19), (34, 13), (40, 8), (44, 6)]
+    for i in range(len(pts) - 1):
+        x0, y0 = pts[i]
+        x1, y1 = pts[i + 1]
+        thick = 2 if i < 3 else 1
+        draw_line(c, x0, y0, x1, y1, style["shaft_dark"], thickness=thick)
+        draw_line(c, x0, y0, x1, y1, style["shaft_light"], thickness=1)
+
+    # Guide rings
+    for rx, ry in ((22, 24), (31, 16), (39, 9)):
+        set_px(c, rx, ry + 1, style["ring"])
+
+    # Tier ornaments visible while Devil holds & swings the rod!
+    if orn == "diamond":
+        fill_rect(c, 42, 4, 45, 7, "X")
+        set_px(c, 44, 5, "w")
+    elif orn == "zombie":
+        set_px(c, 24, 21, "i")
+        set_px(c, 33, 13, "G")
+        fill_rect(c, 42, 5, 45, 7, "G")
+        set_px(c, 44, 5, "j")
+    elif orn == "golden":
+        fill_rect(c, 12, 31, 17, 32, "Y")
+        set_px(c, 44, 5, "w")
+    elif orn == "heavenly":
+        fill_rect(c, 9, 29, 14, 31, "w")
+        fill_rect(c, 8, 28, 12, 29, "q")
+        fill_rect(c, 42, 4, 45, 6, "Y")
+        set_px(c, 44, 5, "w")
+    elif orn == "hell":
+        draw_line(c, 12, 32, 9, 28, "e", 1)
+        draw_line(c, 18, 33, 21, 30, "e", 1)
+        fill_rect(c, 42, 4, 45, 7, "o")
+        set_px(c, 44, 4, "Y")
+    elif orn == "yggdrasil":
+        # Living golden vine + emerald leaves along shaft + radiant World-Tree crystal tip!
+        for lx, ly in ((18, 27), (26, 19), (34, 12)):
+            set_px(c, lx - 1, ly - 1, "G")
+            set_px(c, lx, ly - 2, "j")
+        fill_rect(c, 12, 31, 16, 32, "y")
+        fill_rect(c, 42, 4, 45, 7, "G")
+        set_px(c, 43, 5, "q")
+        set_px(c, 44, 5, "w")
+    else:
+        set_px(c, 44, 6, style["shaft_tip"])
+
+    apply_outline(c, "k")
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_bait_normal(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 Normal Bait (classic curved terracotta earthworm on small hook)."""
+    c = create_canvas(32, 32)
+    pts = [(7, 22), (10, 17), (14, 15), (18, 17), (21, 13), (24, 10)]
+    for i in range(len(pts) - 1):
+        draw_line(c, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], "s", thickness=3)
+        draw_line(c, pts[i][0], pts[i][1] - 1, pts[i + 1][0], pts[i + 1][1] - 1, "S", thickness=2)
+    for hx, hy in ((10, 16), (14, 14), (21, 12)):
+        set_px(c, hx, hy, "H")
+    apply_outline(c, "k")
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_bait_worm(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 Golden Worm Bait (+100% rate): gleaming golden-amber coiled worm."""
+    c = create_canvas(32, 32)
+    pts = [(6, 22), (10, 16), (15, 13), (19, 17), (23, 12), (25, 9)]
+    for i in range(len(pts) - 1):
+        draw_line(c, pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], "o", thickness=3)
+        draw_line(c, pts[i][0], pts[i][1] - 1, pts[i + 1][0], pts[i + 1][1] - 1, "y", thickness=2)
+    for hx, hy in ((10, 15), (15, 12), (23, 11)):
+        set_px(c, hx, hy, "Y")
+        set_px(c, hx + 1, hy, "w")
+    apply_outline(c, "k")
+    draw_sparkle(c, 7, 8, "Y", cross=True)
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_bait_shrimp(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 Glowing Shrimp Bait (+108% rate): bioluminescent cyan-blue shrimp."""
+    c = create_canvas(32, 32)
+    # Curved shrimp body & tail fan
+    fill_ellipse(c, 16, 15, 7.5, 5.0, "z")
+    fill_ellipse(c, 15, 14, 6.2, 4.0, "Z")
+    fill_ellipse(c, 14, 13, 4.5, 2.8, "X")
+    # Tail fan curled bottom-left
+    fill_rect(c, 7, 19, 12, 23, "Z")
+    fill_rect(c, 8, 20, 11, 22, "q")
+    # Glowing eye & whiskers
+    set_px(c, 21, 13, "k")
+    set_px(c, 20, 12, "w")
+    draw_line(c, 22, 14, 27, 10, "q", 1)
+    draw_line(c, 22, 16, 27, 18, "X", 1)
+    # Tiny glowing legs
+    for lx in (13, 16, 19):
+        set_px(c, lx, 19, "q")
+    apply_outline(c, "k")
+    draw_sparkle(c, 8, 8, "q", cross=True)
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_bait_squid(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 Deep Squid Bait (+115% rate): violet-amethyst deep-sea squid lure."""
+    c = create_canvas(32, 32)
+    # Pointed mantle top-right -> tentacles bottom-left
+    fill_ellipse(c, 18, 12, 5.5, 7.2, "a")
+    fill_ellipse(c, 17, 11, 4.0, 5.6, "v")
+    fill_rect(c, 15, 6, 21, 9, "v")
+    set_px(c, 18, 5, "w")
+    # Luminous eyes
+    set_px(c, 15, 15, "Y")
+    set_px(c, 20, 15, "Y")
+    # 4 trailing tentacles
+    draw_line(c, 14, 18, 8, 25, "C", 2)
+    draw_line(c, 16, 19, 12, 26, "a", 2)
+    draw_line(c, 19, 19, 18, 26, "v", 2)
+    draw_line(c, 21, 18, 24, 25, "a", 2)
+    apply_outline(c, "k")
+    draw_sparkle(c, 7, 9, "v", cross=False)
+    draw_sparkle(c, 26, 8, "Y", cross=False)
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_bait_blood(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 Abyssal Meat Bait (+122% rate): crimson sea-beast chum chunk with bone core."""
+    c = create_canvas(32, 32)
+    fill_ellipse(c, 16, 16, 9.5, 7.5, "r")
+    fill_ellipse(c, 15.5, 15.5, 8.0, 6.2, "R")
+    fill_ellipse(c, 14.5, 14.2, 6.2, 4.6, "e")
+    # Marbled fat & central white bone ring
+    fill_ellipse(c, 14, 15, 2.8, 2.2, "I")
+    fill_ellipse(c, 14, 15, 1.4, 1.1, "w")
+    set_px(c, 19, 13, "o")
+    set_px(c, 20, 16, "I")
+    # Crimson droplets
+    set_px(c, 24, 23, "e")
+    set_px(c, 9, 24, "R")
+    apply_outline(c, "k")
+    draw_sparkle(c, 25, 7, "o", cross=True)
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_bait_royal(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 Leviathan Rune Bait (+130% MAX rate): emerald-gold World Tree rune orb lure."""
+    c = create_canvas(32, 32)
+    # Golden ornate rune frame
+    fill_ellipse(c, 16, 16, 10.0, 10.0, "o")
+    fill_ellipse(c, 16, 16, 8.8, 8.8, "y")
+    # Glowing emerald-cyan core
+    fill_ellipse(c, 16, 16, 6.6, 6.6, "t")
+    fill_ellipse(c, 15.5, 15.5, 5.4, 5.4, "G")
+    fill_ellipse(c, 15, 15, 3.4, 3.4, "q")
+    set_px(c, 14, 14, "w")
+    # Top golden ring eyelet & bottom royal fins
+    fill_rect(c, 14, 4, 18, 6, "Y")
+    fill_rect(c, 13, 25, 19, 27, "Y")
+    apply_outline(c, "k")
+    draw_sparkle(c, 6, 7, "Y", cross=True)
+    draw_sparkle(c, 26, 24, "G", cross=False)
+    return canvas_to_image(c, palette)
+
+
+def draw_icon_gold_coin(palette: dict[str, Rgba]) -> Image.Image:
+    """32x32 gleaming pixel gold coin icon for Bait Shop & Inventory coin counter."""
+    c = create_canvas(32, 32)
+    fill_ellipse(c, 16, 16, 10.5, 10.5, "o")
+    fill_ellipse(c, 15.5, 15.5, 9.2, 9.2, "y")
+    fill_ellipse(c, 14.5, 14.2, 7.2, 7.2, "Y")
+    # Inner coin rim & embossed gold star/fish mark
+    fill_ellipse(c, 16, 16, 6.2, 6.2, "y")
+    fill_rect(c, 14, 12, 17, 20, "o")
+    fill_rect(c, 14, 12, 16, 19, "Y")
+    set_px(c, 12, 11, "w")
+    set_px(c, 13, 10, "w")
+    apply_outline(c, "k")
+    draw_sparkle(c, 6, 7, "Y", cross=True)
+    return canvas_to_image(c, palette)
+
+
+def build_inventory_items(palette: dict[str, Rgba]) -> tuple[Image.Image, Image.Image, dict[str, Image.Image]]:
     item_specs: list[tuple[str, Image.Image]] = [
         ("default_swords", draw_icon_default_swords(palette)),
         ("fishing_rod", draw_icon_fishing_rod(palette)),
-        # 8 spesies ikan pixel-art
+        # 11 spesies ikan & monster laut pixel-art (indeks 2..12 tetap sama!)
         (
             "fish_minnow",
             draw_fish_common(
@@ -894,9 +1496,28 @@ def build_inventory_items(palette: dict[str, Rgba]) -> tuple[Image.Image, Image.
         ("fish_moby_dick", draw_fish_moby_dick(palette)),
     ]
 
+    # Append 7 shop fishing rods (indices 13..19) + gold_coin (index 20)
+    held_rods_map: dict[str, Image.Image] = {}
+    held_rods_files: dict[str, str] = {"fishing_rod": "held_fishing_rod.png"}
+    for style in ROD_STYLES:
+        rid = style["id"]
+        item_specs.append((rid, draw_icon_special_rod(palette, style)))
+        held_im = draw_held_special_rod(palette, style)
+        validate_image(held_im, f"held_{rid}", max_colors=32)
+        held_rods_map[rid] = held_im
+        held_rods_files[rid] = f"held_{rid}.png"
+
+    item_specs.append(("gold_coin", draw_icon_gold_coin(palette)))
+    item_specs.append(("bait_normal", draw_icon_bait_normal(palette)))
+    item_specs.append(("bait_worm", draw_icon_bait_worm(palette)))
+    item_specs.append(("bait_shrimp", draw_icon_bait_shrimp(palette)))
+    item_specs.append(("bait_squid", draw_icon_bait_squid(palette)))
+    item_specs.append(("bait_blood", draw_icon_bait_blood(palette)))
+    item_specs.append(("bait_royal", draw_icon_bait_royal(palette)))
+
     frames = [im for _, im in item_specs]
     sheet = pack_sheet(frames, columns=4)
-    validate_image(sheet, "inventory_items_sheet", max_colors=36)
+    validate_image(sheet, "inventory_items_sheet", max_colors=42)
 
     held_rod = draw_held_fishing_rod(palette)
     validate_image(held_rod, "held_fishing_rod", max_colors=32)
@@ -904,6 +1525,8 @@ def build_inventory_items(palette: dict[str, Rgba]) -> tuple[Image.Image, Image.
     ITEMS_DIR.mkdir(parents=True, exist_ok=True)
     sheet.save(ITEMS_DIR / "items_sheet.png", format="PNG")
     held_rod.save(ITEMS_DIR / "held_fishing_rod.png", format="PNG")
+    for rid, held_im in held_rods_map.items():
+        held_im.save(ITEMS_DIR / f"held_{rid}.png", format="PNG")
 
     icons_map = {item_id: idx for idx, (item_id, _) in enumerate(item_specs)}
     manifest = {
@@ -911,58 +1534,176 @@ def build_inventory_items(palette: dict[str, Rgba]) -> tuple[Image.Image, Image.
         "id": "inventory_items",
         "image": "items_sheet.png",
         "heldRodImage": "held_fishing_rod.png",
+        "heldRods": held_rods_files,
         "iconSize": 32,
         "columns": 4,
         "icons": icons_map,
     }
     (ITEMS_DIR / "inventory_items.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    return sheet, held_rod
+    return sheet, held_rod, held_rods_map
 
 
-def build_preview_board(
-    devil_unarmed_icon: Image.Image,
-    rack_sheet: Image.Image,
-    dock_sheet: Image.Image,
+def build_rods_and_devil_fishing_showcases(
+    palette: dict[str, Rgba],
     items_sheet: Image.Image,
-    held_rod: Image.Image,
-) -> Path:
+    held_rods_map: dict[str, Image.Image],
+    fishing_frames: list[tuple[Image.Image, int, int, int]],
+) -> None:
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    board = Image.new("RGBA", (620, 500), (26, 20, 38, 255))
-    draw = ImageDraw.Draw(board)
 
-    # Checker helper
-    def paste_scaled(im: Image.Image, x: int, y: int, scale: int, label: str) -> None:
-        sw, sh = im.width * scale, im.height * scale
-        bg = Image.new("RGBA", (sw, sh), (40, 33, 56, 255))
-        bpx = bg.load()
-        for py in range(sh):
-            for px_i in range(sw):
-                if ((px_i // 8) + (py // 8)) % 2 == 0:
-                    bpx[px_i, py] = (52, 44, 72, 255)
-        scaled = im.resize((sw, sh), Image.Resampling.NEAREST)
-        bg.alpha_composite(scaled)
-        board.alpha_composite(bg, (x, y + 14))
-        draw.text((x, y), label, fill=(247, 248, 252, 255))
+    # Exact handle-pivot compositing helper matching CharacterRenderer.drawHeldItemForDevil 1:1!
+    def composite_devil_gripping_rod(
+        devil_frame: Image.Image,
+        rod_im: Image.Image,
+        grip_x: int,
+        grip_y: int,
+        angle_deg: float,
+    ) -> Image.Image:
+        comp = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        comp.alpha_composite(devil_frame, (0, 0))
+        # Rotate rod_im (48x48, grip pivot at local (10, 36)) around exact handle pivot onto (grip_x, grip_y)!
+        rad = math.radians(angle_deg)
+        ca, sa = math.cos(rad), math.sin(rad)
+        rpx = rod_im.load()
+        rod_layer = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        lpx = rod_layer.load()
+        # Inverse-map every destination pixel around grip for crisp nearest-neighbor rotation with zero gaps
+        for dy_d in range(-58, 58):
+            for dx_d in range(-58, 58):
+                # Rotate back by -angle_deg
+                sx = int(round(10.0 + dx_d * ca + dy_d * sa))
+                sy = int(round(36.0 - dx_d * sa + dy_d * ca))
+                if 0 <= sx < 48 and 0 <= sy < 48:
+                    col = rpx[sx, sy]
+                    if col[3] > 0:
+                        tx = grip_x + dx_d
+                        ty = grip_y + dy_d
+                        if 0 <= tx < 128 and 0 <= ty < 128:
+                            lpx[tx, ty] = col
+        comp.alpha_composite(rod_layer, (0, 0))
+        # Clenched front fingers wrapping OVER the rod handle for genuine 3D hand grip!
+        fg = ImageDraw.Draw(comp)
+        fg.rectangle([grip_x - 1, grip_y - 2, grip_x + 2, grip_y + 1], fill=(214, 142, 104, 255), outline=(18, 13, 24, 255))
+        comp.putpixel((grip_x, grip_y - 1), (243, 188, 145, 255))
+        return comp
 
-    paste_scaled(items_sheet, 12, 8, 2, "INVENTORY ITEMS (32x32 @2x)")
-    paste_scaled(held_rod, 286, 8, 2, "HELD ROD (48x48 @2x)")
-    paste_scaled(devil_unarmed_icon, 404, 8, 1, "DEVIL UNARMED (128x128 @1x)")
-    paste_scaled(rack_sheet, 12, 290, 1, "FISHING RACK (48x64 x6)")
-    paste_scaled(dock_sheet, 180, 290, 1, "LAKE DOCK (64x48 x4)")
+    # 1. 7 Fishing Rods Showcase Board (Icon 3x + Held Sprite 3x + Meta Labels)
+    r_board = Image.new("RGBA", (1020, 560), (20, 16, 30, 255))
+    rd = ImageDraw.Draw(r_board)
+    rd.text((20, 14), "7 BAIT SHOP FISHING RODS | +100% TO +200% FIGHT EASE & UNIQUE META PASSIVES", fill=(255, 242, 206, 255))
+    meta_notes = {
+        "rod_steel": "250g | Anti-Snap (-30% surge tension)",
+        "rod_diamond": "750g | +25% Zone & -20% Wait",
+        "rod_zombie": "1300g | Night/Weather +35% Boss + 15% 2x",
+        "rod_golden": "2000g | +50% Gold Bonus & Gleam",
+        "rod_heavenly": "3500g | -35% Surge & +40% Tension Cool",
+        "rod_hell": "4500g | +45% Monster Luck & Boss Pull",
+        "rod_yggdrasil": "8500g | MAX +200% + All-Realm + Ice Pierce",
+    }
+    for idx, style in enumerate(ROD_STYLES):
+        rid = style["id"]
+        col = idx % 4
+        row = idx // 4
+        x0 = 20 + col * 246
+        y0 = 48 + row * 248
+        rd.rectangle([x0, y0, x0 + 234, y0 + 236], fill=(32, 27, 48, 255), outline=(88, 78, 110, 255), width=2)
+        rd.text((x0 + 10, y0 + 8), style["label"], fill=(255, 243, 148, 255))
+        slot_idx = 13 + idx
+        sc = slot_idx % 4
+        sr = slot_idx // 4
+        icon_im = items_sheet.crop((sc * 32, sr * 32, (sc + 1) * 32, (sr + 1) * 32))
+        r_board.alpha_composite(icon_im.resize((96, 96), Image.Resampling.NEAREST), (x0 + 10, y0 + 36))
+        held_im = held_rods_map[rid]
+        r_board.alpha_composite(held_im.resize((120, 120), Image.Resampling.NEAREST), (x0 + 108, y0 + 30))
+        rd.text((x0 + 10, y0 + 178), meta_notes[rid][:34], fill=(154, 219, 248, 255))
+        if len(meta_notes[rid]) > 34:
+            rd.text((x0 + 10, y0 + 194), meta_notes[rid][34:], fill=(154, 219, 248, 255))
+    r_board.save(PREVIEW_DIR / "fishing_rods_7_showcase.png")
 
-    out_path = PREVIEW_DIR / "fishing_inventory_preview.png"
-    board.save(out_path, format="PNG")
-    return out_path
+    # 1B. Bait Showcase Board (Normal Free 07:00 + 5 Boost Baits +100%..+130%)
+    bait_meta = [
+        ("bait_normal", "Normal Bait (+0%)", "Gratis 10x tiap 07:00"),
+        ("bait_worm", "Golden Worm (+100%)", "25g / 110g (5x)"),
+        ("bait_shrimp", "Glowing Shrimp (+108%)", "45g / 200g (5x)"),
+        ("bait_squid", "Deep Squid (+115%)", "75g / 340g (5x)"),
+        ("bait_blood", "Abyssal Meat (+122%)", "115g / 520g (5x)"),
+        ("bait_royal", "Leviathan Rune (+130%)", "165g / 750g (5x) MAX"),
+    ]
+    b_board = Image.new("RGBA", (820, 400), (20, 16, 30, 255))
+    bd = ImageDraw.Draw(b_board)
+    bd.text((20, 14), "BAIT SHOP | 10 FREE NORMAL BAIT (07:00 RESET) + 5 BOOST BAITS (+100%..+130% RATE)", fill=(255, 242, 206, 255))
+    for idx, (bid, title, sub) in enumerate(bait_meta):
+        col = idx % 3
+        row = idx // 3
+        x0 = 20 + col * 264
+        y0 = 48 + row * 168
+        bd.rectangle([x0, y0, x0 + 250, y0 + 156], fill=(32, 27, 48, 255), outline=(88, 78, 110, 255), width=2)
+        bd.text((x0 + 10, y0 + 8), title, fill=(123, 240, 140, 255) if idx > 0 else (255, 243, 148, 255))
+        slot_idx = 21 + idx
+        sc = slot_idx % 4
+        sr = slot_idx // 4
+        icon_im = items_sheet.crop((sc * 32, sr * 32, (sc + 1) * 32, (sr + 1) * 32))
+        b_board.alpha_composite(icon_im.resize((96, 96), Image.Resampling.NEAREST), (x0 + 76, y0 + 28))
+        bd.text((x0 + 10, y0 + 132), sub, fill=(154, 219, 248, 255))
+    b_board.save(PREVIEW_DIR / "bait_types_showcase.png")
+
+    # 2. Devil Fishing 20-Frame Showcase Sheet (5 rows x 4 frames — Devil TWO-HAND GRIPPING THE ROD!)
+    clip_names = [
+        ("FISH CAST (Two-Hand Windup & Whip)", 0),
+        ("FISH WAIT (Two-Hand Lakeside Stance & Blink)", 4),
+        ("FISH BITE (Shock Strike Yank!)", 8),
+        ("FISH FIGHT (Full-Body Tug of War + Dust)", 12),
+        ("FISH CATCH (Victory Jump Raising Rod!)", 16),
+    ]
+    d_board = Image.new("RGBA", (880, 740), (20, 16, 30, 255))
+    dd = ImageDraw.Draw(d_board)
+    dd.text((20, 12), "DEVIL FISHING ANIMATIONS | 5 CLIPS (20 FRAMES) WITH TWO-HAND ROD GRIP LOCKED", fill=(255, 242, 206, 255))
+    ygg_rod = held_rods_map["rod_yggdrasil"]
+    for r_idx, (title, base_i) in enumerate(clip_names):
+        y0 = 40 + r_idx * 138
+        dd.text((20, y0), title, fill=(123, 240, 140, 255))
+        for c_idx in range(4):
+            x0 = 20 + c_idx * 212
+            dd.rectangle([x0, y0 + 16, x0 + 200, y0 + 132], fill=(32, 46, 62, 255), outline=(72, 64, 96, 255), width=1)
+            f_im, gx, gy, ang = fishing_frames[base_i + c_idx]
+            comp = composite_devil_gripping_rod(f_im, ygg_rod, gx, gy, ang)
+            fit = comp.crop((4, 20, 126, 124))
+            d_board.alpha_composite(fit, (x0 + 38, y0 + 22))
+    d_board.save(PREVIEW_DIR / "devil_fishing_showcase.png")
+
+    # 3. Animated GIF of Devil Fishing cycling cast -> wait -> bite -> fight -> catch with Yggdrasil Rod!
+    gif_frames: list[Image.Image] = []
+    seq = [0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 12, 13, 14, 15, 16, 17, 18, 19]
+    for f_i in seq:
+        label = ["CASTING", "WAITING", "BITE!", "FIGHTING!", "CAUGHT!"][f_i // 4]
+        canvas = Image.new("RGBA", (320, 280), (36, 56, 76, 255))
+        gd = ImageDraw.Draw(canvas)
+        gd.rectangle([0, 236, 320, 280], fill=(73, 158, 61, 255))
+        gd.rectangle([0, 236, 320, 242], fill=(154, 224, 75, 255))
+        gd.rectangle([0, 252, 320, 280], fill=(122, 78, 48, 255))
+        gd.text((14, 10), f"DEVIL FISHING ANIMATION | {label}", fill=(255, 242, 206, 255))
+        f_im, gx, gy, ang = fishing_frames[f_i]
+        comp = composite_devil_gripping_rod(f_im, ygg_rod, gx, gy, ang)
+        canvas.alpha_composite(comp.resize((256, 256), Image.Resampling.NEAREST), (32, 4))
+        gif_frames.append(canvas)
+    gif_frames[0].save(
+        PREVIEW_DIR / "devil_fishing_animations_anim.gif",
+        save_all=True,
+        append_images=gif_frames[1:],
+        duration=150,
+        loop=0,
+        disposal=2,
+    )
 
 
 def main() -> None:
     palette = load_palette()
-    devil_unarmed_icon, _ = build_devil_unarmed()
-    rack_sheet = build_fishing_rack(palette)
-    dock_sheet = build_lake_dock(palette)
-    items_sheet, held_rod = build_inventory_items(palette)
-    preview = build_preview_board(devil_unarmed_icon, rack_sheet, dock_sheet, items_sheet, held_rod)
-    print(f"Generated all fishing & inventory pixel assets successfully. Preview: {preview}")
+    devil_unarmed_icon, _, fishing_frames = build_devil_unarmed()
+    build_fishing_rack(palette)
+    build_lake_dock(palette)
+    items_sheet, held_rod, held_rods_map = build_inventory_items(palette)
+    build_rods_and_devil_fishing_showcases(palette, items_sheet, held_rods_map, fishing_frames)
+    print(f"Generated all fishing, 7-rod & Devil fishing pixel assets successfully ({len(fishing_frames)} new Devil fishing frames).")
 
 
 if __name__ == "__main__":

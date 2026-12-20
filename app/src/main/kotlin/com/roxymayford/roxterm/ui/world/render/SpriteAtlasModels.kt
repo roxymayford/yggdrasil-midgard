@@ -263,6 +263,7 @@ data class InventoryItemsAtlasSpec(
     val id: String = "inventory_items",
     val image: String = "items_sheet.png",
     val heldRodImage: String = "held_fishing_rod.png",
+    val heldRods: Map<String, String> = emptyMap(),
     val iconSize: Int = 32,
     val columns: Int = 4,
     val icons: Map<String, Int> = emptyMap()

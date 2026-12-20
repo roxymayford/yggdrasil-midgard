@@ -2,6 +2,8 @@ package com.roxymayford.roxterm.data.local
 
 import com.roxymayford.roxterm.core.common.AppDispatchers
 import com.roxymayford.roxterm.domain.model.FishSpecies
+import com.roxymayford.roxterm.domain.model.FishingBaitType
+import com.roxymayford.roxterm.domain.model.FishingRodTier
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
@@ -119,5 +121,28 @@ class WorldPreferencesDataStoreTest {
         val afterStow = store.preferencesFlow.first().inventoryState
         assertFalse(afterStow.hasFishingRod)
         assertEquals(WorldEquippedItem.DefaultSwords, afterStow.equippedItem)
+
+        // Persistensi koin emas, joran toko Bait Shop, stok umpan, & kunci reset 07:00.
+        val withShopRods = requireNotNull(
+            requireNotNull(
+                requireNotNull(afterStow.addCoins(10_000).buyShopRod(FishingRodTier.DIAMOND))
+                    .buyShopRod(FishingRodTier.YGGDRASIL)
+            ).buyBait(FishingBaitType.LEVIATHAN_RUNE, quantity = 5, totalCost = FishingBaitType.LEVIATHAN_RUNE.pricePack5Coins)
+        )
+        val withClaim = requireNotNull(withShopRods.claimDailyFreeNormalBait("2026-12-20"))
+        store.setInventoryState(withClaim)
+        val restoredShop = store.preferencesFlow.first().inventoryState
+        assertEquals(
+            10_000 - FishingRodTier.DIAMOND.priceCoins - FishingRodTier.YGGDRASIL.priceCoins -
+                FishingBaitType.LEVIATHAN_RUNE.pricePack5Coins,
+            restoredShop.coins
+        )
+        assertTrue(restoredShop.ownsRod(FishingRodTier.DIAMOND))
+        assertTrue(restoredShop.ownsRod(FishingRodTier.YGGDRASIL))
+        assertEquals(FishingRodTier.YGGDRASIL, restoredShop.equippedRodTier)
+        assertEquals(5, restoredShop.baitCount(FishingBaitType.LEVIATHAN_RUNE))
+        assertEquals(20, restoredShop.baitCount(FishingBaitType.NORMAL))
+        assertEquals(FishingBaitType.LEVIATHAN_RUNE, restoredShop.selectedBait)
+        assertEquals("2026-12-20", restoredShop.lastFreeBaitResetKey)
     }
 }

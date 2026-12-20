@@ -27,40 +27,41 @@ import org.junit.jupiter.api.Test
 class FishingAndInventoryTest {
 
     @Test
-    fun `fish drop table weights sum to exactly 1000 permille with kraken rarest and 3 new monsters at 0_5 to 0_8 percent`() {
+    fun `fish drop table weights sum to exactly 2000 units with kraken at 0_05 percent and 3 monsters at 0_5 to 0_8 percent`() {
         val totalWeight = FishSpecies.entries.sumOf { it.weightPermille }
         assertEquals(FishDropTable.TOTAL_WEIGHT_PERMILLE, totalWeight)
+        assertEquals(2_000, totalWeight)
 
         val counts = HashMap<FishSpecies, Int>()
-        for (roll in 0 until 1_000) {
+        for (roll in 0 until 2_000) {
             val fish = FishDropTable.roll(roll)
             counts[fish] = (counts[fish] ?: 0) + 1
         }
-        assertEquals(1, counts[FishSpecies.KRAKEN], "Kraken wajib tetap terlangka: 0.1% (1/1000)")
-        assertEquals(5, counts[FishSpecies.MOBY_DICK], "Moby Dick wajib 0.5% (5/1000)")
-        assertEquals(6, counts[FishSpecies.MEGALODON], "Megalodon wajib 0.6% (6/1000)")
-        assertEquals(8, counts[FishSpecies.MOSASAURUS], "Mosasaurus wajib 0.8% (8/1000)")
-        assertEquals(10, counts[FishSpecies.SHARK], "Hiu wajib persis 1% (10/1000)")
-        assertEquals(20, counts[FishSpecies.TUNA], "Ikan Tuna wajib persis 2% (20/1000)")
-        assertEquals(100, counts[FishSpecies.GOLDFISH], "Ikan Mas wajib persis 10% (100/1000)")
-        assertEquals(110, counts[FishSpecies.CARP], "Ikan Mujair wajib 11% (110/1000)")
-        assertEquals(200, counts[FishSpecies.CATFISH], "Ikan Lele wajib persis 20% (200/1000)")
-        assertEquals(250, counts[FishSpecies.SARDINE], "Ikan Sarden wajib persis 25% (250/1000)")
-        assertEquals(290, counts[FishSpecies.MINNOW], "Ikan Teri wajib 29% (290/1000)")
+        assertEquals(1, counts[FishSpecies.KRAKEN], "Kraken wajib 0.05% (1/2000)")
+        assertEquals(10, counts[FishSpecies.MOBY_DICK], "Moby Dick wajib 0.5% (10/2000)")
+        assertEquals(12, counts[FishSpecies.MEGALODON], "Megalodon wajib 0.6% (12/2000)")
+        assertEquals(16, counts[FishSpecies.MOSASAURUS], "Mosasaurus wajib 0.8% (16/2000)")
+        assertEquals(20, counts[FishSpecies.SHARK], "Hiu wajib persis 1% (20/2000)")
+        assertEquals(40, counts[FishSpecies.TUNA], "Ikan Tuna wajib persis 2% (40/2000)")
+        assertEquals(200, counts[FishSpecies.GOLDFISH], "Ikan Mas wajib persis 10% (200/2000)")
+        assertEquals(220, counts[FishSpecies.CARP], "Ikan Mujair wajib 11% (220/2000)")
+        assertEquals(400, counts[FishSpecies.CATFISH], "Ikan Lele wajib persis 20% (400/2000)")
+        assertEquals(500, counts[FishSpecies.SARDINE], "Ikan Sarden wajib persis 25% (500/2000)")
+        assertEquals(581, counts[FishSpecies.MINNOW], "Ikan Teri wajib 29.05% (581/2000)")
 
         // Verifikasi batas ujung & clamp aman di luar rentang.
         assertEquals(FishSpecies.KRAKEN, FishDropTable.roll(-5))
         assertEquals(FishSpecies.KRAKEN, FishDropTable.roll(0))
         assertEquals(FishSpecies.MOBY_DICK, FishDropTable.roll(1))
-        assertEquals(FishSpecies.MOBY_DICK, FishDropTable.roll(5))
-        assertEquals(FishSpecies.MEGALODON, FishDropTable.roll(6))
+        assertEquals(FishSpecies.MOBY_DICK, FishDropTable.roll(10))
         assertEquals(FishSpecies.MEGALODON, FishDropTable.roll(11))
-        assertEquals(FishSpecies.MOSASAURUS, FishDropTable.roll(12))
-        assertEquals(FishSpecies.MOSASAURUS, FishDropTable.roll(19))
-        assertEquals(FishSpecies.SHARK, FishDropTable.roll(20))
-        assertEquals(FishSpecies.SHARK, FishDropTable.roll(29))
-        assertEquals(FishSpecies.GOLDFISH, FishDropTable.roll(50))
-        assertEquals(FishSpecies.MINNOW, FishDropTable.roll(999))
+        assertEquals(FishSpecies.MEGALODON, FishDropTable.roll(22))
+        assertEquals(FishSpecies.MOSASAURUS, FishDropTable.roll(23))
+        assertEquals(FishSpecies.MOSASAURUS, FishDropTable.roll(38))
+        assertEquals(FishSpecies.SHARK, FishDropTable.roll(39))
+        assertEquals(FishSpecies.SHARK, FishDropTable.roll(58))
+        assertEquals(FishSpecies.GOLDFISH, FishDropTable.roll(99))
+        assertEquals(FishSpecies.MINNOW, FishDropTable.roll(1_999))
         assertEquals(FishSpecies.MINNOW, FishDropTable.roll(5_000))
     }
 

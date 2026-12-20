@@ -3,9 +3,13 @@ package com.roxymayford.roxterm.ui.world
 import com.roxymayford.roxterm.domain.model.FishDropTable
 import com.roxymayford.roxterm.domain.model.FishRarity
 import com.roxymayford.roxterm.domain.model.FishSpecies
+import com.roxymayford.roxterm.domain.model.FishingBaitType
+import com.roxymayford.roxterm.domain.model.FishingRodTier
 import com.roxymayford.roxterm.ui.world.render.hd.LakeWaterRenderer
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
@@ -43,6 +47,8 @@ data class FishingStepResult(
     val bigSplash: Boolean = false,
     val biteTriggered: Boolean = false,
     val caughtFish: FishSpecies? = null,
+    val caughtCount: Int = 1,
+    val bonusCoins: Int = 0,
     val noticeMessage: String? = null,
     val cameraTrauma: Float = 0f,
     val overrideFacingRight: Boolean? = null
@@ -63,8 +69,17 @@ class FishingController(
 
     var phase: FishingPhase = FishingPhase.IDLE
         private set
+    var activeRodTier: FishingRodTier = FishingRodTier.BAMBOO
+        private set
+    var activeBaitType: FishingBaitType = FishingBaitType.NORMAL
+        private set
     var castFacingRight: Boolean = false
         private set
+    var fishingAnimElapsedMs: Long = 0L
+        private set
+    var catchCelebrateRemainingSec: Float = 0f
+        private set
+    private var lastIsNightOrWeather: Boolean = false
     var rodTipX: Float = 0f
         private set
     var rodTipY: Float = 0f
@@ -112,13 +127,27 @@ class FishingController(
     /** `true` apabila ikan saat ini berada di dalam bar zona tangkap pemain. */
     val isFishInZone: Boolean
         get() {
-            val fish = hookedFish ?: return false
-            return abs(fightFishPos - fightZonePos) <= fish.fightZoneHalfSize
+            if (hookedFish == null) return false
+            return abs(fightFishPos - fightZonePos) <= activeZoneHalfSize
         }
 
-    /** Separuh lebar zona tangkap aktif (`0f..0.2f`) untuk render HUD minigame. */
+    /** Separuh lebar zona tangkap aktif (`0f..0.24f`) dengan bonus lebar zona dari [activeRodTier]. */
     val activeZoneHalfSize: Float
-        get() = hookedFish?.fightZoneHalfSize ?: 0.14f
+        get() {
+            val base = hookedFish?.fightZoneHalfSize ?: 0.14f
+            return (base * activeRodTier.catchZoneBonusMult).coerceAtMost(0.24f)
+        }
+
+    /** Klip animasi karakter Devil saat memancing/selebrasi tangkapan, atau `null` bila sedang tidak memancing. */
+    val devilFishingAnimName: String?
+        get() = when (phase) {
+            FishingPhase.CASTING -> "fish_cast"
+            FishingPhase.WAITING -> "fish_wait"
+            FishingPhase.BITE -> "fish_bite"
+            FishingPhase.FIGHTING,
+            FishingPhase.REELING -> "fish_fight"
+            FishingPhase.IDLE -> if (catchCelebrateRemainingSec > 0f) "fish_catch" else null
+        }
 
     var reelingFish: FishSpecies? = null
         private set
@@ -206,19 +235,27 @@ class FishingController(
     fun isWithinFishingShore(playerX: Float, playerY: Float, world: RealmWorld): Boolean =
         isWithinShore(playerX, playerY, world)
 
-    /** Memulai lemparan kail dari tepi danau ke dalam air; menolak dengan aman bila danau membeku di musim Salju. */
+    /** Memulai lemparan kail dari tepi danau ke dalam air; Yggdrasil Rod dapat menembus lapisan es Musim Salju! */
     fun startCast(
         playerX: Float,
         playerY: Float,
         world: RealmWorld,
-        isLakeFrozen: Boolean
+        isLakeFrozen: Boolean,
+        rodTier: FishingRodTier = FishingRodTier.BAMBOO,
+        isNightOrWeather: Boolean = false,
+        baitType: FishingBaitType = FishingBaitType.NORMAL
     ): FishingCastOutcome {
         if (!isWithinFishingShore(playerX, playerY, world)) {
             return FishingCastOutcome.NOT_AT_SHORE
         }
-        if (isLakeFrozen) {
+        if (isLakeFrozen && !rodTier.canFishFrozenLake) {
             return FishingCastOutcome.LAKE_FROZEN
         }
+        activeRodTier = rodTier
+        activeBaitType = baitType
+        lastIsNightOrWeather = isNightOrWeather
+        catchCelebrateRemainingSec = 0f
+        fishingAnimElapsedMs = 0L
         val lakeMidX = (world.lakeLeftWorldX + world.lakeRightWorldX) * 0.5f
         castFacingRight = playerX < lakeMidX
         val dir = if (castFacingRight) 1f else -1f
@@ -240,7 +277,7 @@ class FishingController(
         liveFishAnimClip = "swim"
         liveFishPitchDeg = 0f
         phaseElapsedSec = 0f
-        waitTargetSec = MIN_WAIT_SEC + nextUnitFloat() * WAIT_SPAN_SEC
+        waitTargetSec = (MIN_WAIT_SEC + nextUnitFloat() * WAIT_SPAN_SEC) * rodTier.waitTimeMult
         val lakeMid = (world.lakeLeftWorldX + world.lakeRightWorldX) * 0.5f
         approachStartX = if (bobberTargetX >= lakeMid) {
             (world.lakeLeftWorldX + 26f + nextUnitFloat() * 44f)
@@ -315,6 +352,8 @@ class FishingController(
         cancelInternal()
         catchPopupFish = null
         catchPopupRemainingSec = 0f
+        catchCelebrateRemainingSec = 0f
+        fishingAnimElapsedMs = 0L
         krakenShowcaseRemainingSec = 0f
         krakenEmergence = 0f
         krakenAnimElapsedMs = 0L
@@ -337,10 +376,12 @@ class FishingController(
         world: RealmWorld,
         elapsedMs: Long,
         reduceFlashing: Boolean,
-        reelHeld: Boolean = false
+        reelHeld: Boolean = false,
+        isNightOrWeather: Boolean = lastIsNightOrWeather
     ): FishingStepResult {
         if (dtSec <= 0f) return EMPTY_RESULT
         val clampedDt = dtSec.coerceAtMost(0.1f)
+        lastIsNightOrWeather = isNightOrWeather
 
         if (lastRippleAgeSec >= 0f) {
             lastRippleAgeSec += clampedDt
@@ -354,6 +395,13 @@ class FishingController(
                 catchPopupFish = null
             }
         }
+        if (catchCelebrateRemainingSec > 0f) {
+            catchCelebrateRemainingSec = (catchCelebrateRemainingSec - clampedDt).coerceAtLeast(0f)
+            fishingAnimElapsedMs += (clampedDt * 1_000f).toLong().coerceAtLeast(1L)
+            if (playerMovedOrJumped) {
+                catchCelebrateRemainingSec = 0f
+            }
+        }
         if (krakenShowcaseRemainingSec > 0f) {
             krakenShowcaseRemainingSec = (krakenShowcaseRemainingSec - clampedDt).coerceAtLeast(0f)
         }
@@ -365,13 +413,14 @@ class FishingController(
             return EMPTY_RESULT
         }
 
-        // Pastikan ujung joran selalu mengikuti koordinat Devil saat ini.
-        val dir = if (castFacingRight) 1f else -1f
-        rodTipX = playerX + dir * ROD_TIP_OFFSET_X
-        rodTipY = playerY - ROD_TIP_OFFSET_Y
+        fishingAnimElapsedMs += (clampedDt * 1_000f).toLong().coerceAtLeast(1L)
 
-        // Pembatalan aman bila danau mendadak membeku di musim Salju, ganti item, atau pemain berjalan pergi.
-        if (isLakeFrozen) {
+        // Pastikan ujung joran selalu mengikuti ujung batang joran yang berputar di genggaman Devil!
+        val dir = if (castFacingRight) 1f else -1f
+        updateRodTipFromDevilPose(playerX, playerY)
+
+        // Pembatalan aman bila danau mendadak membeku di musim Salju (kecuali Yggdrasil Rod), ganti item, atau pemain berjalan pergi.
+        if (isLakeFrozen && !activeRodTier.canFishFrozenLake) {
             cancelInternal()
             return FishingStepResult(noticeMessage = "Danau membeku di musim salju! Pancing ditarik.")
         }
@@ -401,7 +450,7 @@ class FishingController(
                     bobberX = bobberTargetX
                     bobberY = waveSurfaceY
                     if (hookedFish == null) {
-                        hookedFish = FishDropTable.rollUnit(nextUnitFloat())
+                        hookedFish = rollFishForActiveRod()
                     }
                     triggerWaterRipple(bobberTargetX)
                     FishingStepResult(
@@ -417,7 +466,7 @@ class FishingController(
                 bobberX = bobberTargetX
                 bobberY = waveSurfaceY
                 if (hookedFish == null) {
-                    hookedFish = FishDropTable.rollUnit(nextUnitFloat())
+                    hookedFish = rollFishForActiveRod()
                 }
                 val timeLeft = (waitTargetSec - phaseElapsedSec).coerceAtLeast(0f)
                 if (timeLeft <= APPROACH_DURATION_SEC) {
@@ -436,10 +485,11 @@ class FishingController(
                     isLiveFishVisibleInWater = false
                 }
                 if (phaseElapsedSec >= waitTargetSec) {
-                    val rolled = hookedFish ?: FishDropTable.rollUnit(nextUnitFloat())
+                    val rolled = hookedFish ?: rollFishForActiveRod()
                     hookedFish = rolled
                     phase = FishingPhase.BITE
                     phaseElapsedSec = 0f
+                    fishingAnimElapsedMs = 0L
                     isLiveFishVisibleInWater = true
                     liveFishX = bobberTargetX
                     liveFishY = waveSurfaceY + 10f
@@ -551,6 +601,7 @@ class FishingController(
                 }
                 if (t >= 1f) {
                     val caught = reelingFish
+                    val usedRod = activeRodTier
                     cancelInternal()
                     if (caught != null) {
                         catchPopupFish = caught
@@ -559,9 +610,22 @@ class FishingController(
                         } else {
                             CATCH_POPUP_DURATION_SEC
                         }
+                        catchCelebrateRemainingSec = CATCH_CELEBRATE_DURATION_SEC
+                        fishingAnimElapsedMs = 0L
                         if (caught == FishSpecies.KRAKEN) {
                             krakenShowcaseRemainingSec = KRAKEN_SHOWCASE_DURATION_SEC
                             krakenEmergence = 1f
+                        }
+                        val doubleProc = usedRod.doubleCatchChance > 0f &&
+                            caught != FishSpecies.KRAKEN &&
+                            nextUnitFloat() < usedRod.doubleCatchChance
+                        val caughtQty = if (doubleProc) 2 else 1
+                        val bonusGold = if (usedRod.goldBonusPct > 0) {
+                            (caught.sellPriceCoins * caughtQty * usedRod.goldBonusPct / 100f)
+                                .roundToInt()
+                                .coerceAtLeast(1)
+                        } else {
+                            0
                         }
                         val prefix = when (caught.rarity) {
                             FishRarity.MYTHIC -> "MITOS! "
@@ -569,19 +633,23 @@ class FishingController(
                             FishRarity.RARE -> "LANGKA! "
                             else -> ""
                         }
+                        val qtyTag = if (caughtQty > 1) " x2!" else ""
+                        val goldTag = if (bonusGold > 0) " (+$bonusGold koin)" else ""
                         val lakeMid = (world.lakeLeftWorldX + world.lakeRightWorldX) * 0.5f
                         FishingStepResult(
                             splashWorldX = if (isSeaMonster(caught)) lakeMid else null,
                             splashWorldY = if (isSeaMonster(caught)) world.lakeSurfaceWorldY else null,
                             bigSplash = isSeaMonster(caught) || caught == FishSpecies.SHARK,
                             caughtFish = caught,
+                            caughtCount = caughtQty,
+                            bonusCoins = bonusGold,
                             cameraTrauma = when {
                                 caught == FishSpecies.KRAKEN -> 0.78f
                                 isSeaMonster(caught) -> 0.58f
                                 caught == FishSpecies.SHARK -> 0.36f
                                 else -> 0.12f
                             },
-                            noticeMessage = "${prefix}Dapat ${caught.displayName} (${caught.dropRateLabel})!",
+                            noticeMessage = "${prefix}Dapat ${caught.displayName}$qtyTag (${caught.dropRateLabel})$goldTag!",
                             overrideFacingRight = castFacingRight
                         )
                     } else {
@@ -598,6 +666,7 @@ class FishingController(
     private fun startFight(fish: FishSpecies) {
         phase = FishingPhase.FIGHTING
         phaseElapsedSec = 0f
+        fishingAnimElapsedMs = 0L
         fightFishPos = 0.45f
         fightFishTarget = 0.55f
         fightFishMoveTimerSec = 0.45f
@@ -606,8 +675,9 @@ class FishingController(
         fightCatchProgress = INITIAL_FIGHT_PROGRESS
         lineTension = 0f
         isFishSurging = false
+        val surgeFreqMult = activeRodTier.surgeFrequencyMult
         surgeTimerSec = if (fish.fightSurgeIntervalSec > 0f) {
-            fish.fightSurgeIntervalSec * (0.65f + nextUnitFloat() * 0.45f)
+            fish.fightSurgeIntervalSec * surgeFreqMult * (0.65f + nextUnitFloat() * 0.45f)
         } else {
             999f
         }
@@ -621,24 +691,27 @@ class FishingController(
         reelHeld: Boolean
     ): FishingStepResult {
         val fish = hookedFish ?: FishSpecies.MINNOW
+        val rod = activeRodTier
+        // Pengali kemudahan tegas sesuai batas +100%..+200% (1.0x Starter, 2.0x..3.0x Rod Toko).
+        val easeMult = rod.fightEaseMultiplier.coerceIn(1f, 3f)
 
-        // 1. Update siklus amukan (SURGE) untuk ikan besar/sedang.
+        // 1. Update siklus amukan (SURGE) dengan pasif penjinak amukan (Heavenly / Yggdrasil Rod).
         var justStartedSurge = false
         if (fish.fightSurgeIntervalSec > 0f) {
             surgeTimerSec -= dtSec
             if (surgeTimerSec <= 0f) {
                 if (isFishSurging) {
                     isFishSurging = false
-                    surgeTimerSec = fish.fightSurgeIntervalSec * (0.75f + nextUnitFloat() * 0.55f)
+                    surgeTimerSec = fish.fightSurgeIntervalSec * rod.surgeFrequencyMult * (0.75f + nextUnitFloat() * 0.55f)
                 } else {
                     isFishSurging = true
                     justStartedSurge = true
+                    val calmDurationFactor = (1f / rod.surgeFrequencyMult).coerceIn(0.62f, 1f)
                     surgeTimerSec = if (fish == FishSpecies.KRAKEN) {
-                        1.15f + nextUnitFloat() * 0.35f
+                        (1.15f + nextUnitFloat() * 0.35f) * calmDurationFactor
                     } else {
-                        0.82f + nextUnitFloat() * 0.32f
+                        (0.82f + nextUnitFloat() * 0.32f) * calmDurationFactor
                     }
-                    // Saat mengamuk, ikan langsung meluncur menjauh secara tajam!
                     fightFishTarget = if (fightFishPos > 0.5f) {
                         (0.08f + nextUnitFloat() * 0.22f)
                     } else {
@@ -649,7 +722,7 @@ class FishingController(
             }
         }
 
-        // 2. AI pergerakan ikan target di track 0..1.
+        // 2. AI pergerakan ikan target di track 0..1 (sedikit lebih stabil saat ditahan joran tier tinggi).
         fightFishMoveTimerSec -= dtSec
         if (fightFishMoveTimerSec <= 0f) {
             val minT = 0.08f
@@ -661,7 +734,8 @@ class FishingController(
             fightFishMoveTimerSec = baseInterval * (0.6f + nextUnitFloat() * 0.7f)
         }
         val agilityBoost = if (isFishSurging) 1.55f else 1.0f
-        val maxFishStep = fish.fightAgility * 0.62f * agilityBoost * dtSec
+        val rodControlDamping = 1f / (1f + (easeMult - 1f) * 0.16f)
+        val maxFishStep = fish.fightAgility * 0.62f * agilityBoost * rodControlDamping * dtSec
         val diff = fightFishTarget - fightFishPos
         fightFishPos = if (abs(diff) <= maxFishStep) {
             fightFishTarget
@@ -669,8 +743,8 @@ class FishingController(
             (fightFishPos + if (diff > 0f) maxFishStep else -maxFishStep).coerceIn(0.05f, 0.95f)
         }
 
-        // 3. Fisika bar zona tangkap pemain (tahan = naik, lepas = turun halus, pantul empuk di batas).
-        val half = fish.fightZoneHalfSize
+        // 3. Fisika bar zona tangkap pemain (lebar zona mendapat bonus Diamond / Yggdrasil Rod).
+        val half = activeZoneHalfSize
         val minZone = half
         val maxZone = 1f - half
         val accel = if (reelHeld) ZONE_LIFT_ACCEL else -ZONE_GRAVITY
@@ -684,8 +758,8 @@ class FishingController(
             fightZoneVel = -abs(fightZoneVel) * 0.15f
         }
 
-        // 4. Ketegangan senar (SURGE + menahan TARIK = ketegangan naik cepat; melepas = ulur cepat!).
-        val tensionRiseRate = when (fish) {
+        // 4. Ketegangan senar (Steel anti-snap & Heavenly pemulihan cepat!).
+        val baseTensionRiseRate = when (fish) {
             FishSpecies.KRAKEN -> 0.86f
             FishSpecies.MOBY_DICK,
             FishSpecies.MEGALODON -> 0.82f
@@ -694,13 +768,14 @@ class FishingController(
             FishSpecies.TUNA -> 0.62f
             else -> 0.52f
         }
+        val tensionRiseRate = baseTensionRiseRate * rod.surgeTensionMult
         if (isFishSurging && reelHeld) {
             lineTension = (lineTension + tensionRiseRate * dtSec).coerceAtMost(1f)
         } else if (!reelHeld) {
-            lineTension = (lineTension - TENSION_COOL_RELEASE_PER_SEC * dtSec).coerceAtLeast(0f)
+            lineTension = (lineTension - TENSION_COOL_RELEASE_PER_SEC * rod.tensionCoolBonusMult * dtSec)
+                .coerceAtLeast(0f)
         } else {
-            // Menahan saat tidak surge: ketegangan turun perlahan jika ikan berada di dalam zona.
-            val coolRate = if (isFishInZone) 0.28f else 0.10f
+            val coolRate = (if (isFishInZone) 0.28f else 0.10f) * rod.tensionCoolBonusMult
             lineTension = (lineTension - coolRate * dtSec).coerceAtLeast(0f)
         }
 
@@ -715,13 +790,16 @@ class FishingController(
             )
         }
 
-        // 5. Progres tangkapan: naik saat ikan di dalam bar zona, turun saat lepas (melambat saat ulur di surge).
+        // 5. Progres tangkapan diskalakan sesuai batas kemudahan +100%..+200% & pasif Hell/Steel Rod.
         val inZone = abs(fightFishPos - fightZonePos) <= half
+        val monsterBonus = if (isSeaMonster(fish) || fish == FishSpecies.SHARK) rod.monsterReelBonusMult else 1f
+        val effectiveCatchRate = fish.fightCatchRatePerSec * (1f + (easeMult - 1f) * 0.55f) * monsterBonus
+        val effectiveDrainRate = (fish.fightDrainRatePerSec / (1f + (easeMult - 1f) * 0.35f)) * rod.outOfZoneDrainMult
         if (inZone && !(isFishSurging && reelHeld)) {
-            fightCatchProgress = (fightCatchProgress + fish.fightCatchRatePerSec * dtSec).coerceAtMost(1f)
+            fightCatchProgress = (fightCatchProgress + effectiveCatchRate * dtSec).coerceAtMost(1f)
         } else {
             val drainMult = if (isFishSurging && !reelHeld) 0.30f else 1.0f
-            fightCatchProgress = (fightCatchProgress - fish.fightDrainRatePerSec * drainMult * dtSec).coerceAtLeast(0f)
+            fightCatchProgress = (fightCatchProgress - effectiveDrainRate * drainMult * dtSec).coerceAtLeast(0f)
         }
 
         // Gerak pelampung & ikan hidup dinamis di dalam air danau saat melawan tarikan pancing!
@@ -880,6 +958,96 @@ class FishingController(
         fightZoneVel = 0f
     }
 
+    private fun updateRodTipFromDevilPose(playerX: Float, playerY: Float) {
+        val dir = if (castFacingRight) 1f else -1f
+        val castStep = ((fishingAnimElapsedMs / 92L).toInt()).coerceIn(0, 3)
+        val waitStep = ((fishingAnimElapsedMs / 250L).toInt()) % 4
+        val biteStep = ((fishingAnimElapsedMs / 110L).toInt()) % 4
+        val fightStep = ((fishingAnimElapsedMs / 105L).toInt()) % 4
+        val handDx = when (phase) {
+            FishingPhase.CASTING -> when (castStep) {
+                0 -> 6f
+                1 -> 2f
+                2 -> 17f
+                else -> 15f
+            }
+            FishingPhase.WAITING -> 14f
+            FishingPhase.BITE -> when (biteStep) {
+                1 -> 10f
+                3 -> 13f
+                else -> 12f
+            }
+            FishingPhase.FIGHTING,
+            FishingPhase.REELING -> when (fightStep) {
+                0 -> 10f
+                1 -> 6f
+                2 -> 13f
+                else -> 7f
+            }
+            FishingPhase.IDLE -> 11f
+        }
+        val handDy = when (phase) {
+            FishingPhase.CASTING -> when (castStep) {
+                0 -> -32f
+                1 -> -37f
+                2 -> -29f
+                else -> -25f
+            }
+            FishingPhase.WAITING -> if (waitStep in 1..2) -23f else -24f
+            FishingPhase.BITE -> when (biteStep) {
+                1 -> -31f
+                3 -> -27f
+                else -> -29f
+            }
+            FishingPhase.FIGHTING,
+            FishingPhase.REELING -> when (fightStep) {
+                0 -> -25f
+                1 -> -27f
+                2 -> -23f
+                else -> -27f
+            }
+            FishingPhase.IDLE -> -23f
+        }
+        val tiltDeg = when (phase) {
+            FishingPhase.CASTING -> when (castStep) {
+                0 -> -38f
+                1 -> -68f
+                2 -> 24f
+                else -> 8f
+            }
+            FishingPhase.WAITING -> when (waitStep) {
+                1, 2 -> 2f
+                3 -> -1f
+                else -> 0f
+            }
+            FishingPhase.BITE -> when (biteStep) {
+                0 -> -18f
+                1 -> -26f
+                2 -> -16f
+                else -> -10f
+            }
+            FishingPhase.FIGHTING,
+            FishingPhase.REELING -> when (fightStep) {
+                0 -> -18f
+                1 -> -34f
+                2 -> 6f
+                else -> -30f
+            }
+            FishingPhase.IDLE -> 0f
+        }
+        val rad = Math.toRadians(tiltDeg.toDouble())
+        val ca = cos(rad).toFloat()
+        val sa = sin(rad).toFloat()
+        // Vektor gagang (10,36) -> ujung joran (44,6) = (+34, -30)
+        val rotTipX = 34f * ca - (-30f) * sa
+        val rotTipY = 34f * sa + (-30f) * ca
+        rodTipX = playerX + dir * (handDx + rotTipX)
+        rodTipY = playerY + handDy + rotTipY
+    }
+
+    private fun rollFishForActiveRod(): FishSpecies =
+        rollFishForRodAndBait(nextUnitFloat(), activeRodTier, activeBaitType, lastIsNightOrWeather)
+
     private fun nextUnitFloat(): Float {
         var x = rngState
         x = x xor (x shl 13)
@@ -905,6 +1073,7 @@ class FishingController(
         const val CATCH_POPUP_DURATION_SEC = 2.8f
         const val KRAKEN_POPUP_DURATION_SEC = 5.2f
         const val KRAKEN_SHOWCASE_DURATION_SEC = 6.0f
+        const val CATCH_CELEBRATE_DURATION_SEC = 1.35f
         const val INITIAL_FIGHT_PROGRESS = 0.30f
         private const val ZONE_LIFT_ACCEL = 3.35f
         private const val ZONE_GRAVITY = 2.45f
@@ -916,6 +1085,58 @@ class FishingController(
         private const val ROD_TIP_OFFSET_Y = 50f
         private const val MAX_RIPPLE_AGE_SEC = 1.8f
         private val EMPTY_RESULT = FishingStepResult()
+
+        /**
+         * Mengundi spesies ikan dengan menerapkan bonus keberuntungan joran [rodTier] + bonus rate
+         * umpan [baitType] (`+100%..+130%` = `2.0x..2.3x`) secara deterministik sambil menjaga Kraken tetap terlangka.
+         */
+        fun rollFishForRod(
+            unitFloat: Float,
+            rodTier: FishingRodTier,
+            isNightOrWeather: Boolean
+        ): FishSpecies = rollFishForRodAndBait(
+            unitFloat = unitFloat,
+            rodTier = rodTier,
+            baitType = FishingBaitType.NORMAL,
+            isNightOrWeather = isNightOrWeather
+        )
+
+        fun rollFishForRodAndBait(
+            unitFloat: Float,
+            rodTier: FishingRodTier,
+            baitType: FishingBaitType,
+            isNightOrWeather: Boolean
+        ): FishSpecies {
+            val monsterBoostPct = rodTier.monsterLuckBoostPct +
+                if (isNightOrWeather) rodTier.nightOrWeatherMonsterBoostPct else 0
+            val baitRateMult = baitType.rateMultiplier.coerceIn(1f, 2.30f)
+            if (monsterBoostPct <= 0 && rodTier != FishingRodTier.GOLDEN && baitRateMult <= 1f) {
+                return FishDropTable.rollUnit(unitFloat)
+            }
+            val monsterScale = (1f + monsterBoostPct / 100f) * baitRateMult
+            val rareScale = (if (rodTier == FishingRodTier.GOLDEN) 1.30f else 1f) * baitRateMult
+            val goldenUncommonScale = if (rodTier == FishingRodTier.GOLDEN) 1.30f else 1f
+            var totalWeight = 0f
+            val weights = FloatArray(FishSpecies.entries.size)
+            for (idx in FishSpecies.entries.indices) {
+                val sp = FishSpecies.entries[idx]
+                val w = when {
+                    isSeaMonster(sp) || sp == FishSpecies.SHARK -> sp.weightPermille * monsterScale
+                    sp == FishSpecies.TUNA -> sp.weightPermille * rareScale
+                    sp == FishSpecies.GOLDFISH -> sp.weightPermille * goldenUncommonScale
+                    else -> sp.weightPermille.toFloat()
+                }
+                weights[idx] = w
+                totalWeight += w
+            }
+            val target = unitFloat.coerceIn(0f, 0.999999f) * totalWeight
+            var acc = 0f
+            for (idx in FishSpecies.entries.indices) {
+                acc += weights[idx]
+                if (target < acc) return FishSpecies.entries[idx]
+            }
+            return FishSpecies.MINNOW
+        }
 
         /** Bernilai `true` bagi 4 monster laut kolosal (Kraken, Moby Dick, Megalodon, Mosasaurus). */
         fun isSeaMonster(species: FishSpecies?): Boolean = when (species) {

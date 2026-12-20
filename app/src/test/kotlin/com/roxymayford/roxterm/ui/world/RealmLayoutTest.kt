@@ -22,35 +22,35 @@ import org.junit.jupiter.api.Test
 class RealmLayoutTest {
 
     @Test
-    fun `base build creates 155x24 three-zone open-air world with extended earth lake beside dining`() {
+    fun `base build creates 160x24 three-zone open-air world with extended earth lake and bait shop beside dining`() {
         val world = RealmLayout.build(agentCount = 5)
         val map = world.tileMap
         val bounds = world.zoneBounds
 
-        assertEquals(155, map.width)
+        assertEquals(160, map.width)
         assertEquals(24, map.height)
         assertEquals(32, map.tileSize)
-        assertEquals(4960f, map.worldWidthPx)
+        assertEquals(5120f, map.worldWidthPx)
         assertEquals(768f, map.worldHeightPx)
         assertEquals(12, world.booths.size)
 
-        // Neraka tx 0..46 (47 tile), Bumi diperluas ke kiri untuk Danau tx 47..107 (61 tile, center 84), Surga tx 108..154 (47 tile).
-        assertEquals(84, bounds.centerTileX)
+        // Neraka tx 0..46 (47 tile), Bumi diperluas ke kiri untuk Danau & Bait Shop tx 47..112 (66 tile, center 89), Surga tx 113..159 (47 tile).
+        assertEquals(89, bounds.centerTileX)
         assertEquals(46, bounds.hellEndTileX)
-        assertEquals(108, bounds.heavenStartTileX)
+        assertEquals(113, bounds.heavenStartTileX)
         val hellTiles = bounds.hellEndTileX + 1
         val earthTiles = bounds.heavenStartTileX - bounds.hellEndTileX - 1
         val heavenTiles = map.width - bounds.heavenStartTileX
         assertEquals(47, hellTiles)
-        assertEquals(61, earthTiles)
+        assertEquals(66, earthTiles)
         assertEquals(47, heavenTiles)
         assertEquals(hellTiles, heavenTiles)
 
         assertEquals(WorldZone.HELL, bounds.zoneAtTile(46))
         assertEquals(WorldZone.EARTH, bounds.zoneAtTile(47))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(84))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(107))
-        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(108))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(89))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(112))
+        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(113))
 
         // Posisi spawn & White Door di pusat Bumi di atas Bedrock, dengan blok Dirt Lock solid di row 18.
         val centerTx = bounds.centerTileX
@@ -370,17 +370,22 @@ class RealmLayoutTest {
             assertTrue(booth.x > world.spawnX, "Bilik Bumi hanya di sisi kanan White Door")
         }
 
-        // Susunan padang rumput terbuka: Danau -> Dermaga -> Tempat Makan -> Rak Pancingan (dalam Sarang) -> Sarang NPC -> Yggdrasil -> Butler -> White Door.
+        // Susunan padang rumput terbuka: Danau -> Dermaga -> Obor -> Bait Shop -> Tempat Makan -> Rak Pancingan -> Sarang NPC -> Yggdrasil -> Butler -> White Door.
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.lakeLeftWorldX))
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.lakeDockX))
+        assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.baitShopX))
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.diningX))
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.fishingRackX))
         assertEquals(WorldZone.EARTH, world.zoneBounds.zoneAtWorldX(world.nestX))
+        assertEquals(world.spawnY, world.baitShopY)
         assertEquals(world.spawnY, world.diningY)
         assertEquals(world.spawnY, world.nestY)
         assertEquals(world.spawnY, world.fishingRackY)
+        val dockTorch = world.torches.first { it.zone == WorldZone.EARTH && it.x > world.lakeDockX && it.x < world.baitShopX }
         assertTrue(world.lakeRightWorldX < world.lakeDockX)
-        assertTrue(world.lakeDockX < world.diningX)
+        assertTrue(world.lakeDockX < dockTorch.x)
+        assertTrue(dockTorch.x < world.baitShopX)
+        assertTrue(world.baitShopX < world.diningX)
         assertTrue(world.diningX < world.fishingRackX)
         assertTrue(world.fishingRackX < world.nestX)
         assertTrue(world.nestX < world.yggdrasilX)

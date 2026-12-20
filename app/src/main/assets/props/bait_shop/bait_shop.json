@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "bait_shop",
+  "image": "sheet.png",
+  "frameWidth": 112,
+  "frameHeight": 80,
+  "columns": 4,
+  "anchor": {
+    "x": 56,
+    "y": 74
+  },
+  "animations": {
+    "open": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        230,
+        230,
+        230,
+        230
+      ],
+      "fps": 4.35,
+      "loop": true
+    },
+    "closed": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        450,
+        450,
+        450,
+        450
+      ],
+      "fps": 2.2,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

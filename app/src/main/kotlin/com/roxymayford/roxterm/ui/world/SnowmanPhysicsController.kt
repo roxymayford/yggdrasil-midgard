@@ -769,6 +769,7 @@ class SnowmanPhysicsController(
         if (worldX < earthMin || worldX > earthMax) return false
         if (worldX in (world.lakeLeftWorldX - 44f)..(world.lakeRightWorldX + 44f)) return false
         if (worldX in (world.nestShelter.leftWallX - 30f)..(world.nestShelter.rightWallX + 30f)) return false
+        if (abs(worldX - world.baitShopX) < 68f) return false
         if (abs(worldX - world.diningX) < 88f) return false
         if (abs(worldX - world.whiteDoorX) < 52f) return false
         if (abs(worldX - world.yggdrasilX) < 64f) return false

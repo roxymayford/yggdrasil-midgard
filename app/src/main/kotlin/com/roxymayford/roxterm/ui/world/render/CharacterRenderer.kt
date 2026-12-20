@@ -1154,7 +1154,99 @@ object CharacterRenderer {
     }
 
     /**
-     * Menggambar item yang sedang dipegang di tangan depan Devil (Joran Pancingan atau Ikan hasil tangkapan)
+     * Menggambar **Bait Shop (Toko Umpan & Pancingan)** dan **NPC Pak Nelayan** dengan kedalaman 2.5D:
+     * - Saat **BUKA** (`03:00–24:00`): dinding & atap belakang -> Pak Nelayan (`idle`/`greet`/`offer_bait`)
+     *   terpotong rapi di belakang meja -> meja depan & barang dagangan (`frontSheet`).
+     * - Saat **TUTUP** (`00:00–03:00`): shutter kayu turun bertuliskan `CLOSED`, lentera padam, Pak Nelayan istirahat.
+     */
+    fun drawBaitShopWithFisherman(
+        drawScope: DrawScope,
+        shopAtlas: LoadedCharacterAtlas?,
+        shopFrontSheet: ImageBitmap?,
+        fishermanAtlas: LoadedCharacterAtlas?,
+        worldX: Float,
+        worldY: Float,
+        isOpen: Boolean,
+        fishermanAnimName: String,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long
+    ) {
+        if (shopAtlas == null) return
+        val atlas = shopAtlas.atlas
+        val anchorScreenX = ((worldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val anchorScreenY = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+        val dstLeft = (anchorScreenX - atlas.anchor.x * worldScale).roundToInt()
+        val dstTop = (anchorScreenY - atlas.anchor.y * worldScale).roundToInt()
+        val dstW = (atlas.frameWidth * worldScale).roundToInt().coerceAtLeast(1)
+        val dstH = (atlas.frameHeight * worldScale).roundToInt().coerceAtLeast(1)
+
+        val clipName = if (isOpen) "open" else "closed"
+        val clip = selectAnimation(atlas = atlas, requestedName = clipName)
+        val frameIndex = if (clip != null) {
+            SpriteAtlasParser.resolveAnimationFrame(clip, elapsedMs)
+        } else {
+            if (isOpen) 0 else 4
+        }
+        val col = frameIndex % atlas.columns
+        val row = frameIndex / atlas.columns
+
+        // 1. Lapisan belakang toko (atau shutter tertutup penuh saat jam 00:00-03:00).
+        drawScope.drawImage(
+            image = shopAtlas.bodySheet,
+            srcOffset = IntOffset(col * atlas.frameWidth, row * atlas.frameHeight),
+            srcSize = IntSize(atlas.frameWidth, atlas.frameHeight),
+            dstOffset = IntOffset(dstLeft, dstTop),
+            dstSize = IntSize(dstW, dstH),
+            filterQuality = FilterQuality.None
+        )
+
+        if (!isOpen) return
+
+        // 2. NPC Pak Nelayan berdiri rapi di balik jendela meja kios (dipotong bawah pada y=74 lokal kios).
+        if (fishermanAtlas != null) {
+            val fAtlas = fishermanAtlas.atlas
+            val fClip = selectAnimation(atlas = fAtlas, requestedName = fishermanAnimName)
+            val fIdx = if (fClip != null) {
+                SpriteAtlasParser.resolveAnimationFrame(fClip, elapsedMs)
+            } else {
+                0
+            }
+            val fCol = fIdx % fAtlas.columns
+            val fRow = fIdx / fAtlas.columns
+            val fOffsetX = 32f
+            val fOffsetY = 26f
+            val maxVisH = (74 - 26).coerceAtMost(fAtlas.frameHeight)
+            val fDstLeft = (dstLeft + fOffsetX * worldScale).roundToInt()
+            val fDstTop = (dstTop + fOffsetY * worldScale).roundToInt()
+            val fDstW = (fAtlas.frameWidth * worldScale).roundToInt().coerceAtLeast(1)
+            val fDstH = (maxVisH * worldScale).roundToInt().coerceAtLeast(1)
+            drawScope.drawImage(
+                image = fishermanAtlas.bodySheet,
+                srcOffset = IntOffset(fCol * fAtlas.frameWidth, fRow * fAtlas.frameHeight),
+                srcSize = IntSize(fAtlas.frameWidth, maxVisH),
+                dstOffset = IntOffset(fDstLeft, fDstTop),
+                dstSize = IntSize(fDstW, fDstH),
+                filterQuality = FilterQuality.None
+            )
+        }
+
+        // 3. Lapisan meja depan + kotak cacing + toples umpan menyala + pelampung di depan pinggang Pak Nelayan.
+        if (shopFrontSheet != null) {
+            drawScope.drawImage(
+                image = shopFrontSheet,
+                srcOffset = IntOffset(col * atlas.frameWidth, 0),
+                srcSize = IntSize(atlas.frameWidth, atlas.frameHeight),
+                dstOffset = IntOffset(dstLeft, dstTop),
+                dstSize = IntSize(dstW, dstH),
+                filterQuality = FilterQuality.None
+            )
+        }
+    }
+
+    /**
+     * Menggambar item yang sedang dipegang di tangan depan Devil (Joran Pancingan 8-tier atau Ikan hasil tangkapan)
      * saat pemain memilih item non-Pedang Default di kotak Inventory bergaya Growtopia.
      */
     fun drawHeldItemForDevil(
@@ -1166,6 +1258,9 @@ object CharacterRenderer {
         playerY: Float,
         facingRight: Boolean,
         fishingPhase: FishingPhase,
+        isCatchCelebrating: Boolean = false,
+        fishingAnimElapsedMs: Long = 0L,
+        isFishSurging: Boolean = false,
         cameraOriginX: Float,
         cameraOriginY: Float,
         worldScale: Float,
@@ -1174,39 +1269,119 @@ object CharacterRenderer {
     ) {
         if (equippedItem is WorldEquippedItem.DefaultSwords || inventoryItems == null) return
         val dir = if (facingRight) 1f else -1f
-        val walkBob = if (fishingPhase == FishingPhase.IDLE && !reduceFlashing) {
+        val walkBob = if (fishingPhase == FishingPhase.IDLE && !isCatchCelebrating && !reduceFlashing) {
             sin(elapsedMs * 0.006).toFloat() * 1.1f
         } else {
             0f
         }
         when (equippedItem) {
             is WorldEquippedItem.FishingRod -> {
-                val rodBmp = inventoryItems.heldRodBitmap ?: return
+                val rodBmp = inventoryItems.heldRodBitmapFor(equippedItem.tier) ?: return
                 val biteShake = if ((fishingPhase == FishingPhase.BITE || fishingPhase == FishingPhase.FIGHTING) &&
                     !reduceFlashing
                 ) {
-                    val freq = if (fishingPhase == FishingPhase.FIGHTING) 0.055 else 0.045
-                    val amp = if (fishingPhase == FishingPhase.FIGHTING) 2.2f else 1.5f
+                    val freq = if (isFishSurging) 0.072 else if (fishingPhase == FishingPhase.FIGHTING) 0.055 else 0.045
+                    val amp = if (isFishSurging) 1.6f else if (fishingPhase == FishingPhase.FIGHTING) 1.1f else 0.8f
                     sin(elapsedMs * freq).toFloat() * amp
                 } else {
                     0f
                 }
-                // Handle joran di PNG 48×48 berada pada piksel (8, 38), ujung joran di (44, 6).
-                val handWorldX = playerX + dir * 2f
-                val handWorldY = playerY - 18f + walkBob + biteShake
+                // Koordinat persis 1:1 dengan kepalan dua tangan pada 20 frame memancing `devil_unarmed`!
+                val castStep = ((fishingAnimElapsedMs / 92L).toInt()).coerceIn(0, 3)
+                val waitStep = ((fishingAnimElapsedMs / 250L).toInt()) % 4
+                val biteStep = ((fishingAnimElapsedMs / 110L).toInt()) % 4
+                val fightStep = ((fishingAnimElapsedMs / 105L).toInt()) % 4
+                val catchStep = ((fishingAnimElapsedMs / 145L).toInt()) % 4
+                val handDx = when {
+                    fishingPhase == FishingPhase.CASTING -> when (castStep) {
+                        0 -> 6f
+                        1 -> 2f
+                        2 -> 17f
+                        else -> 15f
+                    }
+                    fishingPhase == FishingPhase.WAITING -> 14f
+                    fishingPhase == FishingPhase.BITE -> when (biteStep) {
+                        1 -> 10f
+                        3 -> 13f
+                        else -> 12f
+                    }
+                    fishingPhase == FishingPhase.FIGHTING || fishingPhase == FishingPhase.REELING -> when (fightStep) {
+                        0 -> 10f
+                        1 -> 6f
+                        2 -> 13f
+                        else -> 7f
+                    }
+                    isCatchCelebrating -> if (catchStep in 1..2) 15f else 14f
+                    else -> 11f
+                }
+                val handDy = when {
+                    fishingPhase == FishingPhase.CASTING -> when (castStep) {
+                        0 -> -32f
+                        1 -> -37f
+                        2 -> -29f
+                        else -> -25f
+                    }
+                    fishingPhase == FishingPhase.WAITING -> if (waitStep in 1..2) -23f else -24f
+                    fishingPhase == FishingPhase.BITE -> when (biteStep) {
+                        1 -> -31f
+                        3 -> -27f
+                        else -> -29f
+                    }
+                    fishingPhase == FishingPhase.FIGHTING || fishingPhase == FishingPhase.REELING -> when (fightStep) {
+                        0 -> -25f
+                        1 -> -27f
+                        2 -> -23f
+                        else -> -27f
+                    }
+                    isCatchCelebrating -> when (catchStep) {
+                        0 -> -27f
+                        1 -> -36f
+                        2 -> -34f
+                        else -> -26f
+                    }
+                    else -> -23f + walkBob
+                }
+                val tiltDeg = when {
+                    fishingPhase == FishingPhase.CASTING -> when (castStep) {
+                        0 -> -38f
+                        1 -> -68f
+                        2 -> 24f
+                        else -> 8f
+                    }
+                    fishingPhase == FishingPhase.WAITING -> when (waitStep) {
+                        1, 2 -> 2f
+                        3 -> -1f
+                        else -> 0f
+                    }
+                    fishingPhase == FishingPhase.BITE -> when (biteStep) {
+                        0 -> -18f
+                        1 -> -26f
+                        2 -> -16f
+                        else -> -10f
+                    } + biteShake * 2.0f
+                    fishingPhase == FishingPhase.FIGHTING || fishingPhase == FishingPhase.REELING -> when (fightStep) {
+                        0 -> -18f
+                        1 -> -34f
+                        2 -> 6f
+                        else -> -30f
+                    } + biteShake * (if (isFishSurging) 3.5f else 2.2f)
+                    isCatchCelebrating -> when (catchStep) {
+                        0 -> -12f
+                        1 -> -28f
+                        2 -> -24f
+                        else -> -8f
+                    }
+                    else -> 0f
+                }
+                // Pivot gagang joran di PNG 48×48 berada pada piksel (10, 36), ujung joran di (44, 6).
+                val handWorldX = playerX + dir * handDx
+                val handWorldY = playerY + handDy + biteShake * 0.5f
                 val handScreenX = ((handWorldX - cameraOriginX) * worldScale).roundToInt().toFloat()
                 val handScreenY = ((handWorldY - cameraOriginY) * worldScale).roundToInt().toFloat()
                 val spriteW = (48f * worldScale).roundToInt().coerceAtLeast(1)
                 val spriteH = (48f * worldScale).roundToInt().coerceAtLeast(1)
-                val handleLocalX = 8f * worldScale
-                val handleLocalY = 38f * worldScale
-                val tiltDeg = when (fishingPhase) {
-                    FishingPhase.CASTING -> -12f
-                    FishingPhase.BITE -> 8f + biteShake * 2f
-                    FishingPhase.FIGHTING -> -6f + biteShake * 3.5f
-                    FishingPhase.REELING -> -18f
-                    else -> 0f
-                }
+                val handleLocalX = 10f * worldScale
+                val handleLocalY = 36f * worldScale
                 drawScope.withTransform({
                     scale(
                         scaleX = dir,
@@ -1227,6 +1402,13 @@ object CharacterRenderer {
                         filterQuality = FilterQuality.None
                     )
                 }
+                // Kepalan jari depan menggenggam MENUTUPI gagang joran (3D grip nyata!).
+                val px = maxOf(1f, worldScale.roundToInt().toFloat())
+                val fx = (handScreenX - px * 1.5f).roundToInt().toFloat()
+                val fy = (handScreenY - px * 1.5f).roundToInt().toFloat()
+                drawScope.drawRect(nameplateOuterColor, Offset(fx - px, fy - px), Size(px * 5f, px * 4f))
+                drawScope.drawRect(Color(0xFFD68E68), Offset(fx, fy), Size(px * 3f, px * 2f))
+                drawScope.drawRect(Color(0xFFF3BC91), Offset(fx, fy), Size(px * 2f, px))
             }
             is WorldEquippedItem.HeldFish -> {
                 val species = equippedItem.species
@@ -1296,12 +1478,13 @@ object CharacterRenderer {
             FishingPhase.REELING -> 1.5f * worldScale
             FishingPhase.IDLE -> 0f
         }
+        val rodTier = fishing.activeRodTier
         val lineColor = when {
             fishing.phase == FishingPhase.FIGHTING && fishing.isFishSurging -> Color(0xFFFF4242)
             fishing.phase == FishingPhase.FIGHTING && fishing.lineTension > 0.45f -> Color(0xFFFF9636)
             fishing.phase == FishingPhase.FIGHTING && fishing.isFishInZone -> Color(0xFF7BF08C)
             fishing.phase == FishingPhase.BITE -> Color(0xFFFFF394)
-            else -> Color(0xFFD9F0FF)
+            else -> Color(rodTier.lineColorArgb)
         }
         val lineStroke = if (fishing.phase == FishingPhase.FIGHTING && fishing.isFishSurging) {
             maxOf(2.2f, px * 1.0f)
@@ -1360,12 +1543,12 @@ object CharacterRenderer {
                 strokeWidth = maxOf(1f, px * 0.55f),
                 alpha = 0.72f
             )
-            // Umpan berkilau mungil (bait) yang bakal didatangi & dimakan ikan!
+            // Umpan berkilau mungil (bait) sesuai jenis bait aktif yang dipakai pemain!
             drawScope.drawRect(
-                color = Color(0xFFFF7A5C),
+                color = Color(fishing.activeBaitType.hookColorArgb),
                 topLeft = Offset(bobX - px * 1.5f, hookY - px),
                 size = Size(px * 3f, px * 2f),
-                alpha = 0.90f
+                alpha = 0.94f
             )
         }
 
@@ -1404,14 +1587,14 @@ object CharacterRenderer {
             )
         }
 
-        // Pelampung piksel merah-putih mengapung di air danau.
+        // Pelampung piksel bertema tier joran mengapung di air danau.
         val bw = px * 4f
         val bh = px * 5f
         val bl = (bobX - bw * 0.5f).roundToInt().toFloat()
         val bt = (bobY - bh * 0.65f).roundToInt().toFloat()
         drawScope.drawRect(nameplateOuterColor, Offset(bl - px, bt - px), Size(bw + px * 2f, bh + px * 2f))
-        drawScope.drawRect(Color(0xFFE6253A), Offset(bl, bt), Size(bw, bh * 0.52f))
-        drawScope.drawRect(Color(0xFFF7F8FC), Offset(bl, bt + bh * 0.52f), Size(bw, bh * 0.48f))
+        drawScope.drawRect(Color(rodTier.bobberTopColorArgb), Offset(bl, bt), Size(bw, bh * 0.52f))
+        drawScope.drawRect(Color(rodTier.bobberBotColorArgb), Offset(bl, bt + bh * 0.52f), Size(bw, bh * 0.48f))
 
         // Tanda seru `!` berkedip di atas pelampung saat ikan menyambar kail!
         if (fishing.phase == FishingPhase.BITE) {

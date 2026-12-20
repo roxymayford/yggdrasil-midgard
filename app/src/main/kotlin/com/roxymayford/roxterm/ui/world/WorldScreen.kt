@@ -73,11 +73,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.roxymayford.roxterm.core.common.DefaultAppDispatchers
 import com.roxymayford.roxterm.core.common.SafeLogger
 import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.BaitShopSchedule
 import com.roxymayford.roxterm.domain.model.ButlerMood
 import com.roxymayford.roxterm.domain.model.ButlerSummary
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.FishSpecies
+import com.roxymayford.roxterm.domain.model.FishingBaitType
+import com.roxymayford.roxterm.domain.model.FishingRodTier
 import com.roxymayford.roxterm.domain.model.HdShaderFeatureResolver
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyPin
@@ -91,6 +94,7 @@ import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
 import com.roxymayford.roxterm.ui.world.camera.CameraController
 import com.roxymayford.roxterm.ui.world.camera.WorldZoomMath
 import com.roxymayford.roxterm.ui.world.hud.AgentRosterDialog
+import com.roxymayford.roxterm.ui.world.hud.BaitShopDialog
 import com.roxymayford.roxterm.ui.world.hud.BotInteractModalDialog
 import com.roxymayford.roxterm.ui.world.hud.CreateAgentSessionDialog
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaBannerStrip
@@ -233,6 +237,8 @@ class WorldSimulationState {
     var isPlayerNearHearthBot = false
     var lastStepFishingPhase: FishingPhase = FishingPhase.IDLE
     var lastStepCaughtFish: FishSpecies? = null
+    var lastStepCaughtCount: Int = 1
+    var lastStepBonusCoins: Int = 0
     var lastStepFishingNotice: String? = null
     var lastStepBiteTriggered: Boolean = false
     var lastStepDiningFishCount: Int = 0
@@ -344,6 +350,8 @@ class WorldSimulationState {
         fishingController.cancel()
         lastStepFishingPhase = FishingPhase.IDLE
         lastStepCaughtFish = null
+        lastStepCaughtCount = 1
+        lastStepBonusCoins = 0
         lastStepFishingNotice = null
         lastStepBiteTriggered = false
         isPlayerGrabbedState.value = false
@@ -380,6 +388,8 @@ class WorldSimulationState {
         fishingController.reset()
         lastStepFishingPhase = FishingPhase.IDLE
         lastStepCaughtFish = null
+        lastStepCaughtCount = 1
+        lastStepBonusCoins = 0
         lastStepFishingNotice = null
         lastStepBiteTriggered = false
         isPlayerGrabbedState.value = false
@@ -643,6 +653,10 @@ class WorldSimulationState {
         val playerMovedOrJumped = hasActiveMove ||
             jumpPressedInFrame ||
             (!fishingController.isFighting && (abs(playerBody.vx) > 20f || !playerBody.grounded || playerBody.inWater))
+        val isNightOrWeather = daySeconds >= 18f * 3_600f ||
+            daySeconds < 6f * 3_600f ||
+            weatherController.rainIntensity > 0.1f ||
+            activeSeason == WorldSeason.WINTER
         val fishingRes = fishingController.step(
             dtSec = dtSec,
             playerX = playerBody.posX,
@@ -653,7 +667,8 @@ class WorldSimulationState {
             world = world,
             elapsedMs = elapsedMs,
             reduceFlashing = reduceFlashing,
-            reelHeld = inputController.actionHeld
+            reelHeld = inputController.actionHeld,
+            isNightOrWeather = isNightOrWeather
         )
         val surgingNow = fishingController.isFighting && fishingController.isFishSurging
         if (isFishSurgingState.value != surgingNow) {
@@ -685,6 +700,8 @@ class WorldSimulationState {
         }
         lastStepFishingPhase = fishingController.phase
         lastStepCaughtFish = fishingRes.caughtFish
+        lastStepCaughtCount = fishingRes.caughtCount
+        lastStepBonusCoins = fishingRes.bonusCoins
         lastStepFishingNotice = fishingRes.noticeMessage
         lastStepBiteTriggered = fishingRes.biteTriggered
 
@@ -832,8 +849,10 @@ class WorldSimulationState {
         playerPose.vy = playerBody.vy
         playerPose.facingRight = playerBody.facingRight
         playerPose.grounded = playerBody.grounded
+        val fishAnimOverride = fishingController.devilFishingAnimName
         val nextAnim = when {
             livingInteraction.isPlayerGrabbed -> PlayerReactionKind.SHOCKED.clipName
+            fishAnimOverride != null -> fishAnimOverride
             actionAnimRemainingMs > 0L -> "action"
             interactionRes.activeClipOverride != null -> interactionRes.activeClipOverride
             else -> playerBody.animName
@@ -1422,7 +1441,16 @@ fun WorldRoute(
                 viewModel.simulationState.playerBody.posX,
                 viewModel.simulationState.playerBody.posY
             )
-        }
+        },
+        onBaitShopTapped = { viewModel.onBaitShopTapped() },
+        onDismissBaitShop = viewModel::onDismissBaitShop,
+        onSellFish = viewModel::onSellFish,
+        onSellCommonRareFish = viewModel::onSellCommonRareFish,
+        onBuyBait = viewModel::onBuyBait,
+        onSelectBait = viewModel::onSelectBait,
+        onClaimDailyFreeBait = { viewModel.onClaimDailyFreeBait() },
+        onBuyFishingRod = viewModel::onBuyFishingRod,
+        onEquipFishingRod = viewModel::onEquipFishingRod
     )
 }
 
@@ -1484,12 +1512,21 @@ fun WorldScreen(
     onHideRatatoskrBubble: () -> Unit = {},
     onEquipInventoryItem: (String) -> Unit = {},
     onPlaceFishAtDining: (FishSpecies) -> Unit = {},
-    onFishCaught: (FishSpecies, String?) -> Unit = { _, _ -> },
+    onFishCaught: (FishSpecies, Int, Int, String?) -> Unit = { _, _, _, _ -> },
     onFishingRuntimeSync: (FishingPhase, String?, Boolean) -> Unit = { _, _, _ -> },
     onDiningFishCountChanged: (Int) -> Unit = {},
     onFishingRackTapped: () -> Unit = {},
     onDiningTableTapped: () -> Unit = {},
-    onLakeTapped: () -> Unit = {}
+    onLakeTapped: () -> Unit = {},
+    onBaitShopTapped: () -> Unit = {},
+    onDismissBaitShop: () -> Unit = {},
+    onSellFish: (FishSpecies, Int) -> Unit = { _, _ -> },
+    onSellCommonRareFish: () -> Unit = {},
+    onBuyBait: (FishingBaitType, Boolean) -> Unit = { _, _ -> },
+    onSelectBait: (FishingBaitType) -> Unit = {},
+    onClaimDailyFreeBait: () -> Unit = {},
+    onBuyFishingRod: (FishingRodTier) -> Unit = {},
+    onEquipFishingRod: (FishingRodTier) -> Unit = {}
 ) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -1650,6 +1687,7 @@ fun WorldScreen(
                     !simulation.livingInteraction.isAnyInteractionActive &&
                     !simulation.seasonController.isSnowstormActive &&
                     !simulation.fishingController.isActive &&
+                    simulation.fishingController.catchCelebrateRemainingSec <= 0f &&
                     !simulation.fishingController.isKrakenVisible &&
                     !simulation.diningFeastController.hasFish &&
                     !simulation.torchLighterController.isBusyLightingTorches &&
@@ -1679,7 +1717,12 @@ fun WorldScreen(
                 )
                 val caughtNow = simulation.lastStepCaughtFish
                 if (caughtNow != null) {
-                    latestOnFishCaught(caughtNow, simulation.lastStepFishingNotice)
+                    latestOnFishCaught(
+                        caughtNow,
+                        simulation.lastStepCaughtCount,
+                        simulation.lastStepBonusCoins,
+                        simulation.lastStepFishingNotice
+                    )
                 } else if (simulation.lastStepFishingPhase != latestFishingPhase ||
                     simulation.lastStepFishingNotice != null ||
                     simulation.lastStepBiteTriggered
@@ -1722,7 +1765,8 @@ fun WorldScreen(
         uiState.agentNodes.firstOrNull { it.sessionName == uiState.activeBotSessionName }
     }
     val characterIcons = spriteBundle?.characterIcons ?: emptyMap()
-    val isLakeFrozenNow = uiState.activeSeason == WorldSeason.WINTER
+    val isLakeFrozenNow = uiState.activeSeason == WorldSeason.WINTER &&
+        !(uiState.inventoryState.equippedRodTier?.canFishFrozenLake ?: false)
     val handleActionPress: () -> Unit = {
         if (simulation.livingInteraction.isPlayerGrabbed) {
             simulation.livingInteraction.registerEscapeTap()
@@ -1802,6 +1846,7 @@ fun WorldScreen(
                         onFishingRackTapped = onFishingRackTapped,
                         onDiningTableTapped = onDiningTableTapped,
                         onLakeTapped = onLakeTapped,
+                        onBaitShopTapped = onBaitShopTapped,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -1912,6 +1957,7 @@ fun WorldScreen(
                     onFishingRackTapped = onFishingRackTapped,
                     onDiningTableTapped = onDiningTableTapped,
                     onLakeTapped = onLakeTapped,
+                    onBaitShopTapped = onBaitShopTapped,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -2164,6 +2210,22 @@ fun WorldScreen(
         )
     }
 
+    if (uiState.showBaitShopDialog) {
+        BaitShopDialog(
+            inventoryState = uiState.inventoryState,
+            inventoryItems = spriteBundle?.inventoryItems,
+            fishermanPortrait = spriteBundle?.fishermanAtlas?.iconBitmap,
+            onSellFish = onSellFish,
+            onSellCommonRareFish = onSellCommonRareFish,
+            onBuyBait = onBuyBait,
+            onSelectBait = onSelectBait,
+            onClaimDailyFreeBait = onClaimDailyFreeBait,
+            onBuyRod = onBuyFishingRod,
+            onEquipRod = onEquipFishingRod,
+            onDismiss = onDismissBaitShop
+        )
+    }
+
     WorldHostKeyDialogs(
         pendingPin = uiState.pendingHostKeyPin,
         mismatchInfo = uiState.hostKeyMismatchInfo,
@@ -2225,6 +2287,7 @@ private fun WorldPlatformerViewport(
     onFishingRackTapped: () -> Unit = {},
     onDiningTableTapped: () -> Unit = {},
     onLakeTapped: () -> Unit = {},
+    onBaitShopTapped: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val latestWorld by rememberUpdatedState(worldLayout)
@@ -2245,6 +2308,7 @@ private fun WorldPlatformerViewport(
     val latestOnFishingRackTapped by rememberUpdatedState(onFishingRackTapped)
     val latestOnDiningTableTapped by rememberUpdatedState(onDiningTableTapped)
     val latestOnLakeTapped by rememberUpdatedState(onLakeTapped)
+    val latestOnBaitShopTapped by rememberUpdatedState(onBaitShopTapped)
     val hardwareActionDown = remember { booleanArrayOf(false) }
     val hdShaderPipeline = remember { HdShaderPipeline() }
     val lakeWaterRenderer = remember { LakeWaterRenderer() }
@@ -2508,6 +2572,15 @@ private fun WorldPlatformerViewport(
                     ) {
                         simulation.lastUserActivityWallMs = System.currentTimeMillis()
                         latestOnFishingRackTapped()
+                        return
+                    }
+
+                    // Ketuk langsung pada Bait Shop (tanpa tombol & tanpa auto-interact!)
+                    if (abs(worldX - latestWorld.baitShopX) <= 56f &&
+                        worldY in (latestWorld.baitShopY - 76f)..(latestWorld.baitShopY + 8f)
+                    ) {
+                        simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                        latestOnBaitShopTapped()
                         return
                     }
 
@@ -2898,6 +2971,33 @@ private fun WorldPlatformerViewport(
                     elapsedMs = simulation.elapsedMs
                 )
             }
+            // Bait Shop + NPC Pak Nelayan di antara Obor tepi dermaga dan Tempat Makan (tanpa tombol/prompt apa pun!).
+            if (worldLayout.baitShopX + 72f >= effectiveCamX &&
+                worldLayout.baitShopX - 72f <= effectiveCamX + visibleWorldW
+            ) {
+                val isBaitShopOpen = BaitShopSchedule.isOpen(currentDaySeconds)
+                val isPlayerNearShop = abs(simulation.playerPose.x - worldLayout.baitShopX) <= 84f
+                val fishermanAnim = when {
+                    uiState.showBaitShopDialog -> "offer_bait"
+                    isPlayerNearShop -> "greet"
+                    else -> "idle"
+                }
+                CharacterRenderer.drawBaitShopWithFisherman(
+                    drawScope = this,
+                    shopAtlas = spriteBundle?.baitShopAtlas,
+                    shopFrontSheet = spriteBundle?.baitShopFrontSheet,
+                    fishermanAtlas = spriteBundle?.fishermanAtlas,
+                    worldX = worldLayout.baitShopX,
+                    worldY = worldLayout.baitShopY,
+                    isOpen = isBaitShopOpen,
+                    fishermanAnimName = fishermanAnim,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
+                )
+            }
+
             if (worldLayout.diningX + 96f >= effectiveCamX &&
                 worldLayout.diningX - 96f <= effectiveCamX + visibleWorldW
             ) {
@@ -3341,6 +3441,9 @@ private fun WorldPlatformerViewport(
                         playerY = devilDrawY,
                         facingRight = simulation.playerPose.facingRight,
                         fishingPhase = simulation.fishingController.phase,
+                        isCatchCelebrating = simulation.fishingController.catchCelebrateRemainingSec > 0f,
+                        fishingAnimElapsedMs = simulation.fishingController.fishingAnimElapsedMs,
+                        isFishSurging = simulation.fishingController.isFishSurging,
                         cameraOriginX = effectiveCamX,
                         cameraOriginY = effectiveCamY,
                         worldScale = worldScale,

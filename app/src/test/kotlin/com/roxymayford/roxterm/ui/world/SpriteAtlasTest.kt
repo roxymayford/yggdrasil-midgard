@@ -771,6 +771,44 @@ class SpriteAtlasTest {
         assertEquals(64, unarmedAtlas.anchor.x)
         assertEquals(118, unarmedAtlas.anchor.y)
         assertTrue(File(resolvedUnarmed.parentFile, unarmedAtlas.image).isFile)
+        for (clipName in listOf("fish_cast", "fish_wait", "fish_bite", "fish_fight", "fish_catch")) {
+            val clip = unarmedAtlas.animations[clipName]
+            assertNotNull(clip, "devil_unarmed wajib punya animasi memancing '$clipName'")
+            assertEquals(4, clip?.frames?.size, "Klip '$clipName' wajib berisi 4 frame")
+        }
+
+        val baitShopFile = listOf(
+            File("src/main/assets/props/bait_shop/bait_shop.json"),
+            File("app/src/main/assets/props/bait_shop/bait_shop.json")
+        ).firstOrNull { it.isFile }
+        val resolvedBaitShop = requireNotNull(baitShopFile) { "bait_shop.json harus tersedia di assets/props/bait_shop" }
+        val baitShopAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedBaitShop.readText(Charsets.UTF_8),
+            expectedId = "bait_shop"
+        )
+        assertEquals(112, baitShopAtlas.frameWidth)
+        assertEquals(80, baitShopAtlas.frameHeight)
+        assertTrue(baitShopAtlas.animations.containsKey("open"))
+        assertTrue(baitShopAtlas.animations.containsKey("closed"))
+        assertTrue(File(resolvedBaitShop.parentFile, baitShopAtlas.image).isFile)
+        assertTrue(File(resolvedBaitShop.parentFile, "front_sheet.png").isFile)
+
+        val fishermanFile = listOf(
+            File("src/main/assets/characters/fisherman_npc/fisherman_npc.json"),
+            File("app/src/main/assets/characters/fisherman_npc/fisherman_npc.json")
+        ).firstOrNull { it.isFile }
+        val resolvedFisherman = requireNotNull(fishermanFile) { "fisherman_npc.json harus tersedia di assets/characters/fisherman_npc" }
+        val fishermanAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedFisherman.readText(Charsets.UTF_8),
+            expectedId = "fisherman_npc"
+        )
+        assertEquals(48, fishermanAtlas.frameWidth)
+        assertEquals(52, fishermanAtlas.frameHeight)
+        for (clip in listOf("idle", "greet", "offer_bait")) {
+            assertEquals(4, fishermanAtlas.animations.getValue(clip).frames.size)
+        }
+        assertTrue(File(resolvedFisherman.parentFile, fishermanAtlas.image).isFile)
+        assertTrue(File(resolvedFisherman.parentFile, "icon.png").isFile)
 
         val rackFile = listOf(
             File("src/main/assets/props/fishing_rack/fishing_rack.json"),
@@ -880,9 +918,34 @@ class SpriteAtlasTest {
             "fish_kraken",
             "fish_mosasaurus",
             "fish_megalodon",
-            "fish_moby_dick"
+            "fish_moby_dick",
+            "rod_steel",
+            "rod_diamond",
+            "rod_zombie",
+            "rod_golden",
+            "rod_heavenly",
+            "rod_hell",
+            "rod_yggdrasil",
+            "gold_coin",
+            "bait_normal",
+            "bait_worm",
+            "bait_shrimp",
+            "bait_squid",
+            "bait_blood",
+            "bait_royal"
         )) {
             assertTrue(itemsSpec.icons.containsKey(key), "Ikon '$key' wajib terdaftar di inventory_items.json")
+        }
+        for (rodId in listOf(
+            "rod_steel",
+            "rod_diamond",
+            "rod_zombie",
+            "rod_golden",
+            "rod_heavenly",
+            "rod_hell",
+            "rod_yggdrasil"
+        )) {
+            assertTrue(File(resolvedItems.parentFile, "held_$rodId.png").isFile, "held_$rodId.png wajib tersedia")
         }
     }
 }

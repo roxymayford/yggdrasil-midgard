@@ -12,7 +12,7 @@ plugins {
 val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
 val resolvedVersionCode = providers.environmentVariable("YGG_VERSION_CODE").orNull?.toIntOrNull()
     ?: if (ciRunNumber != null) 100 + ciRunNumber else 7
-val baseVersionName = "2.5.0"
+val baseVersionName = "2.6.0"
 val resolvedVersionName = baseVersionName
 
 val signingStoreFilePath = providers.environmentVariable("SIGNING_KEYSTORE_PATH").orNull

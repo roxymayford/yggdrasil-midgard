@@ -22,12 +22,16 @@ import com.roxymayford.roxterm.domain.model.AgentReconciler
 import com.roxymayford.roxterm.domain.model.AgentRosterEntry
 import com.roxymayford.roxterm.domain.model.AgentSession
 import com.roxymayford.roxterm.domain.model.AgentStatus
+import com.roxymayford.roxterm.domain.model.BaitShopSchedule
 import com.roxymayford.roxterm.domain.model.BotAppearanceRandomizer
 import com.roxymayford.roxterm.domain.model.CharacterSkin
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.CreatedHomeDirectory
+import com.roxymayford.roxterm.domain.model.DailyBaitResetSchedule
 import com.roxymayford.roxterm.domain.model.FishRarity
 import com.roxymayford.roxterm.domain.model.FishSpecies
+import com.roxymayford.roxterm.domain.model.FishingBaitType
+import com.roxymayford.roxterm.domain.model.FishingRodTier
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.HostKeyMismatchInfo
 import com.roxymayford.roxterm.domain.model.HostKeyPin
@@ -190,7 +194,8 @@ data class WorldUiState(
     val isNearDining: Boolean = false,
     val isNearLakeShore: Boolean = false,
     val fishingPhase: FishingPhase = FishingPhase.IDLE,
-    val diningFishCount: Int = 0
+    val diningFishCount: Int = 0,
+    val showBaitShopDialog: Boolean = false
 )
 
 /**
@@ -1335,7 +1340,7 @@ class WorldViewModel(
                 _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
                 persistInventoryState()
             }
-            current.isHoldingFishingRod -> {
+            current.equippedRodTier == FishingRodTier.BAMBOO -> {
                 if (simulationState.fishingController.isActive) {
                     simulationState.fishingController.cancel()
                 }
@@ -1405,6 +1410,179 @@ class WorldViewModel(
         }
     }
 
+    /**
+     * Menangani ketukan langsung pada **Bait Shop** di Canvas (tanpa tombol & tanpa auto-interact):
+     * - Tutup pukul `00:00–03:00`: hanya memberi tahu status tutup.
+     * - Buka pukul `03:00–24:00`: membuka dialog Jual Ikan & Beli 7 Rod spesial.
+     */
+    fun onBaitShopTapped(daySeconds: Float = CelestialOrbitMath.currentLocalSecondsOfDay()) {
+        if (!BaitShopSchedule.isOpen(daySeconds)) {
+            _uiState.update { state ->
+                state.copy(
+                    showBaitShopDialog = false,
+                    bannerMessage = "Toko Umpan tutup pukul 00:00–03:00 — Pak Nelayan sedang istirahat.",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        _uiState.update { state -> state.copy(showBaitShopDialog = true) }
+        _feedbackCues.tryEmit(WorldFeedbackCue.INTERACT_TRIGGERED)
+    }
+
+    /** Menutup dialog Bait Shop. */
+    fun onDismissBaitShop() {
+        _uiState.update { state -> state.copy(showBaitShopDialog = false) }
+    }
+
+    /** Menjual [quantity] ekor [species] di Bait Shop untuk mendapatkan Koin Emas. */
+    fun onSellFish(species: FishSpecies, quantity: Int = 1) {
+        val sold = _uiState.value.inventoryState.sellFish(species, quantity) ?: return
+        val (nextInv, earned) = sold
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = nextInv,
+                bannerMessage = "Terjual ${quantity.coerceAtMost(_uiState.value.inventoryState.fishCounts[species] ?: 1)}x ${species.displayName} (+$earned koin)!",
+                isBannerError = false
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+        persistInventoryState()
+    }
+
+    /** Menjual cepat ikan kategori Biasa hingga Langka (melindungi ikan Epik & Mitos tetap di tas). */
+    fun onSellCommonRareFish() {
+        val sold = _uiState.value.inventoryState.sellAllFish(includeHighRarity = false) ?: return
+        val (nextInv, count, earned) = sold
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = nextInv,
+                bannerMessage = "Terjual $count ikan (+$earned koin)! Ikan Epik & Mitos tetap aman.",
+                isBannerError = false
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+        persistInventoryState()
+    }
+
+    /** Membeli joran spesial [tier] di Bait Shop dan langsung memakainya. */
+    fun onBuyFishingRod(tier: FishingRodTier) {
+        val current = _uiState.value.inventoryState
+        if (current.ownsRod(tier)) {
+            onEquipFishingRod(tier)
+            return
+        }
+        val bought = current.buyShopRod(tier)
+        if (bought == null) {
+            val missing = (tier.priceCoins - current.coins).coerceAtLeast(1)
+            _uiState.update { state ->
+                state.copy(
+                    bannerMessage = "Koin belum cukup untuk ${tier.displayName} (kurang $missing koin). Jual ikan dulu!",
+                    isBannerError = true
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = bought,
+                bannerMessage = "Membeli & memakai ${tier.displayName} (+${tier.easeBonusPct}% mudah lawan ikan)!",
+                isBannerError = false
+            )
+        }
+        simulationState.particlePool.emitInteractBurst(currentWorld.baitShopX, currentWorld.baitShopY - 36f)
+        _feedbackCues.tryEmit(WorldFeedbackCue.AGENT_TASK_DONE)
+        persistInventoryState()
+    }
+
+    /** Memakai joran [tier] yang sudah dimiliki langsung dari Bait Shop. */
+    fun onEquipFishingRod(tier: FishingRodTier) {
+        val current = _uiState.value.inventoryState
+        if (!current.ownsRod(tier)) return
+        val next = current.equipItem(tier.itemId)
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = next,
+                bannerMessage = "Memakai ${tier.displayName} (+${tier.easeBonusPct}% mudah).",
+                isBannerError = false
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        persistInventoryState()
+    }
+
+    /** Membeli umpan [type] (1x atau paket 5x) di Bait Shop dan menjadikannya umpan aktif. */
+    fun onBuyBait(type: FishingBaitType, packOfFive: Boolean) {
+        val qty = if (packOfFive) 5 else 1
+        val cost = if (packOfFive) type.pricePack5Coins else type.priceSingleCoins
+        val current = _uiState.value.inventoryState
+        val bought = current.buyBait(type, quantity = qty, totalCost = cost)
+        if (bought == null) {
+            val missing = (cost - current.coins).coerceAtLeast(1)
+            _uiState.update { state ->
+                state.copy(
+                    bannerMessage = "Koin belum cukup untuk ${qty}x ${type.displayName} (kurang $missing koin).",
+                    isBannerError = true
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = bought,
+                bannerMessage = "Membeli ${qty}x ${type.displayName} (stok: ${bought.baitCount(type)})!",
+                isBannerError = false
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+        persistInventoryState()
+    }
+
+    /** Memilih umpan [type] yang dimiliki sebagai umpan aktif untuk lemparan pancing berikutnya. */
+    fun onSelectBait(type: FishingBaitType) {
+        val current = _uiState.value.inventoryState
+        if (current.baitCount(type) <= 0) return
+        val next = current.selectBait(type)
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = next,
+                bannerMessage = "Umpan aktif: ${type.displayName} (sisa ${next.baitCount(type)}).",
+                isBannerError = false
+            )
+        }
+        _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+        persistInventoryState()
+    }
+
+    /** Mengklaim `10x Normal Bait` gratis harian dari Pak Nelayan (reset setiap pukul `07:00` pagi). */
+    fun onClaimDailyFreeBait(nowEpochMs: Long = System.currentTimeMillis()) {
+        val cycleKey = DailyBaitResetSchedule.cycleKeyFor(nowEpochMs)
+        val claimed = _uiState.value.inventoryState.claimDailyFreeNormalBait(cycleKey)
+        if (claimed == null) {
+            _uiState.update { state ->
+                state.copy(
+                    bannerMessage = "Umpan gratis hari ini sudah diambil. Reset lagi besok pukul 07:00 pagi!",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = claimed,
+                bannerMessage = "Pak Nelayan memberimu +10 Normal Bait gratis! (Stok: ${claimed.baitCount(FishingBaitType.NORMAL)})",
+                isBannerError = false
+            )
+        }
+        simulationState.particlePool.emitInteractBurst(currentWorld.baitShopX, currentWorld.baitShopY - 36f)
+        _feedbackCues.tryEmit(WorldFeedbackCue.QUICK_REPLY_SENT)
+        persistInventoryState()
+    }
+
     /** Menangani ketukan langsung pada area Danau Bumi di Canvas untuk melempar atau menarik kail pancing. */
     fun onLakeTapped(playerX: Float, playerY: Float) {
         if (simulationState.fishingController.isActive) {
@@ -1413,9 +1591,10 @@ class WorldViewModel(
         }
         val state = _uiState.value
         if (!state.inventoryState.isHoldingFishingRod) {
+            val hasAnyRod = state.inventoryState.hasFishingRod || state.inventoryState.ownedShopRods.isNotEmpty()
             val msg = if (state.activeSeason == WorldSeason.WINTER) {
-                "Danau Bumi membeku di musim salju — bisa diinjak dan diseberangi!"
-            } else if (!state.inventoryState.hasFishingRod) {
+                "Danau Bumi membeku di musim salju — bisa diinjak dan diseberangi (atau gunakan Yggdrasil Rod)!"
+            } else if (!hasAnyRod) {
                 "Ambil Pancingan dulu di Rak dalam Sarang NPC untuk memancing di danau."
             } else {
                 "Pilih Pancingan dari kotak Inventory untuk memancing di danau."
@@ -1470,8 +1649,15 @@ class WorldViewModel(
     }
 
     /** Dipanggil dari loop simulasi saat ikan berhasil dipancing hingga masuk ke tangan Devil. */
-    fun onFishCaught(species: FishSpecies, noticeMessage: String?) {
-        val next = _uiState.value.inventoryState.addFish(species)
+    fun onFishCaught(
+        species: FishSpecies,
+        count: Int = 1,
+        bonusCoins: Int = 0,
+        noticeMessage: String? = null
+    ) {
+        val next = _uiState.value.inventoryState
+            .addFish(species, delta = count)
+            .addCoins(bonusCoins)
         _uiState.update { state ->
             state.copy(
                 inventoryState = next,
@@ -1518,19 +1704,73 @@ class WorldViewModel(
     }
 
     private fun startFishingCast(playerX: Float, playerY: Float) {
-        val isFrozen = _uiState.value.activeSeason == WorldSeason.WINTER
-        when (simulationState.fishingController.startCast(playerX, playerY, currentWorld, isLakeFrozen = isFrozen)) {
+        val state = _uiState.value
+        val isFrozen = state.activeSeason == WorldSeason.WINTER
+        val activeRod = state.inventoryState.equippedRodTier ?: FishingRodTier.BAMBOO
+        if (!simulationState.fishingController.isWithinFishingShore(playerX, playerY, currentWorld)) {
+            _uiState.update {
+                it.copy(
+                    bannerMessage = "Berdiri di dermaga atau tepi Danau untuk melempar kail pancing.",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        if (isFrozen && !activeRod.canFishFrozenLake) {
+            _uiState.update {
+                it.copy(
+                    bannerMessage = "Danau membeku di musim salju — gunakan Yggdrasil Rod untuk menembus es!",
+                    isBannerError = false
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        // Konsumsi tepat 1 umpan setiap kali melempar kail pancing!
+        val consumed = state.inventoryState.consumeOneBait()
+        if (consumed == null) {
+            _uiState.update {
+                it.copy(
+                    bannerMessage = "Umpan habis! Beli bait di Bait Shop atau tunggu Pak Nelayan reset 10 Normal Bait jam 07:00.",
+                    isBannerError = true
+                )
+            }
+            _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+            return
+        }
+        val (nextInventory, usedBait) = consumed
+        val daySec = CelestialOrbitMath.currentLocalSecondsOfDay()
+        val isNight = daySec >= 18f * 3_600f || daySec < 6f * 3_600f
+        val isWeather = simulationState.weatherController.rainIntensity > 0.1f ||
+            state.activeSeason == WorldSeason.WINTER
+        val outcome = simulationState.fishingController.startCast(
+            playerX = playerX,
+            playerY = playerY,
+            world = currentWorld,
+            isLakeFrozen = isFrozen,
+            rodTier = activeRod,
+            isNightOrWeather = isNight || isWeather,
+            baitType = usedBait
+        )
+        when (outcome) {
             FishingCastOutcome.STARTED -> {
                 simulationState.playerBody.facingRight = simulationState.fishingController.castFacingRight
                 simulationState.playerPose.facingRight = simulationState.fishingController.castFacingRight
                 simulationState.lastUserActivityWallMs = System.currentTimeMillis()
-                _uiState.update { it.copy(fishingPhase = simulationState.fishingController.phase) }
+                _uiState.update {
+                    it.copy(
+                        inventoryState = nextInventory,
+                        fishingPhase = simulationState.fishingController.phase
+                    )
+                }
                 _feedbackCues.tryEmit(WorldFeedbackCue.CONTROL_TICK)
+                persistInventoryState()
             }
             FishingCastOutcome.LAKE_FROZEN -> {
                 _uiState.update {
                     it.copy(
-                        bannerMessage = "Danau membeku di musim salju — tidak bisa memancing saat beku!",
+                        bannerMessage = "Danau membeku di musim salju — gunakan Yggdrasil Rod untuk menembus es!",
                         isBannerError = false
                     )
                 }

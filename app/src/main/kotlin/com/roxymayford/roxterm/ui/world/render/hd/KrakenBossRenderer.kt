@@ -412,6 +412,7 @@ object KrakenBossRenderer {
      * - **Bar progres tangkapan** di kanan, dan **bar ketegangan senar (`TENSION`)** + tanda **`!`**
      *   berkedip merah di kiri saat ikan besar mengamuk (*SURGE*) agar pemain tahu kapan harus mengulur!
      */
+    @Suppress("UNUSED_PARAMETER")
     fun drawFishingMinigameHud(
         drawScope: DrawScope,
         fishing: FishingController,
@@ -430,32 +431,43 @@ object KrakenBossRenderer {
         val viewportH = drawScope.size.height
         if (viewportW <= 1f || viewportH <= 1f) return
 
-        val uiScale = (worldScale * 0.72f).coerceIn(1.35f, 2.8f)
-        val px = maxOf(1.5f, uiScale.roundToInt().toFloat())
-        val trackW = (18f * uiScale).roundToInt().toFloat()
-        val trackH = (96f * uiScale).roundToInt().toFloat()
-        val sideBarW = (6f * uiScale).roundToInt().toFloat()
-        val gap = (4f * uiScale).roundToInt().toFloat()
+        // Posisikan BESAR & jelas di sisi KIRI layar (screen-space, proporsional terhadap resolusi HP
+        // agar tetap besar di layar HD 1080x2400 sekalipun & tidak ikut mengecil saat zoom out!).
+        val isLandscape = viewportW > viewportH
+        val trackH = (viewportH * (if (isLandscape) 0.56f else 0.44f))
+            .coerceIn(220f, if (isLandscape) 680f else 920f)
+            .roundToInt()
+            .toFloat()
+        val px = (trackH / 120f).coerceIn(2f, 7f).roundToInt().toFloat()
+        val trackW = (trackH * 0.135f).coerceIn(44f, 112f).roundToInt().toFloat()
+        val sideBarW = (trackH * 0.052f).coerceIn(18f, 44f).roundToInt().toFloat()
+        val gap = (trackH * 0.022f).coerceIn(8f, 20f).roundToInt().toFloat()
         val totalW = sideBarW + gap + trackW + gap + sideBarW
 
-        // Posisikan di samping pemain ke arah danau (atau kanan pemain bila menghadap kanan), di-clamp aman!
-        val sideOffsetWorld = if (fishing.castFacingRight) 44f else -44f
-        val anchorScreenX = (playerX + sideOffsetWorld - cameraOriginX) * worldScale
-        val anchorScreenY = (playerY - 76f - cameraOriginY) * worldScale
-
         val shakeX = if (fishing.isFishSurging && !reduceFlashing) {
-            sin(elapsedMs * 0.055).toFloat() * 2.6f
+            sin(elapsedMs * 0.055).toFloat() * (px * 1.1f)
         } else {
             0f
         }
-        val left = (anchorScreenX - totalW * 0.5f + shakeX)
-            .coerceIn(12f, (viewportW - totalW - 12f).coerceAtLeast(12f))
+        val marginLeft = (viewportW * 0.032f).coerceIn(18f, 44f)
+        val left = (marginLeft + shakeX)
+            .coerceIn(10f, (viewportW - totalW - 12f).coerceAtLeast(10f))
             .roundToInt()
             .toFloat()
-        val top = (anchorScreenY - trackH * 0.5f)
-            .coerceIn(56f, (viewportH - trackH - 120f).coerceAtLeast(56f))
+        val topSafe = (viewportH * 0.14f).coerceAtLeast(110f)
+        val bottomSafe = (viewportH * 0.08f).coerceAtLeast(64f)
+        val top = ((viewportH - trackH) * 0.46f)
+            .coerceIn(topSafe, (viewportH - trackH - bottomSafe).coerceAtLeast(topSafe))
             .roundToInt()
             .toFloat()
+
+        // Latar kartu gelap transparan di belakang ketiga bar agar kontras tajam di atas langit maupun air.
+        val padCard = px * 2.5f
+        drawScope.drawRect(
+            color = hudOuter.copy(alpha = 0.72f),
+            topLeft = Offset(left - padCard, top - padCard),
+            size = Size(totalW + padCard * 2f, trackH + padCard * 2f)
+        )
 
         val tensionLeft = left
         val trackLeft = tensionLeft + sideBarW + gap
@@ -465,18 +477,18 @@ object KrakenBossRenderer {
         val tensionBorder = if (fishing.isFishSurging) hudBorderSurge else hudBorderCalm
         drawScope.drawRect(hudOuter, Offset(tensionLeft - px, top - px), Size(sideBarW + px * 2f, trackH + px * 2f))
         drawScope.drawRect(tensionBorder, Offset(tensionLeft, top), Size(sideBarW, trackH))
-        drawScope.drawRect(hudTrackBg, Offset(tensionLeft + px * 0.6f, top + px * 0.6f), Size(sideBarW - px * 1.2f, trackH - px * 1.2f))
-        val tensionFillH = (trackH - px * 1.6f) * fishing.lineTension.coerceIn(0f, 1f)
+        drawScope.drawRect(hudTrackBg, Offset(tensionLeft + px * 0.7f, top + px * 0.7f), Size(sideBarW - px * 1.4f, trackH - px * 1.4f))
+        val tensionFillH = (trackH - px * 1.8f) * fishing.lineTension.coerceIn(0f, 1f)
         if (tensionFillH > 1f) {
             val tCol = if (fishing.lineTension > 0.65f || fishing.isFishSurging) tensionRed else tensionOrange
             drawScope.drawRect(
                 color = tCol,
-                topLeft = Offset(tensionLeft + px * 0.8f, top + trackH - px * 0.8f - tensionFillH),
-                size = Size(sideBarW - px * 1.6f, tensionFillH)
+                topLeft = Offset(tensionLeft + px * 0.9f, top + trackH - px * 0.9f - tensionFillH),
+                size = Size(sideBarW - px * 1.8f, tensionFillH)
             )
         }
 
-        // 2. Track Utama Minigame (tengah)
+        // 2. Track Utama Minigame (tengah — lebar & tinggi dengan garis bantu 25%/50%/75%)
         val mainBorder = if (fishing.isFishSurging) hudBorderSurge else hudBorderCalm
         drawScope.drawRect(hudOuter, Offset(trackLeft - px, top - px), Size(trackW + px * 2f, trackH + px * 2f))
         drawScope.drawRect(mainBorder, Offset(trackLeft, top), Size(trackW, trackH))
@@ -486,8 +498,18 @@ object KrakenBossRenderer {
         val innerH = trackH - px * 2f
         drawScope.drawRect(hudTrackBg, Offset(innerX, innerY), Size(innerW, innerH))
 
+        // Garis bantu skala seperempat (25%, 50%, 75%) untuk memudahkan perkiraan posisi & kecepatan ikan.
+        for (q in 1..3) {
+            val tickY = innerY + innerH * (q * 0.25f)
+            drawScope.drawRect(
+                color = Color(0x38AAB6C8),
+                topLeft = Offset(innerX + px * 0.5f, tickY),
+                size = Size(innerW - px, maxOf(1f, px * 0.45f))
+            )
+        }
+
         // Bar Zona Tangkap Pemain (hijau menyala bila ikan masuk zona, oranye-merah saat surge)
-        val zoneHalfH = (fishing.activeZoneHalfSize * innerH).coerceAtLeast(px * 4f)
+        val zoneHalfH = (fishing.activeZoneHalfSize * innerH).coerceAtLeast(px * 5f)
         val zoneCenterY = innerY + (1f - fishing.fightZonePos.coerceIn(0f, 1f)) * innerH
         val zoneTop = (zoneCenterY - zoneHalfH).coerceIn(innerY, innerY + innerH - zoneHalfH * 2f)
         val zoneFill = when {
@@ -496,17 +518,25 @@ object KrakenBossRenderer {
             else -> zoneIdleFill
         }
         drawScope.drawRect(zoneFill, Offset(innerX + px * 0.5f, zoneTop), Size(innerW - px, zoneHalfH * 2f))
+        // Garis tepi atas & bawah zona tangkap agar batas perkiraan tajam terbaca.
+        val zoneEdgeCol = if (fishing.isFishSurging) tensionRed else zoneActiveHi
+        drawScope.drawRect(zoneEdgeCol, Offset(innerX + px * 0.5f, zoneTop), Size(innerW - px, px * 0.8f))
+        drawScope.drawRect(
+            zoneEdgeCol,
+            Offset(innerX + px * 0.5f, zoneTop + zoneHalfH * 2f - px * 0.8f),
+            Size(innerW - px, px * 0.8f)
+        )
         if (fishing.isFishInZone && !fishing.isFishSurging) {
             drawScope.drawRect(
                 color = zoneActiveHi,
-                topLeft = Offset(innerX + px, zoneTop + px * 0.5f),
-                size = Size(px * 1.5f, (zoneHalfH * 2f - px).coerceAtLeast(1f))
+                topLeft = Offset(innerX + px, zoneTop + px * 0.8f),
+                size = Size(px * 1.4f, (zoneHalfH * 2f - px * 1.6f).coerceAtLeast(1f))
             )
         }
 
-        // Ikon Ikan Target di dalam track
+        // Ikon Ikan Target besar di dalam track
         val fishCenterY = innerY + (1f - fishing.fightFishPos.coerceIn(0f, 1f)) * innerH
-        val iconSide = (innerW * 1.05f).roundToInt().coerceAtLeast(12)
+        val iconSide = (innerW * 0.96f).roundToInt().coerceAtLeast(24)
         val fish = fishing.hookedFish
         val srcOffset = if (fish != null) inventoryItems?.iconSrcOffset(fish.itemId) else null
         if (inventoryItems != null && srcOffset != null) {
@@ -533,28 +563,28 @@ object KrakenBossRenderer {
         // 3. Bar Progres Tangkapan (kanan) — mengisi penuh dari bawah ke atas -> MENANG!
         drawScope.drawRect(hudOuter, Offset(progressLeft - px, top - px), Size(sideBarW + px * 2f, trackH + px * 2f))
         drawScope.drawRect(progressGold, Offset(progressLeft, top), Size(sideBarW, trackH))
-        drawScope.drawRect(hudTrackBg, Offset(progressLeft + px * 0.6f, top + px * 0.6f), Size(sideBarW - px * 1.2f, trackH - px * 1.2f))
-        val progFillH = (trackH - px * 1.6f) * fishing.fightCatchProgress.coerceIn(0f, 1f)
+        drawScope.drawRect(hudTrackBg, Offset(progressLeft + px * 0.7f, top + px * 0.7f), Size(sideBarW - px * 1.4f, trackH - px * 1.4f))
+        val progFillH = (trackH - px * 1.8f) * fishing.fightCatchProgress.coerceIn(0f, 1f)
         if (progFillH > 1f) {
             val pCol = if (fishing.fightCatchProgress > 0.72f) progressGreen else progressGold
             drawScope.drawRect(
                 color = pCol,
-                topLeft = Offset(progressLeft + px * 0.8f, top + trackH - px * 0.8f - progFillH),
-                size = Size(sideBarW - px * 1.6f, progFillH)
+                topLeft = Offset(progressLeft + px * 0.9f, top + trackH - px * 0.9f - progFillH),
+                size = Size(sideBarW - px * 1.8f, progFillH)
             )
         }
 
         // 4. Lencana Peringatan `!` Merah-Kuning di atas track saat ikan mengamuk (SURGE -> ULUR!)
         if (fishing.isFishSurging) {
             val pulse = if (reduceFlashing || ((elapsedMs / 130L) % 2L == 0L)) 1f else 0.55f
-            val badgeW = px * 8f
-            val badgeH = px * 9f
+            val badgeW = px * 9f
+            val badgeH = px * 10f
             val bx = trackLeft + (trackW - badgeW) * 0.5f
-            val by = top - badgeH - px * 3f
+            val by = top - badgeH - padCard - px * 1.5f
             drawScope.drawRect(hudOuter, Offset(bx - px, by - px), Size(badgeW + px * 2f, badgeH + px * 2f), alpha = pulse)
             drawScope.drawRect(tensionRed, Offset(bx, by), Size(badgeW, badgeH), alpha = pulse)
-            drawScope.drawRect(progressGold, Offset(bx + px * 3f, by + px * 1.5f), Size(px * 2f, px * 4f), alpha = pulse)
-            drawScope.drawRect(progressGold, Offset(bx + px * 3f, by + px * 6.5f), Size(px * 2f, px * 1.5f), alpha = pulse)
+            drawScope.drawRect(progressGold, Offset(bx + px * 3.5f, by + px * 1.5f), Size(px * 2f, px * 4.5f), alpha = pulse)
+            drawScope.drawRect(progressGold, Offset(bx + px * 3.5f, by + px * 7.2f), Size(px * 2f, px * 1.6f), alpha = pulse)
         }
     }
 

@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.roxymayford.roxterm.core.common.AppDispatchers
@@ -91,10 +92,16 @@ class WorldPreferencesDataStore private constructor(
         .map { prefs ->
             val hasRod = prefs[KEY_HAS_FISHING_ROD] ?: false
             val fishCounts = WorldInventoryCodec.decodeFishCounts(prefs[KEY_FISH_INVENTORY])
+            val ownedShopRods = WorldInventoryCodec.decodeOwnedShopRods(prefs[KEY_OWNED_SHOP_RODS])
+            val coins = (prefs[KEY_WORLD_COINS] ?: 0).coerceIn(0, WorldInventoryState.MAX_COINS)
+            val baitCounts = WorldInventoryCodec.decodeBaitCounts(prefs[KEY_BAIT_INVENTORY])
+            val selectedBait = WorldInventoryCodec.decodeSelectedBait(prefs[KEY_SELECTED_BAIT], baitCounts)
+            val lastFreeBaitResetKey = prefs[KEY_LAST_FREE_BAIT_RESET_KEY] ?: ""
             val equippedId = WorldInventoryCodec.sanitizeEquippedId(
                 rawId = prefs[KEY_EQUIPPED_ITEM_ID],
                 hasFishingRod = hasRod,
-                fishCounts = fishCounts
+                fishCounts = fishCounts,
+                ownedShopRods = ownedShopRods
             )
             WorldPreferencesSnapshot(
                 hdShaderLevel = HdShaderLevel.fromStorageValue(prefs[KEY_HD_SHADER_LEVEL]),
@@ -108,7 +115,12 @@ class WorldPreferencesDataStore private constructor(
                 inventoryState = WorldInventoryState(
                     hasFishingRod = hasRod,
                     equippedItemId = equippedId,
-                    fishCounts = fishCounts
+                    fishCounts = fishCounts,
+                    coins = coins,
+                    ownedShopRods = ownedShopRods,
+                    baitCounts = baitCounts,
+                    selectedBait = selectedBait,
+                    lastFreeBaitResetKey = lastFreeBaitResetKey
                 ),
                 worldHeaderHiddenByDefault = prefs[KEY_WORLD_HEADER_HIDDEN_DEFAULT] ?: true,
                 worldInventoryHiddenByDefault = prefs[KEY_WORLD_INVENTORY_HIDDEN_DEFAULT] ?: true,
@@ -183,12 +195,17 @@ class WorldPreferencesDataStore private constructor(
         return resolved
     }
 
-    /** Menyimpan seluruh status kotak Inventory (pancingan, item terpegang, & stok ikan) secara atomik. */
+    /** Menyimpan seluruh status kotak Inventory (pancingan, joran toko, koin, stok umpan, & ikan) secara atomik. */
     suspend fun setInventoryState(inventory: WorldInventoryState) {
         dataStore.edit { prefs ->
             prefs[KEY_HAS_FISHING_ROD] = inventory.hasFishingRod
             prefs[KEY_EQUIPPED_ITEM_ID] = inventory.equippedItem.itemId
             prefs[KEY_FISH_INVENTORY] = WorldInventoryCodec.encodeFishCounts(inventory.fishCounts)
+            prefs[KEY_WORLD_COINS] = inventory.coins.coerceIn(0, WorldInventoryState.MAX_COINS)
+            prefs[KEY_OWNED_SHOP_RODS] = WorldInventoryCodec.encodeOwnedShopRods(inventory.ownedShopRods)
+            prefs[KEY_BAIT_INVENTORY] = WorldInventoryCodec.encodeBaitCounts(inventory.baitCounts)
+            prefs[KEY_SELECTED_BAIT] = inventory.selectedBait.itemId
+            prefs[KEY_LAST_FREE_BAIT_RESET_KEY] = inventory.lastFreeBaitResetKey
         }
     }
 
@@ -232,6 +249,11 @@ class WorldPreferencesDataStore private constructor(
         private val KEY_HAS_FISHING_ROD = booleanPreferencesKey("world_has_fishing_rod")
         private val KEY_EQUIPPED_ITEM_ID = stringPreferencesKey("world_equipped_item_id")
         private val KEY_FISH_INVENTORY = stringPreferencesKey("world_fish_inventory")
+        private val KEY_WORLD_COINS = intPreferencesKey("world_coins")
+        private val KEY_OWNED_SHOP_RODS = stringPreferencesKey("world_owned_shop_rods")
+        private val KEY_BAIT_INVENTORY = stringPreferencesKey("world_bait_inventory")
+        private val KEY_SELECTED_BAIT = stringPreferencesKey("world_selected_bait")
+        private val KEY_LAST_FREE_BAIT_RESET_KEY = stringPreferencesKey("world_last_free_bait_reset_key")
         private val KEY_WORLD_HEADER_HIDDEN_DEFAULT = booleanPreferencesKey("world_header_hidden_default")
         private val KEY_WORLD_INVENTORY_HIDDEN_DEFAULT = booleanPreferencesKey("world_inventory_hidden_default")
         private val KEY_SETTINGS_LAST_TAB = stringPreferencesKey("settings_last_tab")
