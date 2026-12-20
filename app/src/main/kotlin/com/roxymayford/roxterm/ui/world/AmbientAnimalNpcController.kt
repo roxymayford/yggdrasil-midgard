@@ -8,7 +8,8 @@ import kotlin.math.sin
 
 /**
  * Status perilaku aktif satu hewan NPC 2.5D, masing-masing terhubung ke klip animasi
- * pada sprite sheet (`idle`, `walk`, `run`, `jump`, `fly`, `special`, `sleep`, `eat`, `mischief`, `affection`).
+ * pada sprite sheet (`idle`, `walk`, `run`, `jump`, `fly`, `special`, `sleep`, `eat`,
+ * `mischief`, `affection`, `build_snowman`).
  */
 enum class AmbientAnimalState(val clipName: String) {
     IDLE("idle"),
@@ -20,7 +21,8 @@ enum class AmbientAnimalState(val clipName: String) {
     SLEEP("sleep"),
     EAT("eat"),
     MISCHIEF("mischief"),
-    AFFECTION("affection")
+    AFFECTION("affection"),
+    BUILD_SNOWMAN("build_snowman")
 }
 
 /**
@@ -476,7 +478,8 @@ class AmbientAnimalNpc(
             }
             AmbientAnimalState.EAT,
             AmbientAnimalState.MISCHIEF,
-            AmbientAnimalState.AFFECTION -> {
+            AmbientAnimalState.AFFECTION,
+            AmbientAnimalState.BUILD_SNOWMAN -> {
                 y = computeBaseOrHoverY(elapsedSec, hoverScale = 0.6f)
             }
         }
@@ -707,7 +710,8 @@ class AmbientAnimalNpc(
             AmbientAnimalState.IDLE,
             AmbientAnimalState.EAT,
             AmbientAnimalState.MISCHIEF,
-            AmbientAnimalState.AFFECTION -> IDLE_MIN_SEC + frac * IDLE_SPAN_SEC
+            AmbientAnimalState.AFFECTION,
+            AmbientAnimalState.BUILD_SNOWMAN -> IDLE_MIN_SEC + frac * IDLE_SPAN_SEC
             AmbientAnimalState.JUMP -> JUMP_DURATION_SEC
             AmbientAnimalState.FLY -> FLY_MIN_SEC + frac * FLY_SPAN_SEC
             AmbientAnimalState.SPECIAL -> SPECIAL_DURATION_SEC

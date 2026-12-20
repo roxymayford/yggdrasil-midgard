@@ -38,15 +38,19 @@ enum class FishRarity(
 }
 
 /**
- * Daftar 8 spesies ikan pixel-art Danau Bumi dengan tabel bobot probabilitas persis `1000 / 1000` (`100.0%`):
- * - `Kraken` (`0.1%`, 1/1000 — Mythic)
- * - `Hiu` (`1.0%`, 10/1000 — Epic)
- * - `Ikan Tuna` (`2.0%`, 20/1000 — Rare)
- * - `Ikan Mas` (`10.0%`, 100/1000 — Uncommon)
- * - `Ikan Mujair` (`11.9%`, 119/1000 — Uncommon)
- * - `Ikan Lele` (`20.0%`, 200/1000 — Common)
- * - `Ikan Sarden` (`25.0%`, 250/1000 — Common)
- * - `Ikan Teri` (`30.0%`, 300/1000 — Common)
+ * Daftar 11 spesies ikan & monster laut pixel-art Danau Bumi dengan tabel bobot probabilitas persis
+ * `1000 / 1000` (`100.0%`) dan skala proporsional realistis:
+ * - `Kraken` (`0.1%`, 1/1000 — Mythic, 288×144 sebesar penuh Danau!)
+ * - `Moby Dick` (`0.5%`, 5/1000 — Mythic, 224×104)
+ * - `Megalodon` (`0.6%`, 6/1000 — Mythic, 192×96)
+ * - `Mosasaurus` (`0.8%`, 8/1000 — Epic, 176×64)
+ * - `Hiu` (`1%`, 10/1000 — Epic, 104×52)
+ * - `Ikan Tuna` (`2%`, 20/1000 — Rare, 64×32)
+ * - `Ikan Mas` (`10%`, 100/1000 — Uncommon, 24×24)
+ * - `Ikan Mujair` (`11%`, 110/1000 — Uncommon, 32×32)
+ * - `Ikan Lele` (`20%`, 200/1000 — Common, 30×30)
+ * - `Ikan Sarden` (`25%`, 250/1000 — Common, 19×19)
+ * - `Ikan Teri` (`29%`, 290/1000 — Common, 14×14)
  */
 enum class FishSpecies(
     val itemId: String,
@@ -54,7 +58,18 @@ enum class FishSpecies(
     val rarity: FishRarity,
     val weightPermille: Int,
     val dropRateLabel: String,
-    val bitesToConsume: Int
+    val bitesToConsume: Int,
+    val worldReelingWidthPx: Float,
+    val worldReelingHeightPx: Float,
+    val worldHeldWidthPx: Float,
+    val worldHeldHeightPx: Float,
+    val worldDiningWidthPx: Float,
+    val worldDiningHeightPx: Float,
+    val fightZoneHalfSize: Float,
+    val fightAgility: Float,
+    val fightCatchRatePerSec: Float,
+    val fightDrainRatePerSec: Float,
+    val fightSurgeIntervalSec: Float
 ) {
     KRAKEN(
         itemId = "fish_kraken",
@@ -62,7 +77,75 @@ enum class FishSpecies(
         rarity = FishRarity.MYTHIC,
         weightPermille = 1,
         dropRateLabel = "0.1%",
-        bitesToConsume = 7
+        bitesToConsume = 7,
+        worldReelingWidthPx = 288f,
+        worldReelingHeightPx = 144f,
+        worldHeldWidthPx = 52f,
+        worldHeldHeightPx = 52f,
+        worldDiningWidthPx = 46f,
+        worldDiningHeightPx = 46f,
+        fightZoneHalfSize = 0.088f,
+        fightAgility = 1.32f,
+        fightCatchRatePerSec = 0.115f,
+        fightDrainRatePerSec = 0.17f,
+        fightSurgeIntervalSec = 1.65f
+    ),
+    MOBY_DICK(
+        itemId = "fish_moby_dick",
+        displayName = "Moby Dick",
+        rarity = FishRarity.MYTHIC,
+        weightPermille = 5,
+        dropRateLabel = "0.5%",
+        bitesToConsume = 7,
+        worldReelingWidthPx = 224f,
+        worldReelingHeightPx = 104f,
+        worldHeldWidthPx = 94f,
+        worldHeldHeightPx = 44f,
+        worldDiningWidthPx = 70f,
+        worldDiningHeightPx = 33f,
+        fightZoneHalfSize = 0.092f,
+        fightAgility = 1.24f,
+        fightCatchRatePerSec = 0.125f,
+        fightDrainRatePerSec = 0.165f,
+        fightSurgeIntervalSec = 1.75f
+    ),
+    MEGALODON(
+        itemId = "fish_megalodon",
+        displayName = "Megalodon",
+        rarity = FishRarity.MYTHIC,
+        weightPermille = 6,
+        dropRateLabel = "0.6%",
+        bitesToConsume = 6,
+        worldReelingWidthPx = 192f,
+        worldReelingHeightPx = 96f,
+        worldHeldWidthPx = 90f,
+        worldHeldHeightPx = 45f,
+        worldDiningWidthPx = 68f,
+        worldDiningHeightPx = 34f,
+        fightZoneHalfSize = 0.095f,
+        fightAgility = 1.28f,
+        fightCatchRatePerSec = 0.13f,
+        fightDrainRatePerSec = 0.16f,
+        fightSurgeIntervalSec = 1.80f
+    ),
+    MOSASAURUS(
+        itemId = "fish_mosasaurus",
+        displayName = "Mosasaurus",
+        rarity = FishRarity.EPIC,
+        weightPermille = 8,
+        dropRateLabel = "0.8%",
+        bitesToConsume = 6,
+        worldReelingWidthPx = 176f,
+        worldReelingHeightPx = 64f,
+        worldHeldWidthPx = 86f,
+        worldHeldHeightPx = 32f,
+        worldDiningWidthPx = 64f,
+        worldDiningHeightPx = 24f,
+        fightZoneHalfSize = 0.098f,
+        fightAgility = 1.22f,
+        fightCatchRatePerSec = 0.14f,
+        fightDrainRatePerSec = 0.155f,
+        fightSurgeIntervalSec = 1.90f
     ),
     SHARK(
         itemId = "fish_shark",
@@ -70,7 +153,18 @@ enum class FishSpecies(
         rarity = FishRarity.EPIC,
         weightPermille = 10,
         dropRateLabel = "1%",
-        bitesToConsume = 5
+        bitesToConsume = 5,
+        worldReelingWidthPx = 104f,
+        worldReelingHeightPx = 52f,
+        worldHeldWidthPx = 74f,
+        worldHeldHeightPx = 37f,
+        worldDiningWidthPx = 54f,
+        worldDiningHeightPx = 27f,
+        fightZoneHalfSize = 0.10f,
+        fightAgility = 1.15f,
+        fightCatchRatePerSec = 0.15f,
+        fightDrainRatePerSec = 0.15f,
+        fightSurgeIntervalSec = 2.0f
     ),
     TUNA(
         itemId = "fish_tuna",
@@ -78,7 +172,18 @@ enum class FishSpecies(
         rarity = FishRarity.RARE,
         weightPermille = 20,
         dropRateLabel = "2%",
-        bitesToConsume = 4
+        bitesToConsume = 4,
+        worldReelingWidthPx = 64f,
+        worldReelingHeightPx = 32f,
+        worldHeldWidthPx = 46f,
+        worldHeldHeightPx = 23f,
+        worldDiningWidthPx = 40f,
+        worldDiningHeightPx = 20f,
+        fightZoneHalfSize = 0.115f,
+        fightAgility = 0.95f,
+        fightCatchRatePerSec = 0.19f,
+        fightDrainRatePerSec = 0.135f,
+        fightSurgeIntervalSec = 2.6f
     ),
     GOLDFISH(
         itemId = "fish_goldfish",
@@ -86,15 +191,37 @@ enum class FishSpecies(
         rarity = FishRarity.UNCOMMON,
         weightPermille = 100,
         dropRateLabel = "10%",
-        bitesToConsume = 3
+        bitesToConsume = 3,
+        worldReelingWidthPx = 24f,
+        worldReelingHeightPx = 24f,
+        worldHeldWidthPx = 20f,
+        worldHeldHeightPx = 20f,
+        worldDiningWidthPx = 18f,
+        worldDiningHeightPx = 18f,
+        fightZoneHalfSize = 0.135f,
+        fightAgility = 0.74f,
+        fightCatchRatePerSec = 0.23f,
+        fightDrainRatePerSec = 0.115f,
+        fightSurgeIntervalSec = 3.6f
     ),
     CARP(
         itemId = "fish_carp",
         displayName = "Ikan Mujair",
         rarity = FishRarity.UNCOMMON,
-        weightPermille = 119,
-        dropRateLabel = "11.9%",
-        bitesToConsume = 3
+        weightPermille = 110,
+        dropRateLabel = "11%",
+        bitesToConsume = 3,
+        worldReelingWidthPx = 32f,
+        worldReelingHeightPx = 32f,
+        worldHeldWidthPx = 27f,
+        worldHeldHeightPx = 27f,
+        worldDiningWidthPx = 24f,
+        worldDiningHeightPx = 24f,
+        fightZoneHalfSize = 0.14f,
+        fightAgility = 0.68f,
+        fightCatchRatePerSec = 0.25f,
+        fightDrainRatePerSec = 0.11f,
+        fightSurgeIntervalSec = 3.8f
     ),
     CATFISH(
         itemId = "fish_catfish",
@@ -102,7 +229,18 @@ enum class FishSpecies(
         rarity = FishRarity.COMMON,
         weightPermille = 200,
         dropRateLabel = "20%",
-        bitesToConsume = 2
+        bitesToConsume = 2,
+        worldReelingWidthPx = 30f,
+        worldReelingHeightPx = 30f,
+        worldHeldWidthPx = 25f,
+        worldHeldHeightPx = 25f,
+        worldDiningWidthPx = 22f,
+        worldDiningHeightPx = 22f,
+        fightZoneHalfSize = 0.15f,
+        fightAgility = 0.60f,
+        fightCatchRatePerSec = 0.28f,
+        fightDrainRatePerSec = 0.10f,
+        fightSurgeIntervalSec = 0f
     ),
     SARDINE(
         itemId = "fish_sardine",
@@ -110,15 +248,37 @@ enum class FishSpecies(
         rarity = FishRarity.COMMON,
         weightPermille = 250,
         dropRateLabel = "25%",
-        bitesToConsume = 2
+        bitesToConsume = 2,
+        worldReelingWidthPx = 19f,
+        worldReelingHeightPx = 19f,
+        worldHeldWidthPx = 16f,
+        worldHeldHeightPx = 16f,
+        worldDiningWidthPx = 15f,
+        worldDiningHeightPx = 15f,
+        fightZoneHalfSize = 0.16f,
+        fightAgility = 0.50f,
+        fightCatchRatePerSec = 0.32f,
+        fightDrainRatePerSec = 0.095f,
+        fightSurgeIntervalSec = 0f
     ),
     MINNOW(
         itemId = "fish_minnow",
         displayName = "Ikan Teri",
         rarity = FishRarity.COMMON,
-        weightPermille = 300,
-        dropRateLabel = "30%",
-        bitesToConsume = 2
+        weightPermille = 290,
+        dropRateLabel = "29%",
+        bitesToConsume = 2,
+        worldReelingWidthPx = 14f,
+        worldReelingHeightPx = 14f,
+        worldHeldWidthPx = 12f,
+        worldHeldHeightPx = 12f,
+        worldDiningWidthPx = 12f,
+        worldDiningHeightPx = 12f,
+        fightZoneHalfSize = 0.17f,
+        fightAgility = 0.42f,
+        fightCatchRatePerSec = 0.36f,
+        fightDrainRatePerSec = 0.09f,
+        fightSurgeIntervalSec = 0f
     );
 
     companion object {
@@ -141,13 +301,16 @@ object FishDropTable {
      *
      * Rentang inklusif:
      * - `0` -> Kraken (`0.1%`)
-     * - `1..10` -> Hiu (`1.0%`)
-     * - `11..30` -> Ikan Tuna (`2.0%`)
-     * - `31..130` -> Ikan Mas (`10.0%`)
-     * - `131..249` -> Ikan Mujair (`11.9%`)
-     * - `250..449` -> Ikan Lele (`20.0%`)
-     * - `450..699` -> Ikan Sarden (`25.0%`)
-     * - `700..999` -> Ikan Teri (`30.0%`)
+     * - `1..5` -> Moby Dick (`0.5%`)
+     * - `6..11` -> Megalodon (`0.6%`)
+     * - `12..19` -> Mosasaurus (`0.8%`)
+     * - `20..29` -> Hiu (`1%`)
+     * - `30..49` -> Ikan Tuna (`2%`)
+     * - `50..149` -> Ikan Mas (`10%`)
+     * - `150..259` -> Ikan Mujair (`11%`)
+     * - `260..459` -> Ikan Lele (`20%`)
+     * - `460..709` -> Ikan Sarden (`25%`)
+     * - `710..999` -> Ikan Teri (`29%`)
      */
     fun roll(rollZeroTo999: Int): FishSpecies {
         val clamped = rollZeroTo999.coerceIn(0, TOTAL_WEIGHT_PERMILLE - 1)

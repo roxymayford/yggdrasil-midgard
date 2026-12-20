@@ -226,7 +226,8 @@ class LakeWaterRenderer(
         isFrozen: Boolean,
         stormIntensity: Float,
         reduceFlashing: Boolean,
-        hdShaderLevel: HdShaderLevel = HdShaderLevel.BALANCED
+        hdShaderLevel: HdShaderLevel = HdShaderLevel.BALANCED,
+        animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap()
     ) {
         if (world.lakeWidthTiles <= 0) return
         val viewportW = drawScope.size.width
@@ -288,7 +289,8 @@ class LakeWaterRenderer(
                 lakeH = lakeH,
                 worldScale = worldScale,
                 elapsedMs = elapsedMs,
-                reduceFlashing = reduceFlashing
+                reduceFlashing = reduceFlashing,
+                animatedFish = animatedFish
             )
         }
 
@@ -695,42 +697,89 @@ class LakeWaterRenderer(
         lakeH: Float,
         worldScale: Float,
         elapsedMs: Long,
-        reduceFlashing: Boolean
+        reduceFlashing: Boolean,
+        animatedFish: Map<String, LoadedCharacterAtlas>
     ) {
         val t = if (reduceFlashing) 0f else (elapsedMs % 120_000L) / 1000f
         val px = maxOf(1f, worldScale)
-        // Klip ketat mulai `top + 14 * worldScale` (jauh di bawah palung ombak terdalam ~6.3 px dunia).
-        val fishClipTop = (top + 14f * worldScale).coerceAtMost(top + lakeH - px * 2f)
+        // Klip ketat mulai `top + 10 * worldScale` agar ikan berenang aman di bawah puncak ombak.
+        val fishClipTop = (top + 10f * worldScale).coerceAtMost(top + lakeH - px * 2f)
         drawScope.clipRect(
             left = left + px * 2f,
             top = fishClipTop,
             right = left + lakeW - px * 2f,
             bottom = top + lakeH - px * 2f
         ) {
-            for (i in 0 until 4) {
-                val speed = 0.055f + (i % 3) * 0.022f
-                val phase = (t * speed + i * 0.27f) % 2f
+            val schoolIds = AMBIENT_FISH_SPECIES
+            val schoolWidths = AMBIENT_FISH_WIDTHS_WORLD
+            val schoolHeights = AMBIENT_FISH_HEIGHTS_WORLD
+            val schoolDepths = AMBIENT_FISH_DEPTHS
+            val schoolSpeeds = AMBIENT_FISH_SPEEDS
+            for (i in schoolIds.indices) {
+                val speed = schoolSpeeds[i]
+                val phase = (t * speed + i * 0.31f) % 2f
                 val goingRight = phase < 1f
                 val fracX = if (goingRight) phase else 2f - phase
-                val fx = left + lakeW * (0.08f + fracX * 0.84f)
-                val fy = top + lakeH * (0.38f + (i % 3) * 0.18f) +
-                    sin((t * 2.2f + i * 1.9f).toDouble()).toFloat() * 2.0f * worldScale
-                val bodyW = (6f + (i % 2) * 3f) * worldScale
-                val bodyH = (3f + (i % 2) * 1f) * worldScale
-                val fishCol = if (i == 2) ambientFishGoldColor else ambientFishColor
-                drawScope.drawRect(
-                    fishCol,
-                    Offset(fx - bodyW * 0.5f, fy - bodyH * 0.5f),
-                    Size(bodyW, bodyH),
-                    alpha = 0.62f
-                )
-                val tailX = if (goingRight) fx - bodyW * 0.5f - px * 2f else fx + bodyW * 0.5f
-                drawScope.drawRect(
-                    fishCol,
-                    Offset(tailX, fy - bodyH * 0.65f),
-                    Size(px * 2f, bodyH * 1.3f),
-                    alpha = 0.52f
-                )
+                val fx = left + lakeW * (0.09f + fracX * 0.82f)
+                val bobAmp = (2.2f + (i % 2) * 1.1f) * worldScale
+                val fy = top + lakeH * schoolDepths[i] +
+                    sin((t * (2.1f + i * 0.35f) + i * 1.7f).toDouble()).toFloat() * bobAmp
+
+                val loaded = animatedFish[schoolIds[i]]
+                val anim = loaded?.atlas?.animations?.get("swim")
+                if (loaded != null && anim != null) {
+                    val frameIdx = SpriteAtlasParser.frameIndexAt(
+                        anim,
+                        if (reduceFlashing) 0L else elapsedMs + i * 240L
+                    )
+                    val cols = loaded.atlas.columns.coerceAtLeast(1)
+                    val col = frameIdx % cols
+                    val row = frameIdx / cols
+                    val fw = loaded.atlas.frameWidth
+                    val fh = loaded.atlas.frameHeight
+                    val dstW = (schoolWidths[i] * worldScale).roundToInt().coerceAtLeast(4)
+                    val dstH = (schoolHeights[i] * worldScale).roundToInt().coerceAtLeast(4)
+                    val pitch = cos((t * (2.1f + i * 0.35f) + i * 1.7f).toDouble()).toFloat() * 7f
+                    val drawAlpha = if (i == 5) 0.52f else 0.78f
+                    drawScope.withTransform({
+                        if (!goingRight) {
+                            scale(scaleX = -1f, scaleY = 1f, pivot = Offset(fx, fy))
+                        }
+                        if (!reduceFlashing && abs(pitch) > 0.5f) {
+                            rotate(degrees = pitch, pivot = Offset(fx, fy))
+                        }
+                    }) {
+                        drawImage(
+                            image = loaded.bodySheet,
+                            srcOffset = IntOffset(col * fw, row * fh),
+                            srcSize = IntSize(fw, fh),
+                            dstOffset = IntOffset(
+                                (fx - dstW * 0.5f).roundToInt(),
+                                (fy - dstH * 0.5f).roundToInt()
+                            ),
+                            dstSize = IntSize(dstW, dstH),
+                            alpha = drawAlpha,
+                            filterQuality = FilterQuality.None
+                        )
+                    }
+                } else {
+                    val bodyW = (6f + (i % 2) * 3f) * worldScale
+                    val bodyH = (3f + (i % 2) * 1f) * worldScale
+                    val fishCol = if (i == 2) ambientFishGoldColor else ambientFishColor
+                    drawScope.drawRect(
+                        fishCol,
+                        Offset(fx - bodyW * 0.5f, fy - bodyH * 0.5f),
+                        Size(bodyW, bodyH),
+                        alpha = 0.62f
+                    )
+                    val tailX = if (goingRight) fx - bodyW * 0.5f - px * 2f else fx + bodyW * 0.5f
+                    drawScope.drawRect(
+                        fishCol,
+                        Offset(tailX, fy - bodyH * 0.65f),
+                        Size(px * 2f, bodyH * 1.3f),
+                        alpha = 0.52f
+                    )
+                }
             }
         }
     }
@@ -1029,5 +1078,18 @@ class LakeWaterRenderer(
             val fade = (1f - rippleAgeSec / 1.8f).coerceIn(0f, 1f)
             return fade * (1f / (1f + abs(dxWorld) * 0.025f))
         }
+
+        private val AMBIENT_FISH_SPECIES = arrayOf(
+            "fish_minnow",
+            "fish_sardine",
+            "fish_goldfish",
+            "fish_carp",
+            "fish_catfish",
+            "fish_tuna"
+        )
+        private val AMBIENT_FISH_WIDTHS_WORLD = floatArrayOf(13f, 17f, 20f, 24f, 23f, 38f)
+        private val AMBIENT_FISH_HEIGHTS_WORLD = floatArrayOf(10f, 13f, 15f, 18f, 17f, 19f)
+        private val AMBIENT_FISH_DEPTHS = floatArrayOf(0.32f, 0.44f, 0.36f, 0.56f, 0.72f, 0.66f)
+        private val AMBIENT_FISH_SPEEDS = floatArrayOf(0.085f, 0.068f, 0.056f, 0.050f, 0.044f, 0.036f)
     }
 }

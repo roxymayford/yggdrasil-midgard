@@ -87,6 +87,7 @@ fun GrowtopiaControlsOverlay(
     isNearErebus: Boolean = false,
     isPlayerGrabbed: Boolean = false,
     fishingPhase: FishingPhase = FishingPhase.IDLE,
+    isFishSurging: Boolean = false,
     isNearFishingRack: Boolean = false,
     hasFishingRod: Boolean = false,
     isHoldingFishingRod: Boolean = false,
@@ -105,6 +106,7 @@ fun GrowtopiaControlsOverlay(
         isNearErebus,
         isPlayerGrabbed,
         fishingPhase,
+        isFishSurging,
         isNearFishingRack,
         hasFishingRod,
         isHoldingFishingRod,
@@ -123,6 +125,7 @@ fun GrowtopiaControlsOverlay(
             isNearErebus = isNearErebus,
             isPlayerGrabbed = isPlayerGrabbed,
             fishingPhase = fishingPhase,
+            isFishSurging = isFishSurging,
             isNearFishingRack = isNearFishingRack,
             hasFishingRod = hasFishingRod,
             isHoldingFishingRod = isHoldingFishingRod,
@@ -500,6 +503,7 @@ private fun resolveActTargetVisual(
     isNearErebus: Boolean = false,
     isPlayerGrabbed: Boolean = false,
     fishingPhase: FishingPhase = FishingPhase.IDLE,
+    isFishSurging: Boolean = false,
     isNearFishingRack: Boolean = false,
     hasFishingRod: Boolean = false,
     isHoldingFishingRod: Boolean = false,
@@ -516,6 +520,25 @@ private fun resolveActTargetVisual(
             borderColor = RoxStatusError,
             containerColor = Color(0xFF6B1424)
         )
+    }
+    if (fishingPhase == FishingPhase.FIGHTING) {
+        return if (isFishSurging) {
+            ActTargetVisual(
+                label = "ULUR!",
+                subtitle = "Lepas! Ikan Mengamuk!",
+                highlighted = true,
+                borderColor = RoxStatusError,
+                containerColor = Color(0xFF7D1420)
+            )
+        } else {
+            ActTargetVisual(
+                label = "TAHAN",
+                subtitle = "Tahan/Lepas Jaga Zona",
+                highlighted = true,
+                borderColor = Color(0xFF7BF08C),
+                containerColor = Color(0xFF17452B)
+            )
+        }
     }
     if (fishingPhase == FishingPhase.BITE) {
         return ActTargetVisual(

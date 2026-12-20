@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """Generator deterministik sprite pixel-art 2.5D (perspektif 3/4) untuk 4 hewan bot NPC murni
 yang berkeliaran bebas di dunia Yggdrasil (bukan bot sesi SSH/tmux):
-  - bat_bot    (Cyber-Bat: idle, walk/cruise, swoop-jump, turbo-fly, sonar special, cocoon sleep, berry eat)
-  - cat_bot    (Cyber-Cat: idle, walk, pounce-jump, zoomie sprint/fly, hologram-heart special, loaf sleep, fish eat)
-  - dog_bot    (Cyber-Dog: idle, walk, hop-jump, turbo-sprint/fly, cyber-bark special, sploot sleep, bone eat)
-  - dragon_bot (Cyber-Dragon: idle, walk, takeoff-jump, mid-air soaring fly, fire-breath special, coiled sleep, roast eat)
+  - bat_bot    (Cyber-Bat: idle, walk/cruise, swoop-jump, turbo-fly, sonar special, cocoon sleep, berry eat, mischief, affection, build_snowman)
+  - cat_bot    (Cyber-Cat: idle, walk, pounce-jump, zoomie sprint/fly, hologram-heart special, loaf sleep, fish eat, mischief, affection, build_snowman)
+  - dog_bot    (Cyber-Dog: idle, walk, hop-jump, turbo-sprint/fly, cyber-bark special, sploot sleep, bone eat, mischief, affection, build_snowman)
+  - dragon_bot (Cyber-Dragon: idle, walk, takeoff-jump, mid-air soaring fly, fire-breath special, coiled sleep, roast eat, mischief, affection, build_snowman)
 
 Format keluaran (100% kompatibel CharacterAtlas Android & Desktop):
   app/src/main/assets/characters/<id>/
-    - body_sheet.png (384x192, 28 frame aktif pada grid 8x4, anchor 24,46)
-        Baris 0: 0..3 idle,    4..7 walk
-        Baris 1: 8..11 jump,   12..15 fly
+    - body_sheet.png (384x240, 40 frame aktif pada grid 8x5, anchor 24,46)
+        Baris 0: 0..3 idle,      4..7 walk
+        Baris 1: 8..11 jump,     12..15 fly
         Baris 2: 16..19 special, 20..23 sleep
-        Baris 3: 24..27 eat
+        Baris 3: 24..27 eat,     28..31 mischief
+        Baris 4: 32..35 affection, 36..39 build_snowman
     - icon.png       (48x48, frame 0)
     - <id>.json      (spesifikasi CharacterAtlas)
 
@@ -39,7 +40,7 @@ FRAME_W = 48
 FRAME_H = 48
 COLS = 8
 ROWS = 5
-ACTIVE_FRAMES = 36
+ACTIVE_FRAMES = 40
 SHEET_W = FRAME_W * COLS
 SHEET_H = FRAME_H * ROWS
 ANCHOR_X = 24
@@ -163,6 +164,40 @@ def draw_tiny_heart(canvas: Canvas, cx: int, cy: int, main_key: str, hi_key: str
     for dx, dy in pts:
         set_px(canvas, cx + dx, cy + dy, main_key)
     set_px(canvas, cx - 1, cy - 1, hi_key)
+
+
+def draw_snow_clump(canvas: Canvas, cx: int, cy: int, rx: int = 3, ry: int = 3) -> None:
+    """Menggambar gumpalan bola salju 2.5D bulat empuk dengan shading biru es & highlight putih tajam."""
+    fill_shaded_sphere(canvas, cx, cy, rx, ry, shadow="O", mid="X", lit="q", spec="w")
+
+
+def draw_reaching_paw(
+    canvas: Canvas,
+    sx: int,
+    sy: int,
+    px: int,
+    py: int,
+    shadow: str,
+    mid: str,
+    lit: str,
+    paw_dark: str,
+    paw_lit: str,
+) -> None:
+    """Menggambar lengan/kaki depan yang menjulur miring dari bahu (sx, sy) ke telapak (px, py)."""
+    # Lapisan bayangan bawah & isi utama agar menyatu mulus dengan bahu torso
+    draw_pixel_line(canvas, sx, sy + 2, px, py + 1, shadow, thick=2)
+    draw_pixel_line(canvas, sx, sy + 1, px, py, mid, thick=2)
+    draw_pixel_line(canvas, sx, sy, px - 1, py - 1, lit, thick=1)
+    # Telapak cakar depan yang menepuk bola salju
+    fill_rect(canvas, px - 1, py - 1, px + 2, py + 1, paw_dark)
+    set_px(canvas, px, py - 1, paw_lit)
+    set_px(canvas, px + 1, py - 1, paw_lit)
+
+
+def draw_snow_sparkles(canvas: Canvas, pts: list[tuple[int, int, str]]) -> None:
+    """Menggambar butiran salju & kristal es ringan yang beterbangan saat membentuk snowman."""
+    for x, y, col in pts:
+        set_px(canvas, x, y, col)
 
 
 def apply_exterior_outline(canvas: Canvas, outline_key: str = "k") -> None:
@@ -304,7 +339,7 @@ def fill_shaded_cylinder(
 # ============================================================================
 
 def draw_bat_frame(frame_idx: int) -> Canvas:
-    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection
+    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection, 9=build_snowman
     phase = frame_idx % 4
     canvas = create_canvas()
     shadow_map = {"w": "l", "l": "g", "g": "u", "u": "n", "v": "a", "a": "C"}
@@ -415,6 +450,12 @@ def draw_bat_frame(frame_idx: int) -> Canvas:
         dx_lean = [2, -1, 3, 0][phase]
         flame_len = 6
         blink = False
+    elif clip == 9:  # build_snowman: hover-pat snow clump & dust icy sparkles forward
+        wing_dy = [-5, 3, -6, 1][phase]
+        bob = [-1, 2, -2, 0][phase]
+        dx_lean = [1, 3, 2, 1][phase]
+        flame_len = [4, 5, 4, 3][phase]
+        blink = False
     else:  # clip == 6: hover & munch dangling berry
         wing_dy = [-3, 1, -2, 2][phase]
         bob = [0, 1, 0, -1][phase]
@@ -459,10 +500,19 @@ def draw_bat_frame(frame_idx: int) -> Canvas:
 
     # Layer 2: Thruster + Claws + Turbo plasma trails
     thruster = create_canvas()
-    draw_pixel_line(thruster, cx - 2, cy + 7, cx - 3, cy + 10, "u")
-    draw_pixel_line(thruster, cx + 2, cy + 7, cx + 3, cy + 10, "g")
-    set_px(thruster, cx - 3, cy + 10, "l")
-    set_px(thruster, cx + 3, cy + 10, "l")
+    if clip == 9:
+        # Both mechanical claws reach forward-down to carry & pat snow onto the snowman
+        reach_x = [4, 6, 5, 4][phase]
+        reach_y = [7, 8, 5, 6][phase]
+        draw_pixel_line(thruster, cx - 1, cy + 6, cx + reach_x - 2, cy + reach_y, "u")
+        draw_pixel_line(thruster, cx + 2, cy + 6, cx + reach_x + 1, cy + reach_y, "g")
+        set_px(thruster, cx + reach_x - 2, cy + reach_y, "l")
+        set_px(thruster, cx + reach_x + 1, cy + reach_y, "w")
+    else:
+        draw_pixel_line(thruster, cx - 2, cy + 7, cx - 3, cy + 10, "u")
+        draw_pixel_line(thruster, cx + 2, cy + 7, cx + 3, cy + 10, "g")
+        set_px(thruster, cx - 3, cy + 10, "l")
+        set_px(thruster, cx + 3, cy + 10, "l")
     fill_rect(thruster, cx - 1, cy + 8, cx + 1, cy + 8 + flame_len, "a")
     set_px(thruster, cx, cy + 8, "q")
     set_px(thruster, cx, cy + 9, "Z")
@@ -498,8 +548,8 @@ def draw_bat_frame(frame_idx: int) -> Canvas:
     fill_shaded_sphere(head, hx, hy, 6, 5, shadow="n", mid="u", lit="g", spec="l", rim="v")
     fill_rect(head, hx - 2, hy - 1, hx + 5, hy + 2, "n")
     fill_rect(head, hx - 1, hy - 2, hx + 4, hy - 2, "k")
-    if clip == 6 and phase in (1, 2, 3):
-        # Happy ^ ^ chewing eyes
+    if (clip == 6 and phase in (1, 2, 3)) or clip == 9:
+        # Happy ^ ^ chewing or snowman-sculpting eyes
         set_px(head, hx - 1, hy + 1, "q")
         set_px(head, hx, hy, "q")
         set_px(head, hx + 1, hy + 1, "q")
@@ -604,6 +654,35 @@ def draw_bat_frame(frame_idx: int) -> Canvas:
         set_px(fx, cx + 12, cy - 13 + phase, "w")
         set_px(fx, hx + 4, hy - 9, "Y")
         composite_layer(canvas, fx, outline_key=None)
+    elif clip == 9:
+        # Subtle natural snow specks on ear/head + round sculpted snowball held by claws + icy sparkles
+        snow_cap = create_canvas()
+        set_px(snow_cap, hx - 5, hy - 10, "w")
+        set_px(snow_cap, hx - 4, hy - 9, "q")
+        set_px(snow_cap, hx + 1, hy - 5, "w")
+        set_px(snow_cap, hx + 2, hy - 5, "q")
+        composite_layer(canvas, snow_cap, outline_key=None)
+
+        clump = create_canvas()
+        sx = min(41, cx + [8, 10, 9, 8][phase])
+        sy = min(41, cy + [9, 10, 6, 8][phase])
+        if phase in (0, 2):
+            draw_snow_clump(clump, sx, sy, rx=3, ry=3)
+        else:
+            draw_snow_clump(clump, sx, sy, rx=4, ry=3)
+        # Highlight rim on upper-left of snowball so it pops cleanly at 1x
+        set_px(clump, sx - 1, sy - 1, "w")
+        composite_layer(canvas, clump, outline_key="k")
+
+        fx = create_canvas()
+        burst = [
+            [(sx + 5, sy - 3, "w"), (sx + 6, sy + 1, "q"), (hx + 8, hy - 4, "q")],
+            [(sx + 6, sy - 4, "w"), (sx + 7, sy - 1, "q"), (sx + 5, sy + 3, "X"), (sx + 7, sy - 3, "w")],
+            [(sx + 5, sy - 5, "w"), (sx + 6, sy - 2, "q"), (sx + 3, sy + 4, "X")],
+            [(sx + 5, sy - 3, "q"), (sx + 7, sy, "w"), (hx + 7, hy - 5, "w")],
+        ][phase]
+        draw_snow_sparkles(fx, burst)
+        composite_layer(canvas, fx, outline_key=None)
 
     return canvas
 
@@ -613,7 +692,7 @@ def draw_bat_frame(frame_idx: int) -> Canvas:
 # ============================================================================
 
 def draw_cat_frame(frame_idx: int) -> Canvas:
-    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection
+    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection, 9=build_snowman
     phase = frame_idx % 4
     canvas = create_canvas()
     shadow_map = {"I": "i", "i": "p", "p": "D", "D": "d", "l": "g", "g": "u", "u": "n"}
@@ -713,6 +792,17 @@ def draw_cat_frame(frame_idx: int) -> Canvas:
         nb_dx = nb_dy = ff_dx = fb_dx = 0
         tail_sway = [-4, 3, -3, 4][phase]
         happy_eyes = True
+    elif clip == 9:  # build_snowman: eager alternating front-paw pat-pat & snow sculpting!
+        bob = [1, 0, 1, -1][phase]
+        lift_y = 0
+        nf_dx = [5, 8, 6, 5][phase]
+        nf_dy = [-6, -2, -8, -4][phase]
+        nb_dx = [-1, -1, -2, -1][phase]
+        nb_dy = 0
+        ff_dx = [4, 2, 5, 3][phase]
+        fb_dx = -1
+        tail_sway = [-3, 1, 3, -1][phase]
+        happy_eyes = True
     else:  # clip == 6: lean down & munch blue fish snack
         bob = [1, 2, 1, 0][phase]
         lift_y = 0
@@ -720,11 +810,11 @@ def draw_cat_frame(frame_idx: int) -> Canvas:
         tail_sway = [-3, 2, -2, 3][phase]
         happy_eyes = phase in (1, 2, 3)
 
-    cx = 23 + (1 if clip == 8 and phase in (1, 2) else 0)
+    cx = 23 + (1 if clip == 8 and phase in (1, 2) else (-2 if clip == 9 else 0))
     torso_y = 33 + bob + lift_y
     eff_ground = ground_y + lift_y
-    head_dip_x = 1 if clip == 6 else (2 if clip == 8 else 0)
-    head_dip_y = [4, 5, 3, 2][phase] if clip == 6 else (2 if clip == 8 else 0)
+    head_dip_x = 1 if clip == 6 else (2 if clip in (8, 9) else 0)
+    head_dip_y = [4, 5, 3, 2][phase] if clip == 6 else (2 if clip == 8 else ([2, 3, 0, 1][phase] if clip == 9 else 0))
 
     # Layer 1: Antenna Tail
     tail = create_canvas()
@@ -748,10 +838,16 @@ def draw_cat_frame(frame_idx: int) -> Canvas:
         far_legs, cx - 4 + fb_dx, torso_y + 3, cx - 1 + fb_dx, fg, shadow="h", mid="d", lit="D"
     )
     fill_rect(far_legs, cx - 4 + fb_dx, fg - 1, cx + fb_dx, fg, "u")
-    fill_shaded_cylinder(
-        far_legs, cx + 6 + ff_dx, torso_y + 3, cx + 9 + ff_dx, fg, shadow="h", mid="d", lit="D"
-    )
-    fill_rect(far_legs, cx + 6 + ff_dx, fg - 1, cx + 10 + ff_dx, fg, "u")
+    if clip == 9:
+        # Far front paw reaches forward-outward to brace/pat the opposite side of the snowball
+        fp_x = cx + 11 + [2, 1, 3, 2][phase]
+        fp_y = torso_y + [2, 5, 1, 4][phase]
+        draw_reaching_paw(far_legs, cx + 6, torso_y + 2, fp_x, fp_y, "h", "d", "D", "u", "g")
+    else:
+        fill_shaded_cylinder(
+            far_legs, cx + 6 + ff_dx, torso_y + 3, cx + 9 + ff_dx, fg, shadow="h", mid="d", lit="D"
+        )
+        fill_rect(far_legs, cx + 6 + ff_dx, fg - 1, cx + 10 + ff_dx, fg, "u")
     composite_layer(canvas, far_legs)
 
     # Layer 3: Torso + Bell Collar
@@ -778,11 +874,17 @@ def draw_cat_frame(frame_idx: int) -> Canvas:
 
     nfx = cx + 3 + nf_dx
     nfy = min(45, eff_ground + nf_dy)
-    fill_shaded_cylinder(
-        near_legs, nfx, torso_y + 2, nfx + 3, nfy, shadow="d", mid="D", lit="p", spec="i"
-    )
-    fill_rect(near_legs, nfx, nfy - 2, nfx + 4, nfy, "g")
-    set_px(near_legs, nfx + 1, nfy - 2, "l")
+    if clip == 9:
+        # Near front paw angled cleanly from shoulder to pat & pack the round snowball!
+        paw_x = cx + 11 + [1, 3, 2, 1][phase]
+        paw_y = torso_y + [5, 2, 0, 4][phase]
+        draw_reaching_paw(near_legs, cx + 4, torso_y + 3, paw_x, paw_y, "d", "D", "p", "g", "l")
+    else:
+        fill_shaded_cylinder(
+            near_legs, nfx, torso_y + 2, nfx + 3, nfy, shadow="d", mid="D", lit="p", spec="i"
+        )
+        fill_rect(near_legs, nfx, nfy - 2, nfx + 4, nfy, "g")
+        set_px(near_legs, nfx + 1, nfy - 2, "l")
     apply_cast_shadow(canvas, near_legs, dx=1, dy=1, shadow_map=shadow_map)
     composite_layer(canvas, near_legs)
 
@@ -878,6 +980,34 @@ def draw_cat_frame(frame_idx: int) -> Canvas:
         fx = create_canvas()
         draw_tiny_heart(fx, hx + 3, hy - 11 - (phase % 2), "e", "Y")
         composite_layer(canvas, fx)
+    elif clip == 9:
+        # Subtle winter snow flecks + plump round snowball sculpted between both reaching front paws
+        dust = create_canvas()
+        set_px(dust, hx - 5, hy - 11, "w")
+        set_px(dust, hx - 4, hy - 10, "q")
+        set_px(dust, cx - 3, torso_y - 5, "w")
+        set_px(dust, cx - 2, torso_y - 5, "q")
+        composite_layer(canvas, dust, outline_key=None)
+
+        clump = create_canvas()
+        sx = min(41, cx + [17, 19, 18, 17][phase])
+        sy = min(41, torso_y + [5, 4, 2, 5][phase])
+        if phase in (0, 2):
+            draw_snow_clump(clump, sx, sy, rx=3, ry=3)
+        else:
+            draw_snow_clump(clump, sx, sy, rx=4, ry=3)
+        set_px(clump, sx - 1, sy - 1, "w")
+        composite_layer(canvas, clump, outline_key="k")
+
+        fx = create_canvas()
+        burst = [
+            [(sx + 5, sy - 3, "w"), (sx + 4, sy - 5, "q"), (sx + 5, sy + 2, "X")],
+            [(sx + 6, sy - 4, "w"), (sx + 7, sy - 1, "q"), (sx + 5, sy + 3, "X"), (sx + 3, sy - 6, "w")],
+            [(sx + 5, sy - 6, "w"), (sx + 6, sy - 3, "q"), (hx + 8, hy - 2, "q")],
+            [(sx + 5, sy - 2, "q"), (sx + 6, sy - 5, "w"), (sx + 4, sy + 3, "X")],
+        ][phase]
+        draw_snow_sparkles(fx, burst)
+        composite_layer(canvas, fx, outline_key=None)
 
     return canvas
 
@@ -887,7 +1017,7 @@ def draw_cat_frame(frame_idx: int) -> Canvas:
 # ============================================================================
 
 def draw_dog_frame(frame_idx: int) -> Canvas:
-    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection
+    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection, 9=build_snowman
     phase = frame_idx % 4
     canvas = create_canvas()
     shadow_map = {"I": "i", "i": "H", "H": "S", "S": "s", "l": "g", "g": "u", "u": "n"}
@@ -1000,6 +1130,18 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
         fb_dx = 0
         head_tilt_y = [0, -3, -2, 0][phase]
         tongue = True
+    elif clip == 9:  # build_snowman: energetic snow scooping, snout-nudge & paw patting!
+        bob = [1, 2, -1, 0][phase]
+        lift_y = 0
+        wag = [-4, 4, -4, 4][phase]
+        nf_dx = [4, 7, 5, 4][phase]
+        nf_dy = [-5, -2, -7, -3][phase]
+        nb_dx = [-1, -2, -1, -1][phase]
+        nb_dy = 0
+        ff_dx = [3, 5, 4, 2][phase]
+        fb_dx = -1
+        head_tilt_y = [2, 3, -1, 1][phase]
+        tongue = True
     else:  # clip == 6: happy dip & chomp roast/bone snack!
         bob = [1, 2, 1, 0][phase]
         lift_y = 0
@@ -1008,7 +1150,7 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
         head_tilt_y = [4, 5, 3, 2][phase]
         tongue = phase in (0, 3)
 
-    cx = 22 + (2 if clip == 7 and phase == 2 else 0)
+    cx = 22 + (2 if clip == 7 and phase == 2 else (-3 if clip == 9 else 0))
     torso_y = 32 + bob + lift_y
     eff_ground = ground_y + lift_y
 
@@ -1033,10 +1175,15 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
         far_legs, cx - 5 + fb_dx, torso_y + 3, cx - 2 + fb_dx, fg, shadow="h", mid="s", lit="S"
     )
     fill_rect(far_legs, cx - 5 + fb_dx, fg - 1, cx - 1 + fb_dx, fg, "u")
-    fill_shaded_cylinder(
-        far_legs, cx + 6 + ff_dx, torso_y + 3, cx + 9 + ff_dx, fg, shadow="h", mid="s", lit="S"
-    )
-    fill_rect(far_legs, cx + 6 + ff_dx, fg - 1, cx + 10 + ff_dx, fg, "u")
+    if clip == 9:
+        fp_x = cx + 11 + [2, 1, 3, 2][phase]
+        fp_y = torso_y + [2, 5, 1, 4][phase]
+        draw_reaching_paw(far_legs, cx + 6, torso_y + 2, fp_x, fp_y, "h", "s", "S", "u", "g")
+    else:
+        fill_shaded_cylinder(
+            far_legs, cx + 6 + ff_dx, torso_y + 3, cx + 9 + ff_dx, fg, shadow="h", mid="s", lit="S"
+        )
+        fill_rect(far_legs, cx + 6 + ff_dx, fg - 1, cx + 10 + ff_dx, fg, "u")
     composite_layer(canvas, far_legs)
 
     # Layer 3: Torso + Harness + Collar
@@ -1066,11 +1213,16 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
 
     nfx = cx + 3 + nf_dx
     nfy = min(45, eff_ground + nf_dy)
-    fill_shaded_cylinder(
-        near_legs, nfx, torso_y + 2, nfx + 3, nfy, shadow="s", mid="S", lit="H", spec="i"
-    )
-    fill_rect(near_legs, nfx, nfy - 2, nfx + 4, nfy, "l")
-    set_px(near_legs, nfx + 1, nfy - 1, "w")
+    if clip == 9:
+        paw_x = cx + 11 + [1, 3, 2, 1][phase]
+        paw_y = torso_y + [5, 2, 0, 4][phase]
+        draw_reaching_paw(near_legs, cx + 4, torso_y + 3, paw_x, paw_y, "s", "S", "H", "l", "w")
+    else:
+        fill_shaded_cylinder(
+            near_legs, nfx, torso_y + 2, nfx + 3, nfy, shadow="s", mid="S", lit="H", spec="i"
+        )
+        fill_rect(near_legs, nfx, nfy - 2, nfx + 4, nfy, "l")
+        set_px(near_legs, nfx + 1, nfy - 1, "w")
     apply_cast_shadow(canvas, near_legs, dx=1, dy=1, shadow_map=shadow_map)
     composite_layer(canvas, near_legs)
 
@@ -1088,8 +1240,8 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
         fill_rect(head, hx + 7, hy + 4, hx + 8, hy + 5, "e")
         set_px(head, hx + 7, hy + 4, "o")
     fill_rect(head, hx - 2, hy - 3, hx + 6, hy, "n")
-    if (clip == 6 and phase in (1, 2)) or clip == 8:
-        # Happy ^ ^ chewing/affection visor
+    if (clip == 6 and phase in (1, 2)) or clip in (8, 9):
+        # Happy ^ ^ chewing/affection/snowman-building visor
         set_px(head, hx - 1, hy - 1, "q")
         set_px(head, hx, hy - 2, "q")
         set_px(head, hx + 1, hy - 1, "q")
@@ -1159,6 +1311,33 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
             set_px(fx, hx + 11, hy + 4, "e")
             set_px(fx, hx + 12, hy + 3, "o")
         composite_layer(canvas, fx)
+    elif clip == 9:
+        # Playful snow dab atop snout + plump round snowball sculpted by reaching front paws!
+        dab = create_canvas()
+        set_px(dab, hx + 9, hy - 2, "w")
+        set_px(dab, hx + 10, hy - 2, "q")
+        set_px(dab, hx + 9, hy - 3, "w")
+        composite_layer(canvas, dab, outline_key=None)
+
+        clump = create_canvas()
+        sx = min(41, cx + [17, 19, 18, 17][phase])
+        sy = min(41, torso_y + [6, 4, 2, 5][phase])
+        if phase in (0, 2):
+            draw_snow_clump(clump, sx, sy, rx=3, ry=3)
+        else:
+            draw_snow_clump(clump, sx, sy, rx=4, ry=3)
+        set_px(clump, sx - 1, sy - 1, "w")
+        composite_layer(canvas, clump, outline_key="k")
+
+        fx = create_canvas()
+        burst = [
+            [(sx + 5, sy - 3, "w"), (sx + 6, sy, "q"), (hx + 12, hy - 2, "w")],
+            [(sx + 6, sy - 4, "w"), (sx + 7, sy - 1, "q"), (sx + 5, sy + 2, "X"), (hx + 13, hy, "q")],
+            [(sx + 5, sy - 5, "w"), (sx + 6, sy - 2, "q"), (hx + 12, hy - 4, "w")],
+            [(sx + 5, sy - 3, "q"), (sx + 7, sy, "w"), (sx + 4, sy + 3, "X")],
+        ][phase]
+        draw_snow_sparkles(fx, burst)
+        composite_layer(canvas, fx, outline_key=None)
 
     return canvas
 
@@ -1168,7 +1347,7 @@ def draw_dog_frame(frame_idx: int) -> Canvas:
 # ============================================================================
 
 def draw_dragon_frame(frame_idx: int) -> Canvas:
-    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection
+    clip = frame_idx // 4  # 0=idle, 1=walk, 2=jump, 3=fly, 4=special, 5=sleep, 6=eat, 7=mischief, 8=affection, 9=build_snowman
     phase = frame_idx % 4
     canvas = create_canvas()
     shadow_map = {"Y": "y", "y": "o", "o": "e", "e": "R", "R": "r", "l": "g", "g": "u", "u": "n"}
@@ -1260,6 +1439,13 @@ def draw_dragon_frame(frame_idx: int) -> Canvas:
         tail_dy = [-2, 2, -1, 2][phase]
         stride = 0
         ember_puff = False
+    elif clip == 9:  # build_snowman: dual-claw snow sculpting & patting!
+        bob = [1, 0, -1, 0][phase]
+        lift_y = 0
+        wing_dy = [-3, 1, -4, 0][phase]
+        tail_dy = [-1, 2, -2, 1][phase]
+        stride = [1, 2, 1, 0][phase]
+        ember_puff = False
     else:  # clip == 6: relaxed wings & munch roast drumstick!
         bob = [1, 2, 1, 0][phase]
         lift_y = 0
@@ -1268,7 +1454,7 @@ def draw_dragon_frame(frame_idx: int) -> Canvas:
         stride = 0
         ember_puff = False
 
-    cx = 21 if clip == 4 else (21 + stride if clip == 7 else 23)
+    cx = 21 if clip == 4 else (21 + stride if clip == 7 else (20 if clip == 9 else 23))
     torso_y = 30 + bob + lift_y
 
     # Layer 1: Spiked Mechanical Dragon Tail + Flame Tip + Far Wing
@@ -1364,17 +1550,31 @@ def draw_dragon_frame(frame_idx: int) -> Canvas:
         set_px(near_leg, nl_x + 6, nl_y, "l")
         set_px(near_leg, nl_x + 1, nl_y - 2, "l")
 
-    fill_rect(near_leg, cx + 6, torso_y, cx + 10, torso_y + 2, "R")
-    set_px(near_leg, cx + 7, torso_y, "e")
-    set_px(near_leg, cx + 10, torso_y + 1, "l")
-    set_px(near_leg, cx + 10, torso_y + 2, "w")
+    if clip == 9:
+        # Both cyber-arms reach forward dynamically to scoop, stack & pat snow!
+        arm_dx = [2, 4, 3, 2][phase]
+        arm_dy = [2, 0, -3, 1][phase]
+        far_arm_dy = [-1, 2, 0, -2][phase]
+        # Far sculpting claw
+        fill_rect(near_leg, cx + 6, torso_y - 2 + far_arm_dy, cx + 11 + (arm_dx // 2), torso_y + far_arm_dy, "r")
+        set_px(near_leg, cx + 11 + (arm_dx // 2), torso_y - 1 + far_arm_dy, "l")
+        # Near sculpting claw
+        fill_rect(near_leg, cx + 6, torso_y + arm_dy, cx + 11 + arm_dx, torso_y + 2 + arm_dy, "R")
+        set_px(near_leg, cx + 8, torso_y + arm_dy, "e")
+        set_px(near_leg, cx + 11 + arm_dx, torso_y + arm_dy, "l")
+        set_px(near_leg, cx + 11 + arm_dx, torso_y + 2 + arm_dy, "w")
+    else:
+        fill_rect(near_leg, cx + 6, torso_y, cx + 10, torso_y + 2, "R")
+        set_px(near_leg, cx + 7, torso_y, "e")
+        set_px(near_leg, cx + 10, torso_y + 1, "l")
+        set_px(near_leg, cx + 10, torso_y + 2, "w")
     apply_cast_shadow(canvas, near_leg, dx=1, dy=1, shadow_map=shadow_map)
     composite_layer(canvas, near_leg)
 
     # Layer 5: Fierce 2.5D Cyber-Dragon Head + Horns + Armored Snout
     head = create_canvas()
-    hx = cx + 6 + (1 if (clip == 4 and phase in (1, 2)) else (2 if clip in (6, 8) else (3 if clip == 7 and phase in (0, 2) else 0)))
-    hy = torso_y - 11 + (-1 if (clip == 4 and phase == 0) else ([5, 7, 4, 2][phase] if clip == 6 else (3 if clip == 8 else 0)))
+    hx = cx + 6 + (1 if (clip == 4 and phase in (1, 2)) else (2 if clip in (6, 8, 9) else (3 if clip == 7 and phase in (0, 2) else 0)))
+    hy = torso_y - 11 + (-1 if (clip == 4 and phase == 0) else ([5, 7, 4, 2][phase] if clip == 6 else (3 if clip == 8 else ([2, 1, 0, 2][phase] if clip == 9 else 0))))
     draw_pixel_line(head, hx + 1, hy - 4, hx - 3, hy - 11, "d", thick=2)
     draw_pixel_line(head, hx + 1, hy - 5, hx - 2, hy - 11, "y")
     fill_shaded_sphere(head, hx, hy, 7, 6, shadow="r", mid="R", lit="e", spec="o", rim="y")
@@ -1393,8 +1593,8 @@ def draw_dragon_frame(frame_idx: int) -> Canvas:
         set_px(head, hx + 13, hy, "o")
         set_px(head, hx + 14, hy - 1, "Y")
     fill_rect(head, hx - 1, hy - 3, hx + 6, hy, "n")
-    if (clip == 6 and phase in (1, 2, 3)) or clip == 8:
-        # Happy ^ visor eye while chewing or nuzzling contentedly!
+    if (clip == 6 and phase in (1, 2, 3)) or clip in (8, 9):
+        # Happy ^ visor eye while chewing, nuzzling, or building a snowman!
         set_px(head, hx + 1, hy - 1, "Y")
         set_px(head, hx + 2, hy - 2, "Y")
         set_px(head, hx + 3, hy - 2, "w")
@@ -1507,6 +1707,32 @@ def draw_dragon_frame(frame_idx: int) -> Canvas:
         fx = create_canvas()
         draw_tiny_heart(fx, hx + 5, hy - 11 - (phase % 2), "e", "Y")
         composite_layer(canvas, fx)
+    elif clip == 9:
+        # Subtle snow fleck on snout + plump round snowball held & sculpted between claws + frost sparkles
+        dab = create_canvas()
+        set_px(dab, hx + 8, hy - 3, "w")
+        set_px(dab, hx + 9, hy - 3, "q")
+        composite_layer(canvas, dab, outline_key=None)
+
+        clump = create_canvas()
+        sx = min(41, cx + [16, 18, 17, 16][phase])
+        sy = min(41, torso_y + [2, 0, -2, 1][phase])
+        if phase in (0, 2):
+            draw_snow_clump(clump, sx, sy, rx=3, ry=3)
+        else:
+            draw_snow_clump(clump, sx, sy, rx=4, ry=3)
+        set_px(clump, sx - 1, sy - 1, "w")
+        composite_layer(canvas, clump, outline_key="k")
+
+        fx = create_canvas()
+        burst = [
+            [(sx + 5, sy - 3, "w"), (sx + 6, sy + 1, "q"), (hx + 12, hy + 1, "q")],
+            [(sx + 6, sy - 4, "w"), (sx + 7, sy - 1, "q"), (sx + 5, sy + 3, "X"), (sx + 3, sy - 5, "w")],
+            [(sx + 5, sy - 5, "w"), (sx + 6, sy - 2, "q"), (hx + 13, hy - 3, "w")],
+            [(sx + 5, sy - 3, "q"), (sx + 7, sy, "w"), (sx + 4, sy + 4, "X")],
+        ][phase]
+        draw_snow_sparkles(fx, burst)
+        composite_layer(canvas, fx, outline_key=None)
 
     return canvas
 
@@ -1566,6 +1792,7 @@ def export_animal_bot(
     eat_fps: int,
     mischief_fps: float,
     affection_fps: float,
+    build_snowman_fps: float,
     run_start: int,
     run_fps: float,
 ) -> tuple[Path, Path, int, list[Canvas]]:
@@ -1635,6 +1862,7 @@ def export_animal_bot(
             "eat": make_clip(24, eat_fps, True),
             "mischief": make_clip(28, mischief_fps, True),
             "affection": make_clip(32, affection_fps, True),
+            "build_snowman": make_clip(36, build_snowman_fps, True),
         },
         "wearables": [],
     }
@@ -1732,16 +1960,77 @@ def write_living_preview(
     return out_path
 
 
+def write_snowman_preview(
+    bot_frames: list[tuple[str, list[Canvas]]],
+    palette: dict[str, Rgba],
+) -> Path:
+    OUT_ART_DIR.mkdir(parents=True, exist_ok=True)
+    scale = 4
+    pad = 10
+    label_h = 18
+    cell = FRAME_W * scale
+    w = pad + 4 * (cell + pad)
+    h = pad + len(bot_frames) * (label_h + cell + pad)
+    preview = Image.new("RGBA", (w, h), (18, 24, 40, 255))
+    draw = ImageDraw.Draw(preview)
+
+    for row_idx, (bot_id, frames) in enumerate(bot_frames):
+        ry = pad + row_idx * (label_h + cell + pad)
+        draw.text(
+            (pad, ry + 2),
+            f"{bot_id.upper()} - BUILD SNOWMAN (frames 36..39)",
+            fill=(192, 232, 255, 255),
+        )
+        for fi in range(4):
+            rx = pad + fi * (cell + pad)
+            draw.rectangle(
+                [rx, ry + label_h, rx + cell - 1, ry + label_h + cell - 1],
+                fill=(30, 40, 62, 255),
+                outline=(116, 178, 224, 255),
+            )
+            gy = ry + label_h + ANCHOR_Y * scale
+            draw.line([(rx + 1, gy), (rx + cell - 2, gy)], fill=(214, 238, 255, 160))
+            fr = frames[36 + fi]
+            fim = Image.new("RGBA", (FRAME_W, FRAME_H), (0, 0, 0, 0))
+            px = fim.load()
+            for y in range(FRAME_H):
+                for x in range(FRAME_W):
+                    key = fr[y][x]
+                    if key is not None:
+                        px[x, y] = palette[key]
+            up = fim.resize((cell, cell), Image.Resampling.NEAREST)
+            preview.alpha_composite(up, (rx, ry + label_h))
+
+    out_path = OUT_ART_DIR / "animal_bots_snowman_preview.png"
+    preview.save(out_path, optimize=True)
+    return out_path
+
+
 def main() -> None:
     palette = load_palette()
     specs = [
-        ("bat_bot", draw_bat_frame, 6, 9, 10, 11, 7, 3, 6, 10.0, 5.0, 12, 12.0),
-        ("cat_bot", draw_cat_frame, 5, 8, 9, 11, 6, 3, 6, 7.0, 6.0, 12, 11.0),
-        ("dog_bot", draw_dog_frame, 6, 9, 9, 11, 7, 3, 6, 9.0, 8.0, 12, 11.0),
-        ("dragon_bot", draw_dragon_frame, 5, 8, 9, 10, 7, 3, 6, 9.0, 6.0, 4, 12.5),
+        ("bat_bot", draw_bat_frame, 6, 9, 10, 11, 7, 3, 6, 10.0, 5.0, 7.5, 12, 12.0),
+        ("cat_bot", draw_cat_frame, 5, 8, 9, 11, 6, 3, 6, 7.0, 6.0, 7.5, 12, 11.0),
+        ("dog_bot", draw_dog_frame, 6, 9, 9, 11, 7, 3, 6, 9.0, 8.0, 7.5, 12, 11.0),
+        ("dragon_bot", draw_dragon_frame, 5, 8, 9, 10, 7, 3, 6, 9.0, 6.0, 7.0, 4, 12.5),
     ]
     collected: list[tuple[str, list[Canvas]]] = []
-    for bot_id, fn, idle_f, walk_f, jump_f, fly_f, spec_f, sleep_f, eat_f, mis_f, aff_f, run_start, run_fps in specs:
+    for (
+        bot_id,
+        fn,
+        idle_f,
+        walk_f,
+        jump_f,
+        fly_f,
+        spec_f,
+        sleep_f,
+        eat_f,
+        mis_f,
+        aff_f,
+        snow_f,
+        run_start,
+        run_fps,
+    ) in specs:
         sheet, icon, n_colors, frames = export_animal_bot(
             bot_id,
             fn,
@@ -1755,6 +2044,7 @@ def main() -> None:
             eat_f,
             mis_f,
             aff_f,
+            snow_f,
             run_start,
             run_fps,
         )
@@ -1765,8 +2055,10 @@ def main() -> None:
         )
     preview_path = write_eat_preview(collected, palette)
     living_path = write_living_preview(collected, palette)
+    snowman_path = write_snowman_preview(collected, palette)
     print(f"OK eat preview: {preview_path.relative_to(ROOT)}")
     print(f"OK living preview: {living_path.relative_to(ROOT)}")
+    print(f"OK snowman preview: {snowman_path.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

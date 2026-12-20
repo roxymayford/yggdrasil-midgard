@@ -1551,7 +1551,11 @@ class WorldViewModel(
     private fun handleActiveFishingAction() {
         val result = simulationState.fishingController.onActionPressed()
         if (result.splashWorldX != null && result.splashWorldY != null) {
-            simulationState.particlePool.emitWaterSplash(result.splashWorldX, result.splashWorldY, isBig = true)
+            simulationState.particlePool.emitWaterSplash(
+                result.splashWorldX,
+                result.splashWorldY,
+                isBig = result.bigSplash
+            )
         }
         if (result.cameraTrauma > 0f) {
             simulationState.addTrauma(result.cameraTrauma, _uiState.value.reduceCameraShake)

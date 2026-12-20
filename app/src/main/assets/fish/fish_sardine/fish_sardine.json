@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "fish_sardine",
+  "image": "sheet.png",
+  "frameWidth": 32,
+  "frameHeight": 24,
+  "columns": 4,
+  "anchor": {
+    "x": 16,
+    "y": 12
+  },
+  "animations": {
+    "swim": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        133,
+        133,
+        133,
+        133
+      ],
+      "fps": 7.5,
+      "loop": true
+    },
+    "bite": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        95,
+        95,
+        95,
+        95
+      ],
+      "fps": 10.5,
+      "loop": true
+    },
+    "struggle": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        74,
+        74,
+        74,
+        74
+      ],
+      "fps": 13.5,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

@@ -604,49 +604,169 @@ def draw_fish_shark(palette: dict[str, Rgba]) -> Image.Image:
 
 
 def draw_fish_kraken(palette: dict[str, Rgba]) -> Image.Image:
+    """Ikon 32x32 Kraken Abyssal selaras dengan sprite Kraken Boss 288x144 (mantel ungu-crimson, sirip lancip, mata emas celah vertikal, paruh gading, tentakel bersucker)."""
     c = create_canvas(32, 32)
-    # 6 tentakel melengkung hidup di bagian bawah dengan penghisap emas-merah muda
+    # 6 tentakel abyssal melengkung lebar ke kiri-kanan-bawah dengan penghisap gading ('I'/'i')
     tentacle_paths = [
-        [(10, 18), (6, 22), (4, 27), (7, 29)],
-        [(13, 19), (10, 24), (9, 29)],
-        [(16, 19), (15, 25), (14, 29)],
-        [(19, 19), (20, 25), (21, 29)],
-        [(22, 18), (25, 23), (27, 27), (25, 29)],
+        [(9, 19), (5, 22), (3, 27), (6, 29)],
+        [(12, 20), (8, 25), (8, 29)],
+        [(15, 21), (13, 26), (12, 29)],
+        [(17, 21), (19, 26), (20, 29)],
+        [(20, 20), (24, 25), (24, 29)],
+        [(23, 19), (27, 22), (29, 27), (26, 29)],
     ]
     for path in tentacle_paths:
         for i in range(len(path) - 1):
             x0, y0 = path[i]
             x1, y1 = path[i + 1]
-            draw_line(c, x0, y0, x1, y1, "R", thickness=2)
-            draw_line(c, x0, y0, x1, y1, "e", thickness=1)
-        # Bintik penghisap emas
+            draw_line(c, x0, y0, x1, y1, "C", thickness=2)
+            draw_line(c, x0, y0, x1, y1, "R", thickness=1)
         sx, sy = path[1]
-        set_px(c, sx, sy + 1, "y")
+        set_px(c, sx, sy + 1, "I")
+        set_px(c, path[-1][0], path[-1][1] - 1, "i")
 
-    # Mantel kepala Kraken megah berbentuk mahkota-cumi
-    fill_ellipse(c, 16, 11, 8.2, 7.6, "r")
-    fill_ellipse(c, 16, 10.5, 7.2, 6.8, "R")
-    fill_ellipse(c, 15, 8.5, 5.4, 4.6, "e")
-    fill_ellipse(c, 14, 7.0, 3.0, 2.2, "o")
-    # Sirip mahkota ungu-crimson di kiri kanan puncak kepala
-    fill_ellipse(c, 8, 9, 3.2, 2.0, "a")
-    set_px(c, 7, 8, "v")
-    fill_ellipse(c, 24, 9, 3.2, 2.0, "a")
-    set_px(c, 25, 8, "v")
-    # Mahkota permata emas mini di dahi Kraken Mythic
-    fill_rect(c, 14, 4, 18, 5, "y")
-    set_px(c, 16, 3, "Y")
-    # Sepasang mata emas menyala penuh aura
-    fill_rect(c, 11, 14, 13, 16, "y")
-    set_px(c, 12, 15, "Y")
-    set_px(c, 13, 15, "k")
-    fill_rect(c, 19, 14, 21, 16, "y")
-    set_px(c, 20, 15, "Y")
-    set_px(c, 19, 15, "k")
+    # Sirip lateral runcing khas cumi-cumi kolosal menyatu di puncak mantel
+    draw_line(c, 12, 7, 5, 10, "a", thickness=2)
+    draw_line(c, 12, 7, 6, 9, "R", thickness=1)
+    draw_line(c, 20, 7, 27, 10, "a", thickness=2)
+    draw_line(c, 20, 7, 26, 9, "R", thickness=1)
+
+    # Kubah mantel kolosal ungu-crimson 2.5D dengan bintik abyssal terang
+    fill_ellipse(c, 16, 12, 8.2, 8.4, "C")
+    fill_ellipse(c, 16, 11.5, 7.2, 7.6, "a")
+    fill_ellipse(c, 15.5, 10.5, 6.2, 6.4, "R")
+    fill_ellipse(c, 14.5, 8.5, 4.0, 3.6, "e")
+    set_px(c, 13, 7, "H")
+    set_px(c, 18, 9, "H")
+    set_px(c, 12, 11, "v")
+
+    # Alis ganas & sepasang mata emas-oranye menyala dengan pupil celah vertikal
+    fill_rect(c, 10, 13, 14, 14, "C")
+    fill_rect(c, 18, 13, 22, 14, "C")
+    fill_rect(c, 10, 15, 14, 17, "o")
+    fill_rect(c, 11, 15, 13, 17, "y")
+    set_px(c, 11, 15, "Y")
+    fill_rect(c, 12, 15, 12, 17, "k")
+    fill_rect(c, 18, 15, 22, 17, "o")
+    fill_rect(c, 19, 15, 21, 17, "y")
+    set_px(c, 19, 15, "Y")
+    fill_rect(c, 20, 15, 20, 17, "k")
+
+    # Rongga mulut gelap & paruh kait gading di tengah bawah
+    fill_ellipse(c, 16, 20, 3.4, 2.0, "r")
+    fill_rect(c, 15, 19, 17, 20, "I")
+    set_px(c, 16, 21, "w")
 
     apply_outline(c, "k")
+    draw_sparkle(c, 4, 4, "Y", cross=True)
+    draw_sparkle(c, 27, 4, "q", cross=False)
+    return canvas_to_image(c, palette)
+
+
+def draw_fish_mosasaurus(palette: dict[str, Rgba]) -> Image.Image:
+    """Ikon 32x32 Mosasaurus reptil laut purba hijau-teal bertaring & bersirip dayung."""
+    c = create_canvas(32, 32)
+    # Ekor vertikal purba di kiri
+    draw_line(c, 7, 16, 3, 10, "t", 2)
+    draw_line(c, 7, 17, 3, 24, "T", 2)
+    # Sirip dayung depan & belakang
+    draw_line(c, 19, 19, 15, 27, "t", 2)
+    draw_line(c, 19, 19, 16, 26, "c", 1)
+    draw_line(c, 12, 19, 9, 25, "t", 2)
+    # Tubuh reptil panjang hijau-teal + perut krem gading + duri punggung
+    fill_ellipse(c, 15, 16, 10.2, 4.4, "t")
+    fill_ellipse(c, 15, 15, 9.4, 3.5, "T")
+    fill_ellipse(c, 15, 13.5, 7.6, 1.8, "c")
+    fill_ellipse(c, 15, 19, 8.0, 1.8, "I")
+    for dx in (10, 13, 16, 19):
+        set_px(c, dx, 11, "c")
+    # Kepala buaya laut panjang & rahang terbuka bergigi tajam di kanan
+    fill_rect(c, 21, 12, 29, 16, "T")
+    fill_rect(c, 22, 12, 28, 13, "c")
+    fill_rect(c, 22, 16, 29, 19, "r")
+    fill_rect(c, 22, 19, 28, 20, "I")
+    for tx in (23, 25, 27, 29):
+        set_px(c, tx, 16, "w")
+        set_px(c, tx, 18, "w")
+    # Mata reptil emas menyala
+    set_px(c, 24, 14, "y")
+    set_px(c, 25, 14, "Y")
+    apply_outline(c, "k")
+    draw_sparkle(c, 28, 6, "q", cross=True)
+    return canvas_to_image(c, palette)
+
+
+def draw_fish_megalodon(palette: dict[str, Rgba]) -> Image.Image:
+    """Ikon 32x32 Megalodon hiu purba kolosal abu-gelap + bekas luka + rahang raksasa menganga."""
+    c = create_canvas(32, 32)
+    # Ekor sabit kolosal di kiri
+    draw_line(c, 7, 16, 2, 6, "n", 2)
+    draw_line(c, 7, 17, 4, 26, "u", 2)
+    # Sirip punggung raksasa bertakik bekas luka
+    draw_line(c, 14, 10, 11, 3, "n", 2)
+    fill_rect(c, 11, 5, 17, 11, "u")
+    set_px(c, 12, 4, "l")
+    set_px(c, 11, 7, "k")
+    # Sirip dada panjang
+    draw_line(c, 17, 20, 11, 28, "n", 2)
+    draw_line(c, 17, 20, 12, 27, "g", 1)
+    # Badan gempal masif Megalodon
+    fill_ellipse(c, 17, 16, 11.2, 6.4, "n")
+    fill_ellipse(c, 17, 15, 10.4, 5.4, "u")
+    fill_ellipse(c, 17, 13, 8.2, 2.8, "g")
+    fill_ellipse(c, 17, 20, 9.0, 2.6, "w")
+    # 3 bekas luka cakaran & 4 insang
+    for sx in (15, 17):
+        draw_line(c, sx, 13, sx + 2, 16, "e", 1)
+    for gx in (19, 21):
+        fill_rect(c, gx, 15, gx, 18, "n")
+    # Rahang menganga kolosal bergigi segitiga ganda
+    fill_rect(c, 22, 16, 29, 21, "R")
+    fill_rect(c, 23, 17, 28, 20, "e")
+    for tx in (23, 25, 27, 29):
+        set_px(c, tx, 16, "w")
+        set_px(c, tx, 21, "w")
+    # Mata merah-emas ganas
+    set_px(c, 25, 13, "e")
+    set_px(c, 26, 13, "Y")
+    apply_outline(c, "k")
+    draw_sparkle(c, 28, 5, "Y", cross=True)
+    return canvas_to_image(c, palette)
+
+
+def draw_fish_moby_dick(palette: dict[str, Rgba]) -> Image.Image:
+    """Ikon 32x32 Moby Dick paus sperma putih raksasa berkepala kotak + harpoon + semburan air."""
+    c = create_canvas(32, 32)
+    # Semburan air mancur di kanan-atas kepala
+    draw_line(c, 24, 10, 21, 5, "x", 1)
+    draw_line(c, 25, 10, 28, 5, "q", 1)
+    set_px(c, 21, 5, "w")
+    set_px(c, 28, 5, "w")
+    # 2 harpoon emas-kayu tertancap di punggung
+    draw_line(c, 15, 12, 13, 6, "d", 1)
+    set_px(c, 13, 6, "y")
+    draw_line(c, 19, 11, 18, 5, "d", 1)
+    set_px(c, 18, 5, "y")
+    # Ekor flukes paus lebar di kiri
+    draw_line(c, 8, 18, 3, 11, "g", 2)
+    draw_line(c, 8, 19, 4, 26, "g", 2)
+    set_px(c, 4, 12, "l")
+    # Tubuh paus putih + kepala kotak spermaceti kolosal
+    fill_ellipse(c, 16, 18, 9.5, 5.8, "l")
+    fill_rect(c, 16, 12, 28, 22, "l")
+    fill_rect(c, 15, 12, 28, 20, "w")
+    fill_ellipse(c, 16, 16.5, 8.6, 4.4, "w")
+    # Sirip dada & rahang bawah sempit
+    draw_line(c, 18, 22, 14, 27, "l", 2)
+    fill_rect(c, 21, 21, 28, 22, "n")
+    for tx in (22, 24, 26):
+        set_px(c, tx, 21, "w")
+    # Bekas luka & mata biru-hitam penuh tekad
+    draw_line(c, 20, 14, 23, 16, "g", 1)
+    set_px(c, 22, 18, "n")
+    set_px(c, 21, 18, "x")
+    apply_outline(c, "k")
     draw_sparkle(c, 5, 5, "Y", cross=True)
-    draw_sparkle(c, 27, 5, "v", cross=False)
     return canvas_to_image(c, palette)
 
 
@@ -769,11 +889,14 @@ def build_inventory_items(palette: dict[str, Rgba]) -> tuple[Image.Image, Image.
         ),
         ("fish_shark", draw_fish_shark(palette)),
         ("fish_kraken", draw_fish_kraken(palette)),
+        ("fish_mosasaurus", draw_fish_mosasaurus(palette)),
+        ("fish_megalodon", draw_fish_megalodon(palette)),
+        ("fish_moby_dick", draw_fish_moby_dick(palette)),
     ]
 
     frames = [im for _, im in item_specs]
     sheet = pack_sheet(frames, columns=4)
-    validate_image(sheet, "inventory_items_sheet", max_colors=32)
+    validate_image(sheet, "inventory_items_sheet", max_colors=36)
 
     held_rod = draw_held_fishing_rod(palette)
     validate_image(held_rod, "held_fishing_rod", max_colors=32)
@@ -804,7 +927,7 @@ def build_preview_board(
     held_rod: Image.Image,
 ) -> Path:
     PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    board = Image.new("RGBA", (620, 440), (26, 20, 38, 255))
+    board = Image.new("RGBA", (620, 500), (26, 20, 38, 255))
     draw = ImageDraw.Draw(board)
 
     # Checker helper
@@ -824,8 +947,8 @@ def build_preview_board(
     paste_scaled(items_sheet, 12, 8, 2, "INVENTORY ITEMS (32x32 @2x)")
     paste_scaled(held_rod, 286, 8, 2, "HELD ROD (48x48 @2x)")
     paste_scaled(devil_unarmed_icon, 404, 8, 1, "DEVIL UNARMED (128x128 @1x)")
-    paste_scaled(rack_sheet, 12, 230, 1, "FISHING RACK (48x64 x6)")
-    paste_scaled(dock_sheet, 180, 230, 1, "LAKE DOCK (64x48 x4)")
+    paste_scaled(rack_sheet, 12, 290, 1, "FISHING RACK (48x64 x6)")
+    paste_scaled(dock_sheet, 180, 290, 1, "LAKE DOCK (64x48 x4)")
 
     out_path = PREVIEW_DIR / "fishing_inventory_preview.png"
     board.save(out_path, format="PNG")

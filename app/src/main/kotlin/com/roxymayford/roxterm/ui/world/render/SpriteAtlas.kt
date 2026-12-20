@@ -87,7 +87,12 @@ data class LoadedFxAtlas(
 data class LoadedInventoryItemsAtlas(
     val spec: InventoryItemsAtlasSpec,
     val itemsSheet: ImageBitmap,
-    val heldRodBitmap: ImageBitmap?
+    val heldRodBitmap: ImageBitmap?,
+    val sharkWorldBitmap: ImageBitmap? = null,
+    val tunaWorldBitmap: ImageBitmap? = null,
+    val megalodonWorldBitmap: ImageBitmap? = null,
+    val mosasaurusWorldBitmap: ImageBitmap? = null,
+    val mobyDickWorldBitmap: ImageBitmap? = null
 ) {
     /** Mengembalikan koordinat potongan `srcOffset` untuk [itemId] di `items_sheet.png`, atau `null` bila tak ada. */
     fun iconSrcOffset(itemId: String): IntOffset? {
@@ -149,7 +154,9 @@ data class WorldSpriteBundle(
     val npcDining: LoadedCharacterAtlas? = null,
     val fishingRack: LoadedCharacterAtlas? = null,
     val lakeDock: LoadedCharacterAtlas? = null,
-    val inventoryItems: LoadedInventoryItemsAtlas? = null
+    val krakenBoss: LoadedCharacterAtlas? = null,
+    val inventoryItems: LoadedInventoryItemsAtlas? = null,
+    val animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap()
 ) {
     /** Mengembalikan atlas Devil tanpa pedang default (dipakai saat memegang Pancingan atau Ikan). */
     val devilUnarmedAtlas: LoadedCharacterAtlas?
@@ -271,6 +278,11 @@ class SpriteAtlasLoader(
         (lust.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.LUST] = it }
         (pride.iconBitmap ?: sloth.iconBitmap)?.let { icons[CharacterSkin.PRIDE] = it }
 
+        val animatedFishMap = LinkedHashMap<String, LoadedCharacterAtlas>(ANIMATED_FISH_IDS.size)
+        for (fishId in ANIMATED_FISH_IDS) {
+            loadFishAtlasInternal(appContext, fishId)?.let { animatedFishMap[fishId] = it }
+        }
+
         WorldSpriteBundle(
             characters = characters,
             tileset = loadTilesetInternal(appContext),
@@ -284,8 +296,34 @@ class SpriteAtlasLoader(
             npcDining = loadPropAtlasInternal(appContext, "npc_dining"),
             fishingRack = loadPropAtlasInternal(appContext, "fishing_rack"),
             lakeDock = loadPropAtlasInternal(appContext, "lake_dock"),
-            inventoryItems = loadInventoryItemsInternal(appContext)
+            krakenBoss = loadPropAtlasInternal(appContext, "kraken_boss"),
+            inventoryItems = loadInventoryItemsInternal(appContext),
+            animatedFish = animatedFishMap
         )
+    }
+
+    private fun loadFishAtlasInternal(context: Context, fishId: String): LoadedCharacterAtlas? {
+        val jsonPath = "fish/$fishId/$fishId.json"
+        if (!assetExists(context, jsonPath)) return null
+        return try {
+            val rawJson = context.assets.open(jsonPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val atlas = SpriteAtlasParser.parseCharacterAtlas(rawJson, expectedId = fishId)
+            val options = BitmapFactory.Options().apply { inScaled = false }
+            val sheet = decodeBitmapOrNull(context, "fish/$fishId/${atlas.image}", options)?.asImageBitmap()
+                ?: return null
+            LoadedCharacterAtlas(
+                atlas = atlas,
+                bodySheet = sheet,
+                backWearables = emptyList(),
+                frontWearables = emptyList(),
+                iconBitmap = null
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.w(TAG, "Gagal memuat $jsonPath: ${ex.message}")
+            null
+        }
     }
 
     private fun loadInventoryItemsInternal(context: Context): LoadedInventoryItemsAtlas? {
@@ -298,10 +336,20 @@ class SpriteAtlasLoader(
             val sheet = decodeBitmapOrNull(context, "items/${spec.image}", options)?.asImageBitmap()
                 ?: return null
             val rod = decodeBitmapOrNull(context, "items/${spec.heldRodImage}", options)?.asImageBitmap()
+            val sharkWorld = decodeBitmapOrNull(context, "items/shark_world.png", options)?.asImageBitmap()
+            val tunaWorld = decodeBitmapOrNull(context, "items/tuna_world.png", options)?.asImageBitmap()
+            val megalodonWorld = decodeBitmapOrNull(context, "items/megalodon_world.png", options)?.asImageBitmap()
+            val mosasaurusWorld = decodeBitmapOrNull(context, "items/mosasaurus_world.png", options)?.asImageBitmap()
+            val mobyDickWorld = decodeBitmapOrNull(context, "items/moby_dick_world.png", options)?.asImageBitmap()
             LoadedInventoryItemsAtlas(
                 spec = spec,
                 itemsSheet = sheet,
-                heldRodBitmap = rod
+                heldRodBitmap = rod,
+                sharkWorldBitmap = sharkWorld,
+                tunaWorldBitmap = tunaWorld,
+                megalodonWorldBitmap = megalodonWorld,
+                mosasaurusWorldBitmap = mosasaurusWorld,
+                mobyDickWorldBitmap = mobyDickWorld
             )
         } catch (ce: CancellationException) {
             throw ce
@@ -1011,6 +1059,18 @@ class SpriteAtlasLoader(
 
     companion object {
         private const val TAG = "SpriteAtlasLoader"
+        private val ANIMATED_FISH_IDS = listOf(
+            "fish_minnow",
+            "fish_sardine",
+            "fish_catfish",
+            "fish_carp",
+            "fish_goldfish",
+            "fish_tuna",
+            "fish_shark",
+            "fish_mosasaurus",
+            "fish_megalodon",
+            "fish_moby_dick"
+        )
         private val BAYER_4X4 = intArrayOf(
             0, 8, 2, 10,
             12, 4, 14, 6,

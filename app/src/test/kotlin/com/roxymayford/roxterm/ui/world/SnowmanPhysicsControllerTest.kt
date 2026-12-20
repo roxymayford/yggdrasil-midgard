@@ -47,6 +47,7 @@ class SnowmanPhysicsControllerTest {
 
         // Majukan simulasi hingga selesai dibangun & pembangun dilepas kembali ke FREE_ROAM.
         var completed = false
+        var sawBuildSnowmanAnim = false
         var tick = 0
         while (tick < 400 && !completed) {
             snowmanController.step(
@@ -63,11 +64,18 @@ class SnowmanPhysicsControllerTest {
                 playerJustLanded = false,
                 playerLandedSpeed = 0f
             )
+            if (npcController.npcs.any {
+                    it.controlledBySnowmanBuild && it.behavior == AmbientAnimalState.BUILD_SNOWMAN
+                }
+            ) {
+                sawBuildSnowmanAnim = true
+            }
             if (snowmanController.completedSnowmanCount() == 1 && !snowmanController.isBuildInProgress) {
                 completed = true
             }
             tick++
         }
+        assertTrue(sawBuildSnowmanAnim, "Builder NPCs should play dedicated build_snowman animation clip")
         assertTrue(completed, "Collaborative NPC build should finish snowman and release builders")
         assertEquals(0, snowmanController.currentBuilderCount())
         assertTrue(npcController.npcs.none { it.controlledBySnowmanBuild })

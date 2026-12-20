@@ -27,7 +27,7 @@ import org.junit.jupiter.api.Test
 class FishingAndInventoryTest {
 
     @Test
-    fun `fish drop table weights sum to exactly 1000 permille with exact kraken shark and goldfish rates`() {
+    fun `fish drop table weights sum to exactly 1000 permille with kraken rarest and 3 new monsters at 0_5 to 0_8 percent`() {
         val totalWeight = FishSpecies.entries.sumOf { it.weightPermille }
         assertEquals(FishDropTable.TOTAL_WEIGHT_PERMILLE, totalWeight)
 
@@ -36,21 +36,30 @@ class FishingAndInventoryTest {
             val fish = FishDropTable.roll(roll)
             counts[fish] = (counts[fish] ?: 0) + 1
         }
-        assertEquals(1, counts[FishSpecies.KRAKEN], "Kraken wajib persis 0.1% (1/1000)")
+        assertEquals(1, counts[FishSpecies.KRAKEN], "Kraken wajib tetap terlangka: 0.1% (1/1000)")
+        assertEquals(5, counts[FishSpecies.MOBY_DICK], "Moby Dick wajib 0.5% (5/1000)")
+        assertEquals(6, counts[FishSpecies.MEGALODON], "Megalodon wajib 0.6% (6/1000)")
+        assertEquals(8, counts[FishSpecies.MOSASAURUS], "Mosasaurus wajib 0.8% (8/1000)")
         assertEquals(10, counts[FishSpecies.SHARK], "Hiu wajib persis 1% (10/1000)")
         assertEquals(20, counts[FishSpecies.TUNA], "Ikan Tuna wajib persis 2% (20/1000)")
         assertEquals(100, counts[FishSpecies.GOLDFISH], "Ikan Mas wajib persis 10% (100/1000)")
-        assertEquals(119, counts[FishSpecies.CARP], "Ikan Mujair wajib persis 11.9% (119/1000)")
+        assertEquals(110, counts[FishSpecies.CARP], "Ikan Mujair wajib 11% (110/1000)")
         assertEquals(200, counts[FishSpecies.CATFISH], "Ikan Lele wajib persis 20% (200/1000)")
         assertEquals(250, counts[FishSpecies.SARDINE], "Ikan Sarden wajib persis 25% (250/1000)")
-        assertEquals(300, counts[FishSpecies.MINNOW], "Ikan Teri wajib persis 30% (300/1000)")
+        assertEquals(290, counts[FishSpecies.MINNOW], "Ikan Teri wajib 29% (290/1000)")
 
         // Verifikasi batas ujung & clamp aman di luar rentang.
         assertEquals(FishSpecies.KRAKEN, FishDropTable.roll(-5))
         assertEquals(FishSpecies.KRAKEN, FishDropTable.roll(0))
-        assertEquals(FishSpecies.SHARK, FishDropTable.roll(1))
-        assertEquals(FishSpecies.SHARK, FishDropTable.roll(10))
-        assertEquals(FishSpecies.GOLDFISH, FishDropTable.roll(31))
+        assertEquals(FishSpecies.MOBY_DICK, FishDropTable.roll(1))
+        assertEquals(FishSpecies.MOBY_DICK, FishDropTable.roll(5))
+        assertEquals(FishSpecies.MEGALODON, FishDropTable.roll(6))
+        assertEquals(FishSpecies.MEGALODON, FishDropTable.roll(11))
+        assertEquals(FishSpecies.MOSASAURUS, FishDropTable.roll(12))
+        assertEquals(FishSpecies.MOSASAURUS, FishDropTable.roll(19))
+        assertEquals(FishSpecies.SHARK, FishDropTable.roll(20))
+        assertEquals(FishSpecies.SHARK, FishDropTable.roll(29))
+        assertEquals(FishSpecies.GOLDFISH, FishDropTable.roll(50))
         assertEquals(FishSpecies.MINNOW, FishDropTable.roll(999))
         assertEquals(FishSpecies.MINNOW, FishDropTable.roll(5_000))
     }
@@ -133,6 +142,7 @@ class FishingAndInventoryTest {
 
         var elapsedMs = 0L
         var sawWaiting = false
+        var sawApproachingFish = false
         var sawBite = false
         for (tick in 0 until 240) {
             elapsedMs += 33L
@@ -147,27 +157,39 @@ class FishingAndInventoryTest {
                 elapsedMs = elapsedMs,
                 reduceFlashing = false
             )
-            if (controller.phase == FishingPhase.WAITING) sawWaiting = true
+            if (controller.phase == FishingPhase.WAITING) {
+                sawWaiting = true
+                if (controller.isLiveFishVisibleInWater) {
+                    sawApproachingFish = true
+                }
+            }
             if (res.biteTriggered || controller.phase == FishingPhase.BITE) {
                 sawBite = true
                 break
             }
         }
         assertTrue(sawWaiting, "Pelampung harus masuk fase WAITING setelah lemparan mendarat")
+        assertTrue(sawApproachingFish, "Ikan hidup harus terlihat berenang mendekati umpan di dalam danau")
         assertTrue(sawBite, "Ikan harus menyambar kail dalam batas waktu tunggu")
         assertEquals(FishingPhase.BITE, controller.phase)
+        assertEquals("bite", controller.liveFishAnimClip)
 
-        // Tarik saat fase BITE -> masuk fase REELING hingga ikan tertangkap.
-        val reelTrigger = controller.onActionPressed()
-        assertNotNull(reelTrigger.splashWorldX)
-        assertEquals(FishingPhase.REELING, controller.phase)
-        assertNotNull(controller.reelingFish)
+        // Tarik saat fase BITE -> masuk fase FIGHTING (tarik-ulur), jaga zona hingga REELING -> ikan tertangkap!
+        val hookTrigger = controller.onActionPressed()
+        assertNotNull(hookTrigger.splashWorldX)
+        assertEquals(FishingPhase.FIGHTING, controller.phase)
+        assertNotNull(controller.hookedFish)
 
+        var sawReeling = false
         var caught: FishSpecies? = null
-        for (tick in 0 until 40) {
-            elapsedMs += 20L
+        for (tick in 0 until 400) {
+            elapsedMs += 33L
+            if (controller.phase == FishingPhase.FIGHTING) {
+                controller.alignZoneToFishForTest()
+            }
+            val holdReel = controller.phase == FishingPhase.FIGHTING && !controller.isFishSurging
             val res = controller.step(
-                dtSec = 0.02f,
+                dtSec = 0.033f,
                 playerX = shoreX,
                 playerY = shoreY,
                 playerMovedOrJumped = false,
@@ -175,14 +197,17 @@ class FishingAndInventoryTest {
                 isLakeFrozen = false,
                 world = world,
                 elapsedMs = elapsedMs,
-                reduceFlashing = false
+                reduceFlashing = false,
+                reelHeld = holdReel
             )
+            if (controller.phase == FishingPhase.REELING) sawReeling = true
             if (res.caughtFish != null) {
                 caught = res.caughtFish
                 break
             }
         }
-        assertNotNull(caught, "Menarik pancing saat BITE wajib menghasilkan tangkapan ikan")
+        assertTrue(sawReeling, "Menang pertarungan FIGHTING wajib masuk fase REELING")
+        assertNotNull(caught, "Memenangkan tarik-ulur wajib menghasilkan tangkapan ikan")
         assertEquals(FishingPhase.IDLE, controller.phase)
         assertEquals(caught, controller.catchPopupFish)
 
@@ -242,6 +267,99 @@ class FishingAndInventoryTest {
             reduceFlashing = false
         )
         assertEquals(FishingPhase.IDLE, controller.phase)
+    }
+
+    @Test
+    fun `fishing minigame breaks line on over-reeling during surge and reveals lake-sized kraken on catch`() {
+        val world = RealmLayout.build()
+        val shoreX = world.lakeRightWorldX + 24f
+        val shoreY = world.lakeSurfaceWorldY
+        val lakeWidthPx = world.lakeRightWorldX - world.lakeLeftWorldX
+
+        // 1. Verifikasi skala ikan realistis: Teri < Sarden < Tuna < Hiu < Mosasaurus < Megalodon < Moby Dick < Kraken!
+        assertTrue(FishSpecies.MINNOW.worldReelingWidthPx < FishSpecies.SARDINE.worldReelingWidthPx)
+        assertTrue(FishSpecies.SARDINE.worldReelingWidthPx < FishSpecies.TUNA.worldReelingWidthPx)
+        assertTrue(FishSpecies.TUNA.worldReelingWidthPx < FishSpecies.SHARK.worldReelingWidthPx)
+        assertTrue(FishSpecies.SHARK.worldReelingWidthPx < FishSpecies.MOSASAURUS.worldReelingWidthPx)
+        assertTrue(FishSpecies.MOSASAURUS.worldReelingWidthPx < FishSpecies.MEGALODON.worldReelingWidthPx)
+        assertTrue(FishSpecies.MEGALODON.worldReelingWidthPx < FishSpecies.MOBY_DICK.worldReelingWidthPx)
+        assertTrue(FishSpecies.MOBY_DICK.worldReelingWidthPx < FishSpecies.KRAKEN.worldReelingWidthPx)
+        assertTrue(FishSpecies.SHARK.worldReelingWidthPx >= 96f, "Hiu harus jauh lebih besar dari ikan kecil")
+        assertEquals(
+            lakeWidthPx,
+            FishSpecies.KRAKEN.worldReelingWidthPx,
+            1f,
+            "Kraken harus selebar penuh Danau Bumi ($lakeWidthPx px)"
+        )
+
+        // 2. Uji aturan anti-spam: menahan terus tombol TARIK saat Kraken SURGE memutus senar!
+        val snapCtrl = FishingController(initialSeed = 99)
+        assertEquals(FishingCastOutcome.STARTED, snapCtrl.startCast(shoreX, shoreY, world, isLakeFrozen = false))
+        snapCtrl.forceBiteForTest(FishSpecies.KRAKEN)
+        snapCtrl.onActionPressed()
+        assertEquals(FishingPhase.FIGHTING, snapCtrl.phase)
+        snapCtrl.forceSurgeForTest(true)
+        var snappedMessage: String? = null
+        var elapsedMs = 0L
+        for (tick in 0 until 80) {
+            elapsedMs += 33L
+            val res = snapCtrl.step(
+                dtSec = 0.033f,
+                playerX = shoreX,
+                playerY = shoreY,
+                playerMovedOrJumped = false,
+                isHoldingRod = true,
+                isLakeFrozen = false,
+                world = world,
+                elapsedMs = elapsedMs,
+                reduceFlashing = false,
+                reelHeld = true
+            )
+            if (snapCtrl.phase == FishingPhase.IDLE) {
+                snappedMessage = res.noticeMessage
+                break
+            }
+        }
+        assertEquals(FishingPhase.IDLE, snapCtrl.phase)
+        assertNotNull(snappedMessage, "Menahan terus saat SURGE wajib memutus senar dengan peringatan jelas")
+
+        // 3. Uji penangkapan Kraken: muncul bertahap saat FIGHTING lalu meledak muncul penuh selama selebrasi!
+        val krakenCtrl = FishingController(initialSeed = 77)
+        assertEquals(FishingCastOutcome.STARTED, krakenCtrl.startCast(shoreX, shoreY, world, isLakeFrozen = false))
+        krakenCtrl.forceBiteForTest(FishSpecies.KRAKEN)
+        krakenCtrl.onActionPressed()
+        var sawKrakenEmergingInFight = false
+        var caughtKraken: FishSpecies? = null
+        for (tick in 0 until 600) {
+            elapsedMs += 33L
+            if (krakenCtrl.phase == FishingPhase.FIGHTING) {
+                krakenCtrl.alignZoneToFishForTest()
+            }
+            val res = krakenCtrl.step(
+                dtSec = 0.033f,
+                playerX = shoreX,
+                playerY = shoreY,
+                playerMovedOrJumped = false,
+                isHoldingRod = true,
+                isLakeFrozen = false,
+                world = world,
+                elapsedMs = elapsedMs,
+                reduceFlashing = false,
+                reelHeld = !krakenCtrl.isFishSurging
+            )
+            if (krakenCtrl.phase == FishingPhase.FIGHTING && krakenCtrl.isKrakenVisible) {
+                sawKrakenEmergingInFight = true
+            }
+            if (res.caughtFish != null) {
+                caughtKraken = res.caughtFish
+                break
+            }
+        }
+        assertTrue(sawKrakenEmergingInFight, "Kraken & tentakel harus mulai muncul saat pertarungan")
+        assertEquals(FishSpecies.KRAKEN, caughtKraken)
+        assertTrue(krakenCtrl.isKrakenVisible, "Kraken sebesar danau harus tetap muncul dalam selebrasi tangkapan")
+        assertTrue(krakenCtrl.krakenShowcaseRemainingSec > 4.5f)
+        assertEquals(1f, krakenCtrl.krakenEmergence, 0.01f)
     }
 
     @Test

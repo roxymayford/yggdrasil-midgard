@@ -15,6 +15,9 @@
     "fish_goldfish": 6,
     "fish_tuna": 7,
     "fish_shark": 8,
-    "fish_kraken": 9
+    "fish_kraken": 9,
+    "fish_mosasaurus": 10,
+    "fish_megalodon": 11,
+    "fish_moby_dick": 12
   }
 }

@@ -169,6 +169,22 @@
       ],
       "fps": 6.0,
       "loop": true
+    },
+    "build_snowman": {
+      "frames": [
+        36,
+        37,
+        38,
+        39
+      ],
+      "durationsMs": [
+        143,
+        143,
+        143,
+        143
+      ],
+      "fps": 7.0,
+      "loop": true
     }
   },
   "wearables": []

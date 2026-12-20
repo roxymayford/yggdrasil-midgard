@@ -118,6 +118,7 @@ import com.roxymayford.roxterm.ui.world.render.TileMapRenderer
 import com.roxymayford.roxterm.ui.world.render.WorldSpriteBundle
 import com.roxymayford.roxterm.ui.world.render.hd.BotStatusFxMath
 import com.roxymayford.roxterm.ui.world.render.hd.HdShaderPipeline
+import com.roxymayford.roxterm.ui.world.render.hd.KrakenBossRenderer
 import com.roxymayford.roxterm.ui.world.render.hd.LakeWaterRenderer
 import com.roxymayford.roxterm.ui.world.render.hd.MaxFpsWatchdog
 import com.roxymayford.roxterm.ui.world.render.hd.RainPuddlePhysicsController
@@ -203,6 +204,7 @@ class WorldSimulationState {
     val tuning = PlatformerTuning()
     val frameTick = mutableLongStateOf(0L)
     val isPlayerGrabbedState = mutableStateOf(false)
+    val isFishSurgingState = mutableStateOf(false)
     val zoomBadgeState = mutableFloatStateOf(WorldZoomMath.DEFAULT_ZOOM_FACTOR)
 
     var targetZoomFactor = WorldZoomMath.DEFAULT_ZOOM_FACTOR
@@ -345,6 +347,7 @@ class WorldSimulationState {
         lastStepFishingNotice = null
         lastStepBiteTriggered = false
         isPlayerGrabbedState.value = false
+        isFishSurgingState.value = false
         playerIdleSec = 0f
         actionAnimRemainingMs = 0L
         playerBody.vx = 0f
@@ -380,6 +383,7 @@ class WorldSimulationState {
         lastStepFishingNotice = null
         lastStepBiteTriggered = false
         isPlayerGrabbedState.value = false
+        isFishSurgingState.value = false
         playerIdleSec = 0f
         actionAnimRemainingMs = RealmLayout.INTERACT_DURATION_MS
         playerBody.reset(world.spawnX, world.spawnY)
@@ -638,9 +642,7 @@ class WorldSimulationState {
 
         val playerMovedOrJumped = hasActiveMove ||
             jumpPressedInFrame ||
-            abs(playerBody.vx) > 20f ||
-            !playerBody.grounded ||
-            playerBody.inWater
+            (!fishingController.isFighting && (abs(playerBody.vx) > 20f || !playerBody.grounded || playerBody.inWater))
         val fishingRes = fishingController.step(
             dtSec = dtSec,
             playerX = playerBody.posX,
@@ -650,8 +652,13 @@ class WorldSimulationState {
             isLakeFrozen = isLakeFrozen,
             world = world,
             elapsedMs = elapsedMs,
-            reduceFlashing = reduceFlashing
+            reduceFlashing = reduceFlashing,
+            reelHeld = inputController.actionHeld
         )
+        val surgingNow = fishingController.isFighting && fishingController.isFishSurging
+        if (isFishSurgingState.value != surgingNow) {
+            isFishSurgingState.value = surgingNow
+        }
         if (fishingRes.overrideFacingRight != null) {
             playerBody.facingRight = fishingRes.overrideFacingRight
         }
@@ -659,7 +666,7 @@ class WorldSimulationState {
             particlePool.emitWaterSplash(
                 originX = fishingRes.splashWorldX,
                 originY = fishingRes.splashWorldY,
-                isBig = fishingRes.biteTriggered
+                isBig = fishingRes.bigSplash || fishingRes.biteTriggered
             )
         }
         if (fishingRes.cameraTrauma > 0f) {
@@ -1643,6 +1650,7 @@ fun WorldScreen(
                     !simulation.livingInteraction.isAnyInteractionActive &&
                     !simulation.seasonController.isSnowstormActive &&
                     !simulation.fishingController.isActive &&
+                    !simulation.fishingController.isKrakenVisible &&
                     !simulation.diningFeastController.hasFish &&
                     !simulation.torchLighterController.isBusyLightingTorches &&
                     !simulation.isZoomAnimating &&
@@ -1866,6 +1874,7 @@ fun WorldScreen(
                     isNearErebus = uiState.isNearErebus,
                     isPlayerGrabbed = simulation.isPlayerGrabbedState.value,
                     fishingPhase = uiState.fishingPhase,
+                    isFishSurging = simulation.isFishSurgingState.value,
                     isNearFishingRack = uiState.isNearFishingRack,
                     hasFishingRod = uiState.inventoryState.hasFishingRod,
                     isHoldingFishingRod = uiState.inventoryState.isHoldingFishingRod,
@@ -1983,6 +1992,7 @@ fun WorldScreen(
                     isNearErebus = uiState.isNearErebus,
                     isPlayerGrabbed = simulation.isPlayerGrabbedState.value,
                     fishingPhase = uiState.fishingPhase,
+                    isFishSurging = simulation.isFishSurgingState.value,
                     isNearFishingRack = uiState.isNearFishingRack,
                     hasFishingRod = uiState.inventoryState.hasFishingRod,
                     isHoldingFishingRod = uiState.inventoryState.isHoldingFishingRod,
@@ -2632,7 +2642,8 @@ private fun WorldPlatformerViewport(
                 isFrozen = isWinterNow,
                 stormIntensity = simulation.seasonController.snowstormIntensity,
                 reduceFlashing = uiState.reduceFlashing,
-                hdShaderLevel = uiState.effectiveHdShaderLevel
+                hdShaderLevel = uiState.effectiveHdShaderLevel,
+                animatedFish = spriteBundle?.animatedFish ?: emptyMap()
             )
 
             val booths = worldLayout.booths
@@ -2929,11 +2940,14 @@ private fun WorldPlatformerViewport(
                     drawScope = this,
                     diningFeast = simulation.diningFeastController,
                     inventoryItems = spriteBundle?.inventoryItems,
+                    animatedFish = spriteBundle?.animatedFish ?: emptyMap(),
                     diningX = worldLayout.diningX,
                     diningY = worldLayout.diningY,
                     cameraOriginX = effectiveCamX,
                     cameraOriginY = effectiveCamY,
-                    worldScale = worldScale
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
                 )
             }
 
@@ -3322,6 +3336,7 @@ private fun WorldPlatformerViewport(
                         drawScope = this,
                         equippedItem = uiState.inventoryState.equippedItem,
                         inventoryItems = spriteBundle.inventoryItems,
+                        animatedFish = spriteBundle.animatedFish,
                         playerX = simulation.playerPose.x,
                         playerY = devilDrawY,
                         facingRight = simulation.playerPose.facingRight,
@@ -3334,12 +3349,13 @@ private fun WorldPlatformerViewport(
                     )
                 }
 
-                // Gambar senar pancing, pelampung, tanda `!` sambaran ikan, atau ikan yang melompat ditarik.
+                // Gambar senar pancing, pelampung, ikan hidup makan umpan/melawan, tanda `!`, atau ikan melompat.
                 if (simulation.fishingController.isActive) {
                     CharacterRenderer.drawFishingLineAndBobber(
                         drawScope = this,
                         fishing = simulation.fishingController,
                         inventoryItems = spriteBundle.inventoryItems,
+                        animatedFish = spriteBundle.animatedFish,
                         cameraOriginX = effectiveCamX,
                         cameraOriginY = effectiveCamY,
                         worldScale = worldScale,
@@ -3386,6 +3402,19 @@ private fun WorldPlatformerViewport(
                 )
             }
 
+            // Kraken Raksasa (288×144, sebesar penuh Danau Bumi) muncul dari balik permukaan air danau!
+            if (simulation.fishingController.isKrakenVisible) {
+                KrakenBossRenderer.drawKrakenBossInLake(
+                    drawScope = this,
+                    krakenAtlas = spriteBundle?.krakenBoss,
+                    fishing = simulation.fishingController,
+                    world = worldLayout,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale
+                )
+            }
+
             // Lapisan depan shader air Danau Bumi (translucent di atas kaki pemain yang berenang & pelampung pancing).
             lakeWaterRenderer.drawLakeWaterFront(
                 drawScope = this,
@@ -3404,6 +3433,20 @@ private fun WorldPlatformerViewport(
                 playerWorldY = simulation.playerPose.y,
                 playerInWater = simulation.playerBody.inWater
             )
+
+            // 5 Tentakel Kraken raksasa menerobos keluar dari danau ke dermaga, tanah kiri & tanah kanan!
+            if (simulation.fishingController.isKrakenVisible) {
+                KrakenBossRenderer.drawKrakenShoreTentacles(
+                    drawScope = this,
+                    fishing = simulation.fishingController,
+                    world = worldLayout,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+            }
             if (!isWinterNow && uiState.effectiveHdShaderLevel.isUltraOrHigher) {
                 lakeWaterRenderer.drawLakeSurfaceReflections(
                     drawScope = this,
@@ -3623,6 +3666,22 @@ private fun WorldPlatformerViewport(
                     warmthLevel = simulation.playerWarmthLevel
                 )
             }
+            // HUD Minigame Tarik-Ulur Memancing (track zona hijau-emas, ikon ikan, progres & ketegangan senar).
+            if (simulation.fishingController.isFighting) {
+                KrakenBossRenderer.drawFishingMinigameHud(
+                    drawScope = this,
+                    fishing = simulation.fishingController,
+                    inventoryItems = spriteBundle?.inventoryItems,
+                    playerX = simulation.playerPose.x,
+                    playerY = simulation.playerPose.y,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+            }
+
             val caughtPopupFish = simulation.fishingController.catchPopupFish
             if (caughtPopupFish != null && !simulation.livingInteraction.isPlayerGrabbed) {
                 val popupLayout = fishPopupLayouts[caughtPopupFish]

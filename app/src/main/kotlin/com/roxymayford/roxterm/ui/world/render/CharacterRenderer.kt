@@ -1161,6 +1161,7 @@ object CharacterRenderer {
         drawScope: DrawScope,
         equippedItem: WorldEquippedItem,
         inventoryItems: LoadedInventoryItemsAtlas?,
+        animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap(),
         playerX: Float,
         playerY: Float,
         facingRight: Boolean,
@@ -1181,8 +1182,12 @@ object CharacterRenderer {
         when (equippedItem) {
             is WorldEquippedItem.FishingRod -> {
                 val rodBmp = inventoryItems.heldRodBitmap ?: return
-                val biteShake = if (fishingPhase == FishingPhase.BITE && !reduceFlashing) {
-                    sin(elapsedMs * 0.045).toFloat() * 1.5f
+                val biteShake = if ((fishingPhase == FishingPhase.BITE || fishingPhase == FishingPhase.FIGHTING) &&
+                    !reduceFlashing
+                ) {
+                    val freq = if (fishingPhase == FishingPhase.FIGHTING) 0.055 else 0.045
+                    val amp = if (fishingPhase == FishingPhase.FIGHTING) 2.2f else 1.5f
+                    sin(elapsedMs * freq).toFloat() * amp
                 } else {
                     0f
                 }
@@ -1198,7 +1203,8 @@ object CharacterRenderer {
                 val tiltDeg = when (fishingPhase) {
                     FishingPhase.CASTING -> -12f
                     FishingPhase.BITE -> 8f + biteShake * 2f
-                    FishingPhase.REELING -> -16f
+                    FishingPhase.FIGHTING -> -6f + biteShake * 3.5f
+                    FishingPhase.REELING -> -18f
                     else -> 0f
                 }
                 drawScope.withTransform({
@@ -1223,32 +1229,37 @@ object CharacterRenderer {
                 }
             }
             is WorldEquippedItem.HeldFish -> {
-                val srcOffset = inventoryItems.iconSrcOffset(equippedItem.itemId) ?: return
-                val srcSize = inventoryItems.iconSrcSize()
-                val fishWorldX = playerX + dir * 18f
-                val fishWorldY = playerY - 22f + walkBob
+                val species = equippedItem.species
+                val dstW = (species.worldHeldWidthPx * worldScale).roundToInt().coerceAtLeast(1)
+                val dstH = (species.worldHeldHeightPx * worldScale).roundToInt().coerceAtLeast(1)
+                val reachOffset = (16f + species.worldHeldWidthPx * 0.22f).coerceAtMost(32f)
+                // Ikan yang dipegang Devil ikut menggelepar hidup berkala (wiggle & flop ringan!).
+                val flopCycle = (elapsedMs % 2_600L)
+                val isFlopping = !reduceFlashing && flopCycle < 550L
+                val wiggleClip = if (isFlopping) "struggle" else "swim"
+                val flopTilt = if (isFlopping) sin(elapsedMs * 0.032).toFloat() * 14f else if (!reduceFlashing) {
+                    sin(elapsedMs * 0.009).toFloat() * 4f
+                } else {
+                    0f
+                }
+                val fishWorldX = playerX + dir * reachOffset
+                val fishWorldY = playerY - 22f - (species.worldHeldHeightPx - 20f).coerceAtLeast(0f) * 0.28f + walkBob
                 val screenX = ((fishWorldX - cameraOriginX) * worldScale).roundToInt().toFloat()
                 val screenY = ((fishWorldY - cameraOriginY) * worldScale).roundToInt().toFloat()
-                val dstSide = (22f * worldScale).roundToInt().coerceAtLeast(1)
-                drawScope.withTransform({
-                    scale(
-                        scaleX = dir,
-                        scaleY = 1f,
-                        pivot = Offset(screenX, screenY)
-                    )
-                }) {
-                    drawImage(
-                        image = inventoryItems.itemsSheet,
-                        srcOffset = srcOffset,
-                        srcSize = srcSize,
-                        dstOffset = IntOffset(
-                            (screenX - dstSide * 0.5f).roundToInt(),
-                            (screenY - dstSide * 0.5f).roundToInt()
-                        ),
-                        dstSize = IntSize(dstSide, dstSide),
-                        filterQuality = FilterQuality.None
-                    )
-                }
+                drawScaledWorldFish(
+                    drawScope = drawScope,
+                    species = species,
+                    inventoryItems = inventoryItems,
+                    animatedFish = animatedFish,
+                    animClip = wiggleClip,
+                    animElapsedMs = if (reduceFlashing) 0L else elapsedMs,
+                    centerScreenX = screenX,
+                    centerScreenY = screenY,
+                    dstW = dstW,
+                    dstH = dstH,
+                    facingRight = facingRight,
+                    pitchDeg = flopTilt
+                )
             }
             WorldEquippedItem.DefaultSwords -> Unit
         }
@@ -1262,6 +1273,7 @@ object CharacterRenderer {
         drawScope: DrawScope,
         fishing: FishingController,
         inventoryItems: LoadedInventoryItemsAtlas?,
+        animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap(),
         cameraOriginX: Float,
         cameraOriginY: Float,
         worldScale: Float,
@@ -1275,15 +1287,27 @@ object CharacterRenderer {
         val bobY = (fishing.bobberY - cameraOriginY) * worldScale
         val px = maxOf(1f, worldScale.roundToInt().toFloat())
 
-        // Senar pancing 8 segmen sedikit kendur saat menunggu, menegang lurus saat ikan menyambar/ditarik.
+        // Senar pancing 8 segmen sedikit kendur saat menunggu, menegang lurus saat ikan menyambar/dilawan/ditarik.
         val sag = when (fishing.phase) {
             FishingPhase.WAITING -> 10f * worldScale
             FishingPhase.CASTING -> 4f * worldScale
+            FishingPhase.FIGHTING -> if (fishing.isFishSurging) 0.5f * worldScale else 1.8f * worldScale
             FishingPhase.BITE,
             FishingPhase.REELING -> 1.5f * worldScale
             FishingPhase.IDLE -> 0f
         }
-        val lineColor = if (fishing.phase == FishingPhase.BITE) Color(0xFFFFF394) else Color(0xFFD9F0FF)
+        val lineColor = when {
+            fishing.phase == FishingPhase.FIGHTING && fishing.isFishSurging -> Color(0xFFFF4242)
+            fishing.phase == FishingPhase.FIGHTING && fishing.lineTension > 0.45f -> Color(0xFFFF9636)
+            fishing.phase == FishingPhase.FIGHTING && fishing.isFishInZone -> Color(0xFF7BF08C)
+            fishing.phase == FishingPhase.BITE -> Color(0xFFFFF394)
+            else -> Color(0xFFD9F0FF)
+        }
+        val lineStroke = if (fishing.phase == FishingPhase.FIGHTING && fishing.isFishSurging) {
+            maxOf(2.2f, px * 1.0f)
+        } else {
+            maxOf(1.5f, px * 0.7f)
+        }
         val segments = 8
         var prevX = tipX
         var prevY = tipY
@@ -1295,8 +1319,8 @@ object CharacterRenderer {
                 color = lineColor,
                 start = Offset(prevX, prevY),
                 end = Offset(nx, ny),
-                strokeWidth = maxOf(1.5f, px * 0.7f),
-                alpha = 0.88f
+                strokeWidth = lineStroke,
+                alpha = 0.92f
             )
             prevX = nx
             prevY = ny
@@ -1304,24 +1328,80 @@ object CharacterRenderer {
 
         if (fishing.phase == FishingPhase.REELING) {
             val fish = fishing.reelingFish
-            if (fish != null && inventoryItems != null) {
-                val srcOffset = inventoryItems.iconSrcOffset(fish.itemId)
-                if (srcOffset != null) {
-                    val dstSide = (26f * worldScale).roundToInt().coerceAtLeast(1)
-                    drawScope.drawImage(
-                        image = inventoryItems.itemsSheet,
-                        srcOffset = srcOffset,
-                        srcSize = inventoryItems.iconSrcSize(),
-                        dstOffset = IntOffset(
-                            (bobX - dstSide * 0.5f).roundToInt(),
-                            (bobY - dstSide * 0.5f).roundToInt()
-                        ),
-                        dstSize = IntSize(dstSide, dstSide),
-                        filterQuality = FilterQuality.None
-                    )
-                }
+            // Kraken raksasa (288x144) dirender langsung selebar danau oleh KrakenBossRenderer!
+            if (fish != null && fish != FishSpecies.KRAKEN && inventoryItems != null) {
+                val dstW = (fish.worldReelingWidthPx * worldScale).roundToInt().coerceAtLeast(1)
+                val dstH = (fish.worldReelingHeightPx * worldScale).roundToInt().coerceAtLeast(1)
+                drawScaledWorldFish(
+                    drawScope = drawScope,
+                    species = fish,
+                    inventoryItems = inventoryItems,
+                    animatedFish = animatedFish,
+                    animClip = "struggle",
+                    animElapsedMs = if (reduceFlashing) 0L else fishing.liveFishAnimElapsedMs,
+                    centerScreenX = bobX,
+                    centerScreenY = bobY,
+                    dstW = dstW,
+                    dstH = dstH,
+                    facingRight = fishing.liveFishFacingRight,
+                    pitchDeg = if (reduceFlashing) 0f else fishing.liveFishPitchDeg
+                )
             }
             return
+        }
+
+        // Senar bawah air + kail + umpan cacing merah di bawah pelampung saat menunggu / disambar!
+        if (fishing.phase == FishingPhase.WAITING || fishing.phase == FishingPhase.BITE) {
+            val hookY = bobY + 9f * worldScale
+            drawScope.drawLine(
+                color = Color(0xFFAAD9F8),
+                start = Offset(bobX, bobY + px * 2f),
+                end = Offset(bobX, hookY),
+                strokeWidth = maxOf(1f, px * 0.55f),
+                alpha = 0.72f
+            )
+            // Umpan berkilau mungil (bait) yang bakal didatangi & dimakan ikan!
+            drawScope.drawRect(
+                color = Color(0xFFFF7A5C),
+                topLeft = Offset(bobX - px * 1.5f, hookY - px),
+                size = Size(px * 3f, px * 2f),
+                alpha = 0.90f
+            )
+        }
+
+        // Ikan hidup berenang mendekati umpan (`WAITING`), menerkam & menggigit umpan (`BITE`),
+        // serta meronta keras di dalam air saat pertarungan tarik-ulur (`FIGHTING`)!
+        val liveFish = fishing.liveFishSpecies
+        if (fishing.isLiveFishVisibleInWater &&
+            liveFish != null &&
+            liveFish != FishSpecies.KRAKEN &&
+            inventoryItems != null
+        ) {
+            val fishSx = (fishing.liveFishX - cameraOriginX) * worldScale
+            val fishSy = (fishing.liveFishY - cameraOriginY) * worldScale
+            // Di dalam air saat mendekat/fight, monster kolosal di-skala proporsional agar tetap muat alami di danau.
+            val inWaterScale = when {
+                FishingController.isSeaMonster(liveFish) -> 0.62f
+                liveFish == FishSpecies.SHARK -> 0.80f
+                else -> 1.0f
+            }
+            val dstW = (liveFish.worldReelingWidthPx * inWaterScale * worldScale).roundToInt().coerceAtLeast(8)
+            val dstH = (liveFish.worldReelingHeightPx * inWaterScale * worldScale).roundToInt().coerceAtLeast(6)
+            drawScaledWorldFish(
+                drawScope = drawScope,
+                species = liveFish,
+                inventoryItems = inventoryItems,
+                animatedFish = animatedFish,
+                animClip = fishing.liveFishAnimClip,
+                animElapsedMs = if (reduceFlashing) 0L else fishing.liveFishAnimElapsedMs,
+                centerScreenX = fishSx,
+                centerScreenY = fishSy,
+                dstW = dstW,
+                dstH = dstH,
+                facingRight = fishing.liveFishFacingRight,
+                pitchDeg = if (reduceFlashing) 0f else fishing.liveFishPitchDeg,
+                alpha = if (fishing.phase == FishingPhase.WAITING) 0.86f else 0.96f
+            )
         }
 
         // Pelampung piksel merah-putih mengapung di air danau.
@@ -1357,32 +1437,128 @@ object CharacterRenderer {
         drawScope: DrawScope,
         diningFeast: DiningFeastController,
         inventoryItems: LoadedInventoryItemsAtlas?,
+        animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap(),
         diningX: Float,
         diningY: Float,
         cameraOriginX: Float,
         cameraOriginY: Float,
-        worldScale: Float
+        worldScale: Float,
+        elapsedMs: Long = 0L,
+        reduceFlashing: Boolean = false
     ) {
         if (!diningFeast.hasFish || inventoryItems == null) return
-        val srcSize = inventoryItems.iconSrcSize()
         for (slotIdx in 0 until DiningFeastController.MAX_PLACED_FISH) {
             val placed = diningFeast.fishAtSlot(slotIdx) ?: continue
-            val srcOffset = inventoryItems.iconSrcOffset(placed.species.itemId) ?: continue
             val biteRatio = (placed.bitesRemaining.toFloat() / placed.maxBites.coerceAtLeast(1).toFloat())
                 .coerceIn(0.45f, 1f)
+            val scaleFactor = 0.76f + 0.24f * biteRatio
             val fishWorldX = diningX + placed.offsetX
-            val fishWorldY = diningY - 21f
-            val sx = ((fishWorldX - cameraOriginX) * worldScale).roundToInt()
-            val sy = ((fishWorldY - cameraOriginY) * worldScale).roundToInt()
-            val dstSide = (19f * (0.76f + 0.24f * biteRatio) * worldScale).roundToInt().coerceAtLeast(1)
-            drawScope.drawImage(
-                image = inventoryItems.itemsSheet,
-                srcOffset = srcOffset,
-                srcSize = srcSize,
-                dstOffset = IntOffset(sx - dstSide / 2, sy - dstSide / 2),
-                dstSize = IntSize(dstSide, dstSide),
-                filterQuality = FilterQuality.None
+            val fishWorldY = diningY - 21f - (placed.species.worldDiningHeightPx - 18f).coerceAtLeast(0f) * 0.25f
+            val sx = ((fishWorldX - cameraOriginX) * worldScale).roundToInt().toFloat()
+            val sy = ((fishWorldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+            val dstW = (placed.species.worldDiningWidthPx * scaleFactor * worldScale).roundToInt().coerceAtLeast(1)
+            val dstH = (placed.species.worldDiningHeightPx * scaleFactor * worldScale).roundToInt().coerceAtLeast(1)
+            val freshWiggle = !reduceFlashing && placed.bitesRemaining == placed.maxBites
+            drawScaledWorldFish(
+                drawScope = drawScope,
+                species = placed.species,
+                inventoryItems = inventoryItems,
+                animatedFish = animatedFish,
+                animClip = "swim",
+                animElapsedMs = if (freshWiggle) elapsedMs + slotIdx * 310L else 0L,
+                centerScreenX = sx,
+                centerScreenY = sy,
+                dstW = dstW,
+                dstH = dstH,
+                facingRight = true
             )
+        }
+    }
+
+    /**
+     * Merender sprite ikan hidup beranimasi 12-frame (`swim`, `bite`, `struggle`) sesuai skala aslinya,
+     * dengan fallback aman ke sprite HD statis / lembar ikon bila atlas animasi belum tersedia.
+     */
+    private fun drawScaledWorldFish(
+        drawScope: DrawScope,
+        species: FishSpecies,
+        inventoryItems: LoadedInventoryItemsAtlas,
+        animatedFish: Map<String, LoadedCharacterAtlas>,
+        animClip: String,
+        animElapsedMs: Long,
+        centerScreenX: Float,
+        centerScreenY: Float,
+        dstW: Int,
+        dstH: Int,
+        facingRight: Boolean,
+        pitchDeg: Float = 0f,
+        alpha: Float = 1f
+    ) {
+        val dir = if (facingRight) 1f else -1f
+        val loadedAnim = animatedFish[species.itemId]
+        val clipSpec = loadedAnim?.atlas?.animations?.get(animClip)
+            ?: loadedAnim?.atlas?.animations?.values?.firstOrNull()
+        val hiResBitmap = when (species) {
+            FishSpecies.MOBY_DICK -> inventoryItems.mobyDickWorldBitmap
+            FishSpecies.MEGALODON -> inventoryItems.megalodonWorldBitmap
+            FishSpecies.MOSASAURUS -> inventoryItems.mosasaurusWorldBitmap
+            FishSpecies.SHARK -> inventoryItems.sharkWorldBitmap
+            FishSpecies.TUNA -> inventoryItems.tunaWorldBitmap
+            else -> null
+        }
+        drawScope.withTransform({
+            if (pitchDeg != 0f) {
+                rotate(degrees = pitchDeg, pivot = Offset(centerScreenX, centerScreenY))
+            }
+            if (dir < 0f) {
+                scale(scaleX = -1f, scaleY = 1f, pivot = Offset(centerScreenX, centerScreenY))
+            }
+        }) {
+            if (loadedAnim != null && clipSpec != null) {
+                val frameIdx = SpriteAtlasParser.frameIndexAt(clipSpec, animElapsedMs)
+                val cols = loadedAnim.atlas.columns.coerceAtLeast(1)
+                val col = frameIdx % cols
+                val row = frameIdx / cols
+                val fw = loadedAnim.atlas.frameWidth
+                val fh = loadedAnim.atlas.frameHeight
+                drawImage(
+                    image = loadedAnim.bodySheet,
+                    srcOffset = IntOffset(col * fw, row * fh),
+                    srcSize = IntSize(fw, fh),
+                    dstOffset = IntOffset(
+                        (centerScreenX - dstW * 0.5f).roundToInt(),
+                        (centerScreenY - dstH * 0.5f).roundToInt()
+                    ),
+                    dstSize = IntSize(dstW, dstH),
+                    alpha = alpha,
+                    filterQuality = FilterQuality.None
+                )
+            } else if (hiResBitmap != null) {
+                drawImage(
+                    image = hiResBitmap,
+                    dstOffset = IntOffset(
+                        (centerScreenX - dstW * 0.5f).roundToInt(),
+                        (centerScreenY - dstH * 0.5f).roundToInt()
+                    ),
+                    dstSize = IntSize(dstW, dstH),
+                    alpha = alpha,
+                    filterQuality = FilterQuality.None
+                )
+            } else {
+                val srcOffset = inventoryItems.iconSrcOffset(species.itemId) ?: return@withTransform
+                drawImage(
+                    image = inventoryItems.itemsSheet,
+                    srcOffset = srcOffset,
+                    srcSize = inventoryItems.iconSrcSize(),
+                    dstOffset = IntOffset(
+                        (centerScreenX - dstW * 0.5f).roundToInt(),
+                        (centerScreenY - dstH * 0.5f).roundToInt()
+                    ),
+                    dstSize = IntSize(dstW, dstH),
+                    alpha = alpha,
+                    filterQuality = FilterQuality.None
+                )
+            }
         }
     }
 

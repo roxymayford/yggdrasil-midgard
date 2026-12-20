@@ -84,6 +84,11 @@ PALETTE: Dict[str, Rgba] = {
     "fr2": (248, 138, 30, 255),
     "fr3": (255, 208, 56, 255),
     "fr4": (255, 248, 204, 255),
+    # Salju & kristal es musim dingin (4 tingkat, selaras art/palette.json; total 31 warna <= 32)
+    "sn0": (120, 152, 196, 255),
+    "sn1": (154, 219, 248, 255),
+    "sn2": (200, 239, 255, 255),
+    "sn3": (247, 248, 252, 255),
 }
 
 
@@ -1002,6 +1007,43 @@ def draw_sleep_z(target: Canvas, x: int, y: int) -> None:
         put(target, x + dx, y + dy, "h2")
 
 
+def draw_snowman_sculpt(target: Canvas, paw_tip: Pt, mouth_origin: Pt, stage: int) -> None:
+    """Menggambar gumpalan salju yang ditepuk cakar depan Wild Wyrm, taburan salju moncong, & percikan es."""
+    px, py = paw_tip
+    mx, my = mouth_origin
+    snow_layer = new_canvas(len(target[0]), len(target))
+
+    # Bola salju padat yang sedang dibentuk/ditepuk tepat di depan cakar depan
+    cx = px + (5.5 if stage in (2, 4) else 4.0)
+    cy = py + (-0.5 if stage == 3 else 1.0)
+    rx = 6.2 if stage in (2, 4) else 5.2
+    ry = 4.6 if stage in (2, 4) else 5.0
+    fill_ellipse(snow_layer, cx, cy, rx, ry, "sn1")
+    fill_ellipse(snow_layer, cx - 1.0, cy - 1.0, rx * 0.78, ry * 0.75, "sn2")
+    fill_ellipse(snow_layer, cx - 2.0, cy - 1.8, rx * 0.42, ry * 0.40, "sn3")
+    # Bayangan bawah melengkung agar 2.5D menyatu dengan shading 225°
+    for ix in range(int(cx - rx + 1), int(cx + rx)):
+        for iy in range(int(cy + ry * 0.25), int(cy + ry + 1)):
+            if get(snow_layer, ix, iy) is not None and (ix - cx) > -rx * 0.2:
+                put(snow_layer, ix, iy, "sn0")
+    composite(target, outline_layer(snow_layer, "k"))
+
+    # Bintik salju lucu menempel di ujung atas moncong Wild Wyrm
+    put(target, int(round(mx - 1)), int(round(my - 4)), "sn3")
+    put(target, int(round(mx)), int(round(my - 4)), "sn2")
+    put(target, int(round(mx + 1)), int(round(my - 3)), "sn3")
+
+    # Percikan butiran salju & kristal es sesuai fase tepukan
+    burst_sets = [
+        [(cx + 7, cy - 4, "sn3"), (cx + 9, cy - 1, "sn2"), (cx + 5, cy - 7, "sn2"), (cx + 8, cy + 3, "sn1")],
+        [(cx + 8, cy - 6, "sn3"), (cx + 11, cy - 2, "sn3"), (cx + 9, cy + 2, "sn2"), (cx + 5, cy - 8, "sn2"), (cx + 12, cy - 4, "sn1")],
+        [(cx + 7, cy - 7, "sn3"), (cx + 10, cy - 4, "sn2"), (cx + 6, cy + 4, "sn1"), (mx + 5, my - 5, "sn3")],
+        [(cx + 8, cy - 5, "sn2"), (cx + 10, cy, "sn3"), (cx + 6, cy - 7, "sn3"), (cx + 8, cy + 4, "sn1")],
+    ]
+    for sx, sy, col in burst_sets[(stage - 1) % 4]:
+        put(target, int(round(sx)), int(round(sy)), col)
+
+
 # ---------------------------------------------------------------------------
 # Definisi Pose Kerangka (24 Frame = 6 State x 4 Frame)
 # ---------------------------------------------------------------------------
@@ -1027,6 +1069,7 @@ class DragonPose:
     eat_stage: int = 0
     tug_stage: int = 0
     nuzzle_stage: int = 0
+    snow_stage: int = 0
     happy_eyes: bool = False
     legs_tucked: bool = False
     sleeping: bool = False
@@ -1343,6 +1386,92 @@ def build_sleep_pose(frame_idx: int) -> DragonPose:
     )
 
 
+def build_snowman_pose(frame_idx: int) -> DragonPose:
+    """
+    4-frame siklus Wild Wyrm membentuk & menepuk salju untuk Snowman:
+      0: Membungkuk mantap, kedua cakar depan terangkat siap menepuk gumpalan salju
+      1: Cakar depan menekan/mendorong kuat ke depan-bawah dengan percikan salju
+      2: Cakar depan naik menepuk bagian atas torso/kepala snowman, sayap seimbang
+      3: Merapikan & memadatkan salju sambil moncong bersalju mengangguk gembira
+    """
+    gy = float(ANCHOR_Y - 2)
+    body_dy = (1.5, 2.2, 0.2, 1.0)[frame_idx]
+    wing_lift = (2.0, 4.0, 5.5, 2.5)[frame_idx]
+    wing_spread = (1.0, 1.8, 2.4, 1.2)[frame_idx]
+    tail_lift = (1.8, -1.2, 2.4, 0.5)[frame_idx]
+    head_dx = (9.0, 12.5, 8.5, 10.5)[frame_idx]
+    head_dy = (8.5, 11.0, 4.5, 7.5)[frame_idx]
+    head_ang = (24.0, 30.0, 16.0, 22.0)[frame_idx]
+
+    hip = (50.0, 44.5 + body_dy)
+    waist = (62.0, 45.2 + body_dy)
+    chest = (74.5, 42.5 + body_dy)
+    neck_mid = (84.0 + head_dx * 0.45, 34.0 + body_dy * 0.6 + head_dy * 0.55)
+    head = (91.5 + head_dx, 25.0 + body_dy * 0.5 + head_dy)
+
+    tail = [
+        (15.0, 38.0 + tail_lift),
+        (20.0, 50.5 + tail_lift * 0.5),
+        (30.5, 53.5 + body_dy * 0.4),
+        (41.0, 49.5 + body_dy * 0.7),
+    ]
+
+    # Kedua kaki belakang menjejak kokoh menahan dorongan badan ke depan
+    far_hind = (
+        (hip[0] + 5.0, hip[1] + 1.5),
+        (hip[0] + 8.5, hip[1] + 8.5),
+        (hip[0] + 1.0, hip[1] + 15.0),
+        (hip[0] + 4.0, gy - 0.5),
+    )
+    near_hind = (
+        (hip[0] - 1.5, hip[1] + 2.0),
+        (hip[0] + 1.5, hip[1] + 9.2),
+        (hip[0] - 6.0, hip[1] + 15.5),
+        (hip[0] - 4.0, gy),
+    )
+
+    # Kaki depan artikulasi penuh menjulur & menepuk salju bergantian!
+    nf_reach = [(18.0, 49.5), (24.5, 54.0), (21.5, 43.0), (20.5, 51.0)][frame_idx]
+    ff_reach = [(23.0, 54.0), (19.5, 47.0), (24.0, 51.0), (22.0, 46.5)][frame_idx]
+
+    nf_root = (chest[0] + 1.0, chest[1] + 2.5)
+    nf_tip = (chest[0] + nf_reach[0], nf_reach[1])
+    near_front = (
+        nf_root,
+        (nf_root[0] + 5.5, nf_root[1] + 4.0),
+        (nf_tip[0] - 5.0, nf_tip[1] - 2.0),
+        nf_tip,
+    )
+
+    ff_root = (chest[0] + 5.0, chest[1] + 1.5)
+    ff_tip = (chest[0] + ff_reach[0], ff_reach[1])
+    far_front = (
+        ff_root,
+        (ff_root[0] + 5.0, ff_root[1] + 3.5),
+        (ff_tip[0] - 4.5, ff_tip[1] - 1.5),
+        ff_tip,
+    )
+
+    return DragonPose(
+        hip=hip,
+        waist=waist,
+        chest=chest,
+        neck_mid=neck_mid,
+        head=head,
+        head_angle=head_ang,
+        tail=tail,
+        far_hind=far_hind,
+        far_front=far_front,
+        near_hind=near_hind,
+        near_front=near_front,
+        near_wing=standard_folded_near_wing(chest, hip, lift_y=wing_lift, spread=wing_spread),
+        far_wing=standard_folded_far_wing(chest, hip, lift_y=wing_lift * 0.8),
+        jaw_open=0.18 if frame_idx in (1, 2) else 0.0,
+        snow_stage=frame_idx + 1,
+        happy_eyes=True,
+    )
+
+
 def render_pose(pose: DragonPose) -> Image.Image:
     canvas = new_canvas(FRAME_W, FRAME_H)
     fire_glow = 0.0 if pose.fire_stage == 0 else (0.35 if pose.fire_stage == 1 else (0.75 if pose.fire_stage == 2 else 1.0))
@@ -1374,6 +1503,8 @@ def render_pose(pose: DragonPose) -> Image.Image:
         draw_tug_sparks(canvas, mouth_origin, pose.tug_stage)
     if pose.nuzzle_stage > 0:
         draw_ember_heart(canvas, mouth_origin, pose.nuzzle_stage)
+    if pose.snow_stage > 0:
+        draw_snowman_sculpt(canvas, pose.near_front[3], mouth_origin, pose.snow_stage)
     if pose.sleep_z_pos is not None:
         draw_sleep_z(canvas, pose.sleep_z_pos[0], pose.sleep_z_pos[1])
 
@@ -1487,6 +1618,8 @@ def build_all_poses() -> List[Tuple[str, float, bool, List[DragonPose]]]:
         ),
     ]
 
+    build_snowman_poses = [build_snowman_pose(i) for i in range(4)]
+
     return [
         ("idle", 4.5, True, idle_poses),
         ("walk", 8.0, True, walk_poses),
@@ -1497,6 +1630,7 @@ def build_all_poses() -> List[Tuple[str, float, bool, List[DragonPose]]]:
         ("eat", 5.5, True, eat_poses),
         ("mischief", 9.0, True, mischief_poses),
         ("affection", 6.0, True, affection_poses),
+        ("build_snowman", 7.0, True, build_snowman_poses),
     ]
 
 
@@ -1603,14 +1737,14 @@ def main() -> None:
     json_path = OUT_CHAR_DIR / "wild_dragon.json"
     json_path.write_text(json.dumps(build_json(clips), indent=2) + "\n", encoding="utf-8")
 
-    # Preview 2x semua 36 frame (9 baris)
+    # Preview 2x semua 40 frame (10 baris)
     scale_show = 2
     pad = 8
     label_h = 18
     cell_w = FRAME_W * scale_show
     cell_h = FRAME_H * scale_show
     show_w = pad + 4 * (cell_w + pad)
-    show_h = pad + 9 * (label_h + cell_h + pad)
+    show_h = pad + 10 * (label_h + cell_h + pad)
     showcase = Image.new("RGBA", (show_w, show_h), (24, 20, 34, 255))
     draw = ImageDraw.Draw(showcase)
 
@@ -1624,8 +1758,9 @@ def main() -> None:
         "7. EAT / MORNING MEAL",
         "8. MISCHIEF / WING BITE & TUG",
         "9. AFFECTION / WARM NUZZLE",
+        "10. BUILD SNOWMAN / PAW SCULPT",
     ]
-    for ci in range(9):
+    for ci in range(10):
         ry = pad + ci * (label_h + cell_h + pad)
         draw.text((pad, ry + 2), clip_titles[ci], fill=(235, 205, 130, 255))
         for fi in range(4):
@@ -1690,6 +1825,27 @@ def main() -> None:
             up = frames[start_idx + fi][1].resize((FRAME_W * lv_scale, FRAME_H * lv_scale), Image.Resampling.NEAREST)
             lv_strip.alpha_composite(up, (rx, ry + label_h))
     lv_strip.save(OUT_ART_DIR / "wild_dragon_living_preview.png", optimize=True)
+
+    # Preview 3x khusus build_snowman (frames 36..39)
+    sn_scale = 3
+    snw = pad + 4 * (FRAME_W * sn_scale + pad)
+    snh = pad + label_h + FRAME_H * sn_scale + pad
+    sn_strip = Image.new("RGBA", (snw, snh), (18, 24, 40, 255))
+    sndraw = ImageDraw.Draw(sn_strip)
+    sndraw.text((pad, pad + 2), "WILD WYRM (wild_dragon) - BUILD SNOWMAN (frames 36..39)", fill=(192, 232, 255, 255))
+    for fi in range(4):
+        rx = pad + fi * (FRAME_W * sn_scale + pad)
+        ry = pad + label_h
+        sndraw.rectangle(
+            [rx, ry, rx + FRAME_W * sn_scale - 1, ry + FRAME_H * sn_scale - 1],
+            fill=(30, 40, 62, 255),
+            outline=(116, 178, 224, 255),
+        )
+        gy = ry + ANCHOR_Y * sn_scale
+        sndraw.line([(rx + 1, gy), (rx + FRAME_W * sn_scale - 2, gy)], fill=(214, 238, 255, 160))
+        up = frames[36 + fi][1].resize((FRAME_W * sn_scale, FRAME_H * sn_scale), Image.Resampling.NEAREST)
+        sn_strip.alpha_composite(up, (rx, ry))
+    sn_strip.save(OUT_ART_DIR / "wild_dragon_snowman_preview.png", optimize=True)
 
     # Closeup 4x (Idle #0, Fly #0 downstroke, Fly #2 upstroke, Breath #3)
     close_scale = 4

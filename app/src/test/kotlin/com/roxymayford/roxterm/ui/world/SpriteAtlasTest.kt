@@ -670,7 +670,7 @@ class SpriteAtlasTest {
     }
 
     @Test
-    fun `parses all 5 roaming animal atlases with 36 frames including eat sleep run mischief and affection`() {
+    fun `parses all 5 roaming animal atlases with 40 frames including build_snowman`() {
         for (animalId in listOf("bat_bot", "cat_bot", "dog_bot", "dragon_bot", "wild_dragon")) {
             val jsonFile = listOf(
                 File("src/main/assets/characters/$animalId/$animalId.json"),
@@ -694,6 +694,9 @@ class SpriteAtlasTest {
             val affection = atlas.animations.getValue("affection")
             assertEquals(listOf(32, 33, 34, 35), affection.frames)
             assertTrue(affection.loop)
+            val buildSnowman = atlas.animations.getValue("build_snowman")
+            assertEquals(listOf(36, 37, 38, 39), buildSnowman.frames)
+            assertTrue(buildSnowman.loop)
             assertEquals(listOf(20, 21, 22, 23), atlas.animations.getValue("sleep").frames)
             assertEquals(4, atlas.animations.getValue("run").frames.size)
         }
@@ -808,6 +811,62 @@ class SpriteAtlasTest {
         assertEquals(4, itemsSpec.columns)
         assertTrue(File(resolvedItems.parentFile, itemsSpec.image).isFile)
         assertTrue(File(resolvedItems.parentFile, itemsSpec.heldRodImage).isFile)
+        assertTrue(File(resolvedItems.parentFile, "shark_world.png").isFile)
+        assertTrue(File(resolvedItems.parentFile, "tuna_world.png").isFile)
+        assertTrue(File(resolvedItems.parentFile, "megalodon_world.png").isFile)
+        assertTrue(File(resolvedItems.parentFile, "mosasaurus_world.png").isFile)
+        assertTrue(File(resolvedItems.parentFile, "moby_dick_world.png").isFile)
+
+        val krakenFile = listOf(
+            File("src/main/assets/props/kraken_boss/kraken_boss.json"),
+            File("app/src/main/assets/props/kraken_boss/kraken_boss.json")
+        ).firstOrNull { it.isFile }
+        val resolvedKraken = requireNotNull(krakenFile) {
+            "kraken_boss.json harus tersedia di assets/props/kraken_boss"
+        }
+        val krakenAtlas = SpriteAtlasParser.parseCharacterAtlas(
+            resolvedKraken.readText(Charsets.UTF_8),
+            expectedId = "kraken_boss"
+        )
+        assertEquals(288, krakenAtlas.frameWidth)
+        assertEquals(144, krakenAtlas.frameHeight)
+        assertEquals(144, krakenAtlas.anchor.x)
+        assertEquals(128, krakenAtlas.anchor.y)
+        assertTrue(krakenAtlas.animations.containsKey("emerge"))
+        assertTrue(krakenAtlas.animations.containsKey("thrash"))
+        assertTrue(File(resolvedKraken.parentFile, krakenAtlas.image).isFile)
+
+        for (fishId in listOf(
+            "fish_minnow",
+            "fish_sardine",
+            "fish_catfish",
+            "fish_carp",
+            "fish_goldfish",
+            "fish_tuna",
+            "fish_shark",
+            "fish_mosasaurus",
+            "fish_megalodon",
+            "fish_moby_dick"
+        )) {
+            val fishJson = listOf(
+                File("src/main/assets/fish/$fishId/$fishId.json"),
+                File("app/src/main/assets/fish/$fishId/$fishId.json")
+            ).firstOrNull { it.isFile }
+            val resolvedFish = requireNotNull(fishJson) { "$fishId.json harus tersedia di assets/fish/$fishId" }
+            val fishAtlas = SpriteAtlasParser.parseCharacterAtlas(
+                resolvedFish.readText(Charsets.UTF_8),
+                expectedId = fishId
+            )
+            assertEquals(4, fishAtlas.columns)
+            assertTrue(File(resolvedFish.parentFile, fishAtlas.image).isFile)
+            val swim = fishAtlas.animations.getValue("swim")
+            val bite = fishAtlas.animations.getValue("bite")
+            val struggle = fishAtlas.animations.getValue("struggle")
+            assertEquals(listOf(0, 1, 2, 3), swim.frames)
+            assertEquals(listOf(4, 5, 6, 7), bite.frames)
+            assertEquals(listOf(8, 9, 10, 11), struggle.frames)
+            assertTrue(swim.loop && bite.loop && struggle.loop)
+        }
         for (key in listOf(
             "default_swords",
             "fishing_rod",
@@ -818,7 +877,10 @@ class SpriteAtlasTest {
             "fish_goldfish",
             "fish_tuna",
             "fish_shark",
-            "fish_kraken"
+            "fish_kraken",
+            "fish_mosasaurus",
+            "fish_megalodon",
+            "fish_moby_dick"
         )) {
             assertTrue(itemsSpec.icons.containsKey(key), "Ikon '$key' wajib terdaftar di inventory_items.json")
         }

@@ -501,6 +501,16 @@ mod tests {
                     .unwrap_or_else(|| panic!("{id} missing affection clip"));
                 assert_eq!(affection.frames, vec![32, 33, 34, 35], "{id} affection frames mismatch");
                 assert!(affection.looping, "{id} affection clip must loop");
+                let build_snowman = spec
+                    .animations
+                    .get("build_snowman")
+                    .unwrap_or_else(|| panic!("{id} missing build_snowman clip"));
+                assert_eq!(
+                    build_snowman.frames,
+                    vec![36, 37, 38, 39],
+                    "{id} build_snowman frames mismatch"
+                );
+                assert!(build_snowman.looping, "{id} build_snowman clip must loop");
                 assert!(spec.animations.contains_key("run"), "{id} missing run clip");
             }
         }

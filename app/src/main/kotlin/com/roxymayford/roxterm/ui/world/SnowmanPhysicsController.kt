@@ -530,7 +530,7 @@ class SnowmanPhysicsController(
                     if (npc.isFlying) {
                         val hoverX = sm.x + sin((projectElapsedSec * 2.4f + b).toDouble()).toFloat() * 22f
                         val hoverY = sm.groundY - 46f + sin((projectElapsedSec * 3.8f).toDouble()).toFloat() * 6f
-                        moveBuilderNpc(npc, hoverX, hoverY, sm.x, dtSec, AmbientAnimalState.FLY)
+                        moveBuilderNpc(npc, hoverX, hoverY, sm.x, dtSec, AmbientAnimalState.BUILD_SNOWMAN)
                         continue
                     }
 
@@ -559,7 +559,7 @@ class SnowmanPhysicsController(
                             targetY = sm.groundY,
                             faceTargetX = sm.x,
                             dtSec = dtSec,
-                            moveClip = AmbientAnimalState.WALK
+                            moveClip = AmbientAnimalState.BUILD_SNOWMAN
                         )
                         val moved = abs(npc.x - prevX)
                         val pushSign = if (sm.x >= npc.x) 1f else -1f
@@ -628,11 +628,7 @@ class SnowmanPhysicsController(
                     if (arrived || npc.isFlying) {
                         buildersAtSite++
                         npc.facingRight = sm.x >= npc.x
-                        npc.behavior = when {
-                            npc.isFlying -> AmbientAnimalState.FLY
-                            ((projectElapsedSec * 2.2f + b).toInt() % 3) == 0 -> AmbientAnimalState.SPECIAL
-                            else -> AmbientAnimalState.JUMP
-                        }
+                        npc.behavior = AmbientAnimalState.BUILD_SNOWMAN
                         // Gerak menepuk & melompat kecil saat menumpuk badan/kepala Snowman.
                         if (!npc.isFlying) {
                             val hop = abs(sin((projectElapsedSec * 5.2f + b * 1.4f).toDouble()).toFloat()) * 4.5f

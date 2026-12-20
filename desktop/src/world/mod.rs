@@ -442,6 +442,8 @@ pub enum AmbientAnimalState {
     Eat,
     Mischief,
     Affection,
+    #[allow(dead_code)]
+    BuildSnowman,
 }
 
 impl AmbientAnimalState {
@@ -457,6 +459,7 @@ impl AmbientAnimalState {
             Self::Eat => "eat",
             Self::Mischief => "mischief",
             Self::Affection => "affection",
+            Self::BuildSnowman => "build_snowman",
         }
     }
 }
@@ -1078,7 +1081,10 @@ impl AmbientAnimalNpc {
             AmbientAnimalState::Sleep => {
                 self.y = self.base_or_hover_y(elapsed_sec, 0.35);
             }
-            AmbientAnimalState::Eat | AmbientAnimalState::Mischief | AmbientAnimalState::Affection => {
+            AmbientAnimalState::Eat
+            | AmbientAnimalState::Mischief
+            | AmbientAnimalState::Affection
+            | AmbientAnimalState::BuildSnowman => {
                 self.y = self.base_or_hover_y(elapsed_sec, 0.6);
             }
         }
@@ -1139,7 +1145,8 @@ impl AmbientAnimalNpc {
             AmbientAnimalState::Idle
             | AmbientAnimalState::Eat
             | AmbientAnimalState::Mischief
-            | AmbientAnimalState::Affection => 45.0 + frac * 75.0,
+            | AmbientAnimalState::Affection
+            | AmbientAnimalState::BuildSnowman => 45.0 + frac * 75.0,
             AmbientAnimalState::Jump => 0.68,
             AmbientAnimalState::Fly => 150.0 + frac * 180.0,
             AmbientAnimalState::Special => 2.1,
@@ -2412,6 +2419,7 @@ mod tests {
         assert!(wild_dragon_ran, "wild_dragon should run");
         assert!(dragon_soared, "dragon_bot should take off and soar");
         assert!(wild_dragon_soared, "wild_dragon should take off and soar");
+        assert_eq!(AmbientAnimalState::BuildSnowman.clip_name(), "build_snowman");
         assert!(seen.contains(&AmbientAnimalState::Special));
         assert!(sleep_count > 0, "animals should enter 10-60 min sleep");
     }
