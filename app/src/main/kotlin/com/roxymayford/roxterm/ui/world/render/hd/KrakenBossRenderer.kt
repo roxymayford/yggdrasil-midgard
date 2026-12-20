@@ -88,7 +88,7 @@ object KrakenBossRenderer {
         val anim = krakenAtlas.atlas.animations[clipName]
             ?: krakenAtlas.atlas.animations.values.firstOrNull()
             ?: return
-        val frameIdx = SpriteAtlasParser.frameIndexAt(anim, fishing.krakenAnimElapsedMs)
+        val frameIdx = SpriteAtlasParser.resolveAnimationFrame(anim, fishing.krakenAnimElapsedMs)
         val cols = krakenAtlas.atlas.columns.coerceAtLeast(1)
         val col = frameIdx % cols
         val row = frameIdx / cols

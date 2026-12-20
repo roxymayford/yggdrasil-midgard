@@ -728,7 +728,7 @@ class LakeWaterRenderer(
                 val loaded = animatedFish[schoolIds[i]]
                 val anim = loaded?.atlas?.animations?.get("swim")
                 if (loaded != null && anim != null) {
-                    val frameIdx = SpriteAtlasParser.frameIndexAt(
+                    val frameIdx = SpriteAtlasParser.resolveAnimationFrame(
                         anim,
                         if (reduceFlashing) 0L else elapsedMs + i * 240L
                     )

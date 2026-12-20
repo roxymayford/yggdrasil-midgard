@@ -1515,7 +1515,7 @@ object CharacterRenderer {
             }
         }) {
             if (loadedAnim != null && clipSpec != null) {
-                val frameIdx = SpriteAtlasParser.frameIndexAt(clipSpec, animElapsedMs)
+                val frameIdx = SpriteAtlasParser.resolveAnimationFrame(clipSpec, animElapsedMs)
                 val cols = loadedAnim.atlas.columns.coerceAtLeast(1)
                 val col = frameIdx % cols
                 val row = frameIdx / cols
