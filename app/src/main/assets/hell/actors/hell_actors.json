@@ -250,6 +250,44 @@
           "loop": false
         }
       }
+    },
+    "fire_worm": {
+      "image": "fire_worm.png",
+      "frameWidth": 90,
+      "frameHeight": 90,
+      "footY": 58,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 9,
+          "fps": 10.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 1,
+          "frameCount": 9,
+          "fps": 11.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 2,
+          "frameCount": 16,
+          "fps": 15.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 3,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 4,
+          "frameCount": 8,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
     }
   }
 }

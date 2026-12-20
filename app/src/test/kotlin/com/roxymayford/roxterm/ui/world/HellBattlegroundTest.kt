@@ -8,6 +8,7 @@ import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
 import com.roxymayford.roxterm.ui.world.hell.HellSection
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import java.io.File
+import kotlin.math.abs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
@@ -45,13 +46,13 @@ class HellBattlegroundTest {
         assertTrue(pvfxManifest.isFile, "pvfx_pack.json must exist")
         val pvfxJson = Json.parseToJsonElement(pvfxManifest.readText()).jsonObject
         val effects = pvfxJson["effects"]?.jsonObject ?: error("effects missing")
-        assertEquals(29, effects.size, "Expected 29 PVFX strips (Jormungandr + Leviathan + Hell)")
+        assertEquals(40, effects.size, "Expected 40 PVFX strips (Jormungandr + Leviathan + Hell + Stringstar)")
         for ((id, elem) in effects) {
             val obj = elem.jsonObject
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             val frames = obj["frameCount"]?.jsonPrimitive?.int ?: 0
             assertTrue(File(pvfxDir, img).isFile, "Missing PVFX strip for $id: $img")
-            assertTrue(frames >= 8, "PVFX strip $id should have >= 8 frames")
+            assertTrue(frames >= 6, "PVFX strip $id should have >= 6 frames")
         }
 
         val actorsDir = File(root, "app/src/main/assets/hell/actors")
@@ -59,10 +60,22 @@ class HellBattlegroundTest {
         assertTrue(actorsManifest.isFile, "hell_actors.json must exist")
         val actorsJson = Json.parseToJsonElement(actorsManifest.readText()).jsonObject
         val actors = actorsJson["actors"]?.jsonObject ?: error("actors missing")
-        for (req in listOf("nightborne", "hell_knight", "skeleton", "evil_wizard", "demon_lord")) {
+        for (req in listOf("nightborne", "hell_knight", "skeleton", "fire_worm", "evil_wizard", "demon_lord")) {
             val obj = actors[req]?.jsonObject ?: error("Missing actor $req")
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             assertTrue(File(actorsDir, img).isFile, "Missing sheet PNG for $req: $img")
+        }
+
+        val propsDir = File(root, "app/src/main/assets/props/stringstar")
+        val propsManifest = File(propsDir, "stringstar_props.json")
+        assertTrue(propsManifest.isFile, "stringstar_props.json must exist")
+        val propsJson = Json.parseToJsonElement(propsManifest.readText()).jsonObject
+        val props = propsJson["props"]?.jsonObject ?: error("props missing")
+        assertEquals(5, props.size, "Expected 5 Stringstar props in stringstar_props.json")
+        for (reqProp in listOf("tree_big", "tree_small", "hanging_stars", "moss_rock", "moss_bush")) {
+            val obj = props[reqProp]?.jsonObject ?: error("Missing Stringstar prop $reqProp")
+            val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
+            assertTrue(File(propsDir, img).isFile, "Missing Stringstar prop PNG for $reqProp: $img")
         }
 
         // Pastikan seluruh 10 SFX combat & boss Hell tersedia di res/raw/
@@ -154,10 +167,22 @@ class HellBattlegroundTest {
             ctrl.setDifficulty(diff, world)
             ctrl.ensureArenaInitialized(world, forceReset = true)
             val skels = ctrl.enemies.count { it.kind == HellEnemyKind.SKELETON }
+            val fireWorms = ctrl.enemies.filter { it.kind == HellEnemyKind.FIRE_WORM }
             val wizards = ctrl.enemies.count { it.kind == HellEnemyKind.EVIL_WIZARD }
             val bosses = ctrl.enemies.count { it.kind == HellEnemyKind.DEMON_LORD }
 
             assertTrue(skels > wizards, "Skeletons ($skels) must outnumber Wizards ($wizards) on $diff")
+            assertEquals(diff.fireWormCount, fireWorms.size, "Fire Worm count mismatch on $diff")
+            assertEquals(1, fireWorms.first().sectionIndex, "First Fire Worm must spawn in Section 1 near Earth border")
+            assertTrue(
+                fireWorms.first().homeX > world.hellArcaneHallsRightX &&
+                    world.zoneBounds.hellEndWorldX - fireWorms.first().homeX < 260f,
+                "First Fire Worm must spawn near Earth border in Section 1"
+            )
+            assertTrue(
+                fireWorms.drop(1).all { it.sectionIndex == 2 },
+                "Additional Fire Worms must spawn in Section 2"
+            )
             assertTrue(wizards in 1..3, "Wizards ($wizards) must be 1..3 on $diff")
             assertEquals(1, bosses, "Boss count must always be exactly 1 on $diff")
 
@@ -165,7 +190,58 @@ class HellBattlegroundTest {
                 val gold = ctrl.goldRewardFor(kind, diff)
                 assertTrue(gold in 10..400, "Gold reward for $kind on $diff ($gold) must be within 10..400")
             }
+            assertTrue(
+                ctrl.goldRewardFor(HellEnemyKind.FIRE_WORM, diff) in 10..400,
+                "FIRE_WORM Gold reward on $diff must stay in 10..400"
+            )
         }
+    }
+
+    @Test
+    fun `ambient patrol initializes arena and moves hell mobs even outside battle mode`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+
+        val initEvents = ctrl.step(
+            dtSec = 0.05f,
+            world = world,
+            playerX = world.spawnX,
+            playerY = world.spawnY,
+            playerVx = 0f,
+            playerVy = 0f,
+            playerGrounded = true,
+            isNearYggdrasil = false
+        )
+        assertFalse(ctrl.isBattleModeActive)
+        assertFalse(initEvents.enteredBattleModeNow)
+        assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
+        assertEquals(8, ctrl.platforms.size)
+
+        val patrollingMobs = ctrl.enemies.filter { it.kind != HellEnemyKind.DEMON_LORD && it.isAlive }
+        assertTrue(patrollingMobs.isNotEmpty())
+        val initialPositions = patrollingMobs.associate { it.slotId to it.x }
+
+        repeat(20) {
+            ctrl.step(
+                dtSec = 0.05f,
+                world = world,
+                playerX = world.spawnX,
+                playerY = world.spawnY,
+                playerVx = 0f,
+                playerVy = 0f,
+                playerGrounded = true,
+                isNearYggdrasil = false
+            )
+        }
+        assertTrue(
+            patrollingMobs.all { mob ->
+                mob.aiState == HellEnemyAiState.PATROL && abs(mob.x - (initialPositions[mob.slotId] ?: mob.x)) > 1f
+            },
+            "Non-boss mobs must run ambient patrol for Earth-side visibility even when !isBattleModeActive"
+        )
+        val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        assertEquals(HellEnemyAiState.IDLE, boss.aiState)
+        assertFalse(boss.bossAwakened)
     }
 
     @Test
@@ -178,9 +254,16 @@ class HellBattlegroundTest {
         assertTrue(ctrl.tryEnterBattleMode(hellX, floorY, world))
         assertTrue(ctrl.isBattleModeActive)
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
+        assertEquals("HOLY", HellHeroForm.HELL_KNIGHT.skillName)
         assertTrue(HellHeroForm.HELL_KNIGHT.maxHp > HellHeroForm.NIGHTBORNE.maxHp)
         assertTrue(HellHeroForm.NIGHTBORNE.moveSpeedMult > HellHeroForm.HELL_KNIGHT.moveSpeedMult)
         assertTrue(HellHeroForm.NIGHTBORNE.critChance > HellHeroForm.HELL_KNIGHT.critChance)
+
+        // Skill HOLY milik HELL_KNIGHT memicu holy_vfx_02_pillar & holy_vfx_01_impact!
+        val holyFeedback = ctrl.triggerSkill(hellX, floorY, facingRight = true)
+        assertTrue(holyFeedback.triggered)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_01_impact" })
 
         // Swap form -> NIGHTBORNE memicu cooldown 6 detik dan menolak spam swap langsung!
         assertTrue(ctrl.requestSwapForm(hellX, floorY))

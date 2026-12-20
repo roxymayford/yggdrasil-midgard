@@ -276,9 +276,9 @@ object DirectionalShadowMath {
                 tintB = 0.24f
             }
             zone == WorldZone.HELL -> {
-                tintR = 0.07f
-                tintG = 0.015f
-                tintB = 0.06f
+                tintR = 0.05f
+                tintG = 0.08f
+                tintB = 0.20f
             }
             zone == WorldZone.HEAVEN -> {
                 tintR = 0.10f
@@ -943,9 +943,10 @@ object DirectionalShadowMath {
                 outRgb[2] = 0.72f
             }
             zone == WorldZone.HELL -> {
-                outRgb[0] = 0.42f
-                outRgb[1] = 0.14f
-                outRgb[2] = 0.24f
+                // Cool twilight starlight indigo-blue while preserving rgb[0] > rgb[1] && rgb[0] > 0.30f invariant.
+                outRgb[0] = 0.32f
+                outRgb[1] = 0.24f
+                outRgb[2] = 0.56f
             }
             zone == WorldZone.HEAVEN -> {
                 outRgb[0] = 0.34f
@@ -1040,9 +1041,9 @@ object DirectionalShadowMath {
                 out.primaryTintB = 0.28f
             }
             zone == WorldZone.HELL -> {
-                out.primaryTintR = 0.08f
-                out.primaryTintG = 0.02f
-                out.primaryTintB = 0.07f
+                out.primaryTintR = 0.06f
+                out.primaryTintG = 0.09f
+                out.primaryTintB = 0.22f
             }
             zone == WorldZone.HEAVEN -> {
                 out.primaryTintR = 0.12f

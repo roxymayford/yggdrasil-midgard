@@ -12,9 +12,9 @@ enum class WorldZone(
     val accentColorArgb: Long
 ) {
     HELL(
-        hudLabel = "HELL",
-        displayTitle = "NERAKA",
-        accentColorArgb = 0xFFFF6A1AL
+        hudLabel = "STRINGSTAR",
+        displayTitle = "STRINGSTAR FIELDS",
+        accentColorArgb = 0xFFFFA872L
     ),
     EARTH(
         hudLabel = "EARTH",

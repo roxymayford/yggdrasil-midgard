@@ -131,6 +131,7 @@ import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
 import com.roxymayford.roxterm.ui.world.render.CharacterRenderer
 import com.roxymayford.roxterm.ui.world.render.ParallaxBackgroundRenderer
 import com.roxymayford.roxterm.ui.world.render.SpriteAtlasLoader
+import com.roxymayford.roxterm.ui.world.render.StringstarBiomeRenderer
 import com.roxymayford.roxterm.ui.world.render.TileMapRenderer
 import com.roxymayford.roxterm.ui.world.render.WorldSpriteBundle
 import com.roxymayford.roxterm.ui.world.render.hd.BotStatusFxMath
@@ -3135,6 +3136,17 @@ private fun WorldPlatformerViewport(
                     torchLitStates = simulation.torchLighterController.torchLitStates
                 )
             }
+
+            StringstarBiomeRenderer.drawStringstarProps(
+                drawScope = this,
+                propsBundle = spriteBundle?.stringstarProps,
+                world = worldLayout,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                visibleWorldW = visibleWorldW,
+                visibleWorldH = visibleWorldH,
+                worldScale = worldScale
+            )
 
             val isSnowstormActiveNow = simulation.seasonController.isSnowstormActive
             val isWinterNow = uiState.activeSeason == WorldSeason.WINTER

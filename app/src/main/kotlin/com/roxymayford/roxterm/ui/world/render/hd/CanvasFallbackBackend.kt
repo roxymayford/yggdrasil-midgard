@@ -69,8 +69,8 @@ class CanvasFallbackBackend {
 
     private val vignetteBitmap: ImageBitmap = buildVignetteBitmap()
     private val godRayFanBitmap: ImageBitmap = buildGodRayFanBitmap()
-    private val hellHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x521721, seed = 11)
-    private val hellEmberHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFF6622, seed = 23)
+    private val hellHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x1E345E, seed = 11)
+    private val hellEmberHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x628CE0, seed = 23)
     private val earthWarmHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0xFFB068, seed = 37)
     private val earthCoolHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x4B6CC4, seed = 53)
     private val earthNightHazeBitmap: ImageBitmap = buildParallaxFogWispBitmap(rgb = 0x0C1536, seed = 59)

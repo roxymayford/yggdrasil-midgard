@@ -651,7 +651,7 @@ class ParticlePool(
             }
         }
 
-        // Percikan panas dari kolam lava di perbatasan Neraka.
+        // Percikan hangat koral & cahaya bintang dari cekungan bramble Stringstar Fields.
         if (lavaWidthTiles > 0 && nextPositiveInt() % 2 == 0) {
             val lavaCenterMinX = lavaStartTileX * RealmLayout.TILE_SIZE.toFloat()
             val lavaWidthPx = lavaWidthTiles * RealmLayout.TILE_SIZE.toFloat()
@@ -661,10 +661,10 @@ class ParticlePool(
                 startX = lavaCenterMinX + nextUnitFloat() * lavaWidthPx,
                 startY = lavaTopY,
                 velocityX = nextSignedFloat() * 5f,
-                velocityY = -16f - nextUnitFloat() * 18f,
-                lifetimeMs = 520f + nextUnitFloat() * 340f,
+                velocityY = -12f - nextUnitFloat() * 14f,
+                lifetimeMs = 560f + nextUnitFloat() * 340f,
                 pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
-                argb = if (nextPositiveInt() % 2 == 0) 0xFFFFC82E.toInt() else 0xFFFF6A1A.toInt()
+                argb = if (nextPositiveInt() % 2 == 0) 0xFFFFE58F.toInt() else 0xFFFFA872.toInt()
             )
         }
 
@@ -1021,21 +1021,23 @@ class ParticlePool(
             val startX = cameraOriginX + nextUnitFloat() * visibleWorldW
             when (currentZone) {
                 WorldZone.HELL -> {
-                    val startY = cameraOriginY + visibleWorldH * (0.45f + nextUnitFloat() * 0.55f)
-                    val emberColor = when (nextPositiveInt() % 3) {
-                        0 -> 0xFFFF7A26.toInt()
-                        1 -> 0xFFFFB84A.toInt()
-                        else -> 0xFFE63544.toInt()
+                    // Debu cahaya bintang keemasan & kunang-kunang biru langit lembut di Stringstar Fields.
+                    val startY = cameraOriginY + visibleWorldH * (0.20f + nextUnitFloat() * 0.72f)
+                    val starlightColor = when (nextPositiveInt() % 4) {
+                        0 -> 0xFFFFE58F.toInt()
+                        1 -> 0xFF9ADBF8.toInt()
+                        2 -> 0xFFC8EFFF.toInt()
+                        else -> 0xFFFFA872.toInt()
                     }
                     spawn(
                         particleKind = KIND_HD_HELL_EMBER,
                         startX = startX,
                         startY = startY,
-                        velocityX = nextSignedFloat() * 6f,
-                        velocityY = -12f - nextUnitFloat() * 14f,
-                        lifetimeMs = 1_800f + nextUnitFloat() * 1_600f,
+                        velocityX = nextSignedFloat() * 5f,
+                        velocityY = -5f - nextUnitFloat() * 7f,
+                        lifetimeMs = 2_000f + nextUnitFloat() * 1_600f,
                         pixelSize = if (nextPositiveInt() % 3 == 0) 2f else 1f,
-                        argb = emberColor
+                        argb = starlightColor
                     )
                 }
                 WorldZone.HEAVEN -> {

@@ -739,7 +739,7 @@ class HdShaderPipeline(
             val doorSy = (booth.doorY - 22f - camY) * scale
             val doorKind = when (booth.zone) {
                 WorldZone.HEAVEN -> HdBloomKind.HEAVEN_HOLY
-                WorldZone.HELL -> HdBloomKind.DEMON_CRIMSON
+                WorldZone.HELL -> HdBloomKind.PORTAL_ARCANA
                 WorldZone.EARTH -> HdBloomKind.PORTAL_ARCANA
             }
             ctx.addBloomEmitter(
@@ -909,10 +909,10 @@ class HdShaderPipeline(
             ctx.computeNormalizedDirection(lightX, lightY, cx, cy, scratchDir)
             when {
                 ctx.currentZone == WorldZone.HELL -> {
-                    rimR = 1.00f
-                    rimG = 0.36f
-                    rimB = 0.22f
-                    baseIntensity = 0.30f
+                    rimR = 0.52f
+                    rimG = 0.72f
+                    rimB = 1.00f
+                    baseIntensity = 0.28f
                 }
                 ctx.currentZone == WorldZone.HEAVEN -> {
                     rimR = 1.00f

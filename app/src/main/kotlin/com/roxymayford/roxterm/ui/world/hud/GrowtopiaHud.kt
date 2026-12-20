@@ -669,7 +669,7 @@ fun RealmZoneTransitionBanner(
     ) {
         val accentColor = remember(zone) { GrowtopiaHudLogic.resolveZoneAccentColor(zone) }
         val subtitle = when (zone) {
-            WorldZone.HELL -> "OBSIDIAN & LAVA • SAYAP NERAKA"
+            WorldZone.HELL -> "PADANG BINTANG • STRINGSTAR FIELDS"
             WorldZone.EARTH -> "LOBBY UTAMA • BILIK BOT & DIRT LOCK"
             WorldZone.HEAVEN -> "PEARLY GATE & AWAN • SAYAP SURGA"
         }

@@ -560,23 +560,35 @@ class DirectionalShadowMathTest {
         assertEquals(DirectionalShadowMath.WALL_RECEIVER_SHELTER, shelterKind)
         assertTrue(wallRect[0] < wallRect[2] && wallRect[1] < wallRect[3])
 
-        // 2. Dinding bata bilik Neraka -> WALL_RECEIVER_HELL_BRICK (baik di dekat pintu maupun di bilik bot).
-        val hellBooth = world.booths.first { it.zone == WorldZone.HELL }
-        val hellKindAtBot = DirectionalShadowMath.findVerticalWallReceiver(
+        // 2. Platform terbuka Stringstar & bilik Surga -> WALL_RECEIVER_NONE (tanpa dinding bilik Neraka lagi).
+        assertTrue(world.booths.none { it.zone == WorldZone.HELL })
+        val hellPlat = world.hellBattlePlatforms.first()
+        val hellPlatKind = DirectionalShadowMath.findVerticalWallReceiver(
             world = world,
-            worldX = hellBooth.x,
-            feetWorldY = hellBooth.y,
+            worldX = (hellPlat.leftX + hellPlat.rightX) * 0.5f,
+            feetWorldY = hellPlat.surfaceY,
             outWallRect = wallRect
         )
-        assertEquals(DirectionalShadowMath.WALL_RECEIVER_HELL_BRICK, hellKindAtBot)
-        val hellKindAtDoor = DirectionalShadowMath.findVerticalWallReceiver(
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_NONE, hellPlatKind)
+        assertEquals(
+            hellPlat.surfaceY,
+            DirectionalShadowMath.raycastReceiverGroundY(
+                tileMap = world.tileMap,
+                worldX = (hellPlat.leftX + hellPlat.rightX) * 0.5f,
+                feetWorldY = hellPlat.surfaceY - 32f,
+                isWaterFrozen = false
+            ),
+            0.01f
+        )
+
+        val heavenBooth = world.booths.first { it.zone == WorldZone.HEAVEN }
+        val heavenKindAtBot = DirectionalShadowMath.findVerticalWallReceiver(
             world = world,
-            worldX = hellBooth.doorX,
-            feetWorldY = hellBooth.y,
+            worldX = heavenBooth.x,
+            feetWorldY = heavenBooth.y,
             outWallRect = wallRect
         )
-        assertEquals(DirectionalShadowMath.WALL_RECEIVER_HELL_BRICK, hellKindAtDoor)
-        assertTrue(wallRect[0] <= hellBooth.doorX && wallRect[2] >= hellBooth.x)
+        assertEquals(DirectionalShadowMath.WALL_RECEIVER_NONE, heavenKindAtBot)
 
         // 3. Batang Pohon Yggdrasil -> WALL_RECEIVER_YGGDRASIL_TRUNK.
         val trunkKind = DirectionalShadowMath.findVerticalWallReceiver(
@@ -612,7 +624,8 @@ class DirectionalShadowMathTest {
         assertTrue(rgb[2] > rgb[0] && rgb[2] > 0.45f, "Daylight Earth Multiply tint should favor cool blue-indigo")
 
         DirectionalShadowMath.resolveMultiplyAmbientTint(WorldZone.HELL, sunElev = 0.7f, isWinterSnow = false, outRgb = rgb)
-        assertTrue(rgb[0] > rgb[1] && rgb[0] > 0.30f, "Hell Multiply tint should carry warm maroon undertone")
+        assertTrue(rgb[0] > rgb[1] && rgb[0] > 0.30f, "Stringstar Multiply tint should preserve warm red-blue balance")
+        assertTrue(rgb[2] > rgb[0] && rgb[2] > 0.50f, "Stringstar twilight ambient tint should favor cool starlight indigo-blue")
 
         DirectionalShadowMath.resolveMultiplyAmbientTint(WorldZone.EARTH, sunElev = 0.7f, isWinterSnow = true, outRgb = rgb)
         assertTrue(rgb[2] > 0.60f, "Winter Earth Multiply tint should keep crisp glacial blue")

@@ -270,6 +270,29 @@ data class InventoryItemsAtlasSpec(
 )
 
 /**
+ * Spesifikasi satu prop statis biome Stringstar (`assets/props/stringstar/stringstar_props.json`).
+ */
+@Serializable
+@Immutable
+data class StringstarPropSpec(
+    val image: String,
+    val width: Int,
+    val height: Int,
+    val anchorX: Int,
+    val anchorY: Int
+)
+
+/**
+ * Kontrak manifest seluruh prop biome Stringstar (`assets/props/stringstar/stringstar_props.json`).
+ */
+@Serializable
+@Immutable
+data class StringstarPropsManifest(
+    val schemaVersion: Int = 1,
+    val props: Map<String, StringstarPropSpec> = emptyMap()
+)
+
+/**
  * Parser dan validator JSON murni Kotlin (zero Android dependencies) untuk seluruh atlas runtime
  * `characters/<id>/<id>.json`, `tiles/tiles.json`, `ui/ui.json`, dan `fx/fx.json`.
  */
@@ -515,6 +538,28 @@ object SpriteAtlasParser {
             requireSafeRelativeFile(paths.sky, "backgrounds.earthSeasons.$seasonKey.sky")
             requireSafeRelativeFile(paths.far, "backgrounds.earthSeasons.$seasonKey.far")
             requireSafeRelativeFile(paths.near, "backgrounds.earthSeasons.$seasonKey.near")
+        }
+        return parsed
+    }
+
+    /**
+     * Mem-parse dan memvalidasi JSON manifest prop biome Stringstar (`assets/props/stringstar/stringstar_props.json`).
+     */
+    fun parseStringstarPropsManifest(rawJson: String): StringstarPropsManifest {
+        val parsed = try {
+            DefaultJson.decodeFromString(StringstarPropsManifest.serializer(), rawJson)
+        } catch (ex: SerializationException) {
+            throw IllegalArgumentException("Format JSON stringstar props manifest tidak valid", ex)
+        }
+        for ((propId, spec) in parsed.props) {
+            require(propId.isNotBlank()) { "ID prop Stringstar tidak boleh kosong" }
+            requireSafeRelativeFile(spec.image, "stringstarProps.$propId.image")
+            require(spec.width > 0 && spec.height > 0) {
+                "Dimensi prop Stringstar '$propId' tidak valid: ${spec.width}x${spec.height}"
+            }
+            require(spec.anchorX in 0..spec.width && spec.anchorY in 0..spec.height) {
+                "Anchor prop Stringstar '$propId' (${spec.anchorX}, ${spec.anchorY}) di luar ${spec.width}x${spec.height}"
+            }
         }
         return parsed
     }

@@ -195,10 +195,10 @@ object TileMapRenderer {
         }
     }
 
-    private val lavaColorDeep = Color(0xFF9E1638)
-    private val lavaColorGlow = Color(0xFFFF6A1A)
-    private val lavaColorCrest = Color(0xFFFFC82E)
-    private val lavaColorFoam = Color(0xFFFFF394)
+    private val lavaColorDeep = Color(0xFF5A1D36)
+    private val lavaColorGlow = Color(0xFFE85D5A)
+    private val lavaColorCrest = Color(0xFFFFA872)
+    private val lavaColorFoam = Color(0xFFFFE58F)
     private val torchWoodColor = Color(0xFF6A4131)
     private val torchBracketColor = Color(0xFF352C47)
     private val torchCharcoalColor = Color(0xFF211A2E)
@@ -1110,9 +1110,9 @@ object TileMapRenderer {
     ) {
         when (tileType) {
             TileType.BG_WALL -> {
-                paint.color = 0xFF261728.toInt()
+                paint.color = 0xFF16253A.toInt()
                 canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
-                paint.color = 0xFF38223A.toInt()
+                paint.color = 0xFF1E3148.toInt()
                 val offset = if (ty % 2 == 0) 2f else 10f
                 canvas.drawRect(x + 2f, y + 2f, x + s - 2f, y + s * 0.45f, paint)
                 canvas.drawRect(x + offset, y + s * 0.55f, x + s - 2f, y + s - 2f, paint)
@@ -1128,20 +1128,23 @@ object TileMapRenderer {
                 canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
             }
             TileType.OBSIDIAN_TOP, TileType.OBSIDIAN_BRICK -> {
-                paint.color = 0xFF2B1D42.toInt()
+                paint.color = 0xFF081B1D.toInt()
                 canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
-                paint.color = 0xFF120D18.toInt()
-                canvas.drawRect(x.toFloat(), y + s * 0.5f, (x + s).toFloat(), y + s * 0.5f + 1f, paint)
-                canvas.drawRect(x + s * 0.5f, y.toFloat(), x + s * 0.5f + 1f, (y + s).toFloat(), paint)
+                paint.color = 0xFF132E2A.toInt()
+                canvas.drawRect(x + 2f, y + 4f, x + s * 0.45f, y + s * 0.45f, paint)
+                canvas.drawRect(x + s * 0.55f, y + s * 0.55f, x + s - 2f, y + s - 3f, paint)
 
                 val exposedNorth = (autotileMask and TileMap.MASK_NORTH) == 0
                 if (exposedNorth || tileType == TileType.OBSIDIAN_TOP) {
                     paint.color = 0xFF120D18.toInt()
                     canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
-                    paint.color = 0xFF52999B.toInt()
-                    canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 3f, paint)
-                    paint.color = 0xFF8F5CE6.toInt()
-                    canvas.drawRect(x.toFloat(), y + 3f, (x + s).toFloat(), y + 5f, paint)
+                    paint.color = 0xFF52B788.toInt()
+                    canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 4f, paint)
+                    paint.color = 0xFF2E7D5B.toInt()
+                    canvas.drawRect(x.toFloat(), y + 4f, (x + s).toFloat(), y + 7f, paint)
+                    paint.color = 0xFFFFA872.toInt()
+                    canvas.drawRect(x + 6f, y + 2f, x + 10f, y + 4f, paint)
+                    canvas.drawRect(x + 20f, y + 2f, x + 24f, y + 4f, paint)
                 }
             }
             TileType.DIRT -> {
@@ -1209,13 +1212,18 @@ object TileMapRenderer {
             TileType.ONE_WAY_PLATFORM, TileType.ONE_WAY_HELL -> {
                 paint.color = 0xFF120D18.toInt()
                 canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 10f, paint)
-                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFF52999B.toInt() else 0xFFC99D6F.toInt()
-                canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 3f, paint)
-                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFF352C47.toInt() else 0xFF966246.toInt()
-                canvas.drawRect(x.toFloat(), y + 3f, (x + s).toFloat(), y + 8f, paint)
-                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFFFF6A1A.toInt() else 0xFFFFC82E.toInt()
-                canvas.drawRect(x + 3f, y + 2f, x + 5f, y + 4f, paint)
-                canvas.drawRect(x + s - 6f, y + 2f, x + s - 4f, y + 4f, paint)
+                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFFD98A56.toInt() else 0xFFC99D6F.toInt()
+                canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 4f, paint)
+                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFF8C4A32.toInt() else 0xFF966246.toInt()
+                canvas.drawRect(x.toFloat(), y + 4f, (x + s).toFloat(), y + 8f, paint)
+                paint.color = if (tileType == TileType.ONE_WAY_HELL) 0xFF2E7D5B.toInt() else 0xFFFFC82E.toInt()
+                canvas.drawRect(x + 3f, y + 7f, x + 7f, y + 10f, paint)
+                canvas.drawRect(x + s - 8f, y + 7f, x + s - 4f, y + 10f, paint)
+                if (tileType == TileType.ONE_WAY_HELL) {
+                    paint.color = 0xFFFFA872.toInt()
+                    canvas.drawRect(x + 4f, y + 2f, x + 6f, y + 3f, paint)
+                    canvas.drawRect(x + s - 6f, y + 2f, x + s - 4f, y + 3f, paint)
+                }
             }
             TileType.ONE_WAY_CLOUD -> {
                 paint.color = 0xFF352C47.toInt()

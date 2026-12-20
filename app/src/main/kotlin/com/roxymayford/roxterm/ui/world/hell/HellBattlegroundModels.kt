@@ -3,10 +3,10 @@ package com.roxymayford.roxterm.ui.world.hell
 import androidx.compose.runtime.Immutable
 
 /**
- * Empat seksi berurutan pada Hell Battleground (dari gerbang kanan menuju ruang Boss paling kiri):
- * - **SEC 1 — ASHEN OUTSKIRTS:** Koridor awal dengan 2–3 Skeleton longgar (tidak ramai).
- * - **SEC 2 — ARCANE HALLS:** Aula platform obsidian tempat Evil Wizard melompat & blink (spawn rate dinamis).
- * - **SEC 3 — BOSS THRESHOLD:** Jembatan tenang bebas mob sebelum masuk gerbang ruang Boss.
+ * Empat seksi berurutan pada Stringstar Arena (dari gerbang kanan menuju ruang Boss paling kiri):
+ * - **SEC 1 — STARLIT MEADOW:** Padang rumput awal dengan Skeleton & Fire Worm longgar.
+ * - **SEC 2 — FLOATING CANOPY:** Aula platform tempat Fire Worm & Evil Wizard melompat & blink (spawn rate dinamis).
+ * - **SEC 3 — TWILIGHT BRIDGE:** Jembatan tenang bebas mob sebelum masuk gerbang ruang Boss.
  * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruangan khusus Boss Overlord dengan 3 platform tempur simetris!
  */
 enum class HellSection(
@@ -14,9 +14,9 @@ enum class HellSection(
     val title: String,
     val accentColorArgb: Long
 ) {
-    SEC_1_OUTSKIRTS(1, "SEC 1 · ASHEN OUTSKIRTS", 0xFFD2C4E8L),
-    SEC_2_ARCANE_HALLS(2, "SEC 2 · ARCANE HALLS", 0xFFC28AFFL),
-    SEC_3_THRESHOLD(3, "SEC 3 · BOSS THRESHOLD", 0xFFFFCC74L),
+    SEC_1_OUTSKIRTS(1, "SEC 1 · STARLIT MEADOW", 0xFFFFC8A2L),
+    SEC_2_ARCANE_HALLS(2, "SEC 2 · FLOATING CANOPY", 0xFFB8A2FFL),
+    SEC_3_THRESHOLD(3, "SEC 3 · TWILIGHT BRIDGE", 0xFFFFD88CL),
     SEC_4_BOSS_SANCTUM(4, "BOSS SANCTUM · DEMON LORD", 0xFFFF6644L)
 }
 
@@ -49,7 +49,7 @@ enum class HellHeroForm(
     HELL_KNIGHT(
         actorId = "hell_knight",
         displayName = "HELL KNIGHT",
-        metaTag = "INFERNO",
+        metaTag = "HOLY KNIGHT",
         accentColorArgb = 0xFFFF9244L,
         maxHp = 750f,
         maxSp = 200f,
@@ -60,7 +60,7 @@ enum class HellHeroForm(
         basicAtkDamage = 64f,
         basicAtkCooldownSec = 0.42f,
         dashCooldownSec = 3.0f,
-        skillName = "FLAME",
+        skillName = "HOLY",
         skillSpCost = 30f,
         skillCooldownSec = 5.5f,
         ultSpCost = 80f,
@@ -108,6 +108,7 @@ enum class HellDifficulty(
     val label: String,
     val accentColorArgb: Long,
     val skeletonCount: Int,
+    val fireWormCount: Int,
     val wizardCount: Int,
     val wizardSpawnChance: Float,
     val bossCount: Int,
@@ -117,9 +118,11 @@ enum class HellDifficulty(
     val telegraphBonusSec: Float,
     val enableFireTornado: Boolean,
     val skeletonGold: Int,
+    val fireWormGold: Int,
     val wizardGold: Int,
     val bossGold: Int,
     val skeletonRespawnSec: Float,
+    val fireWormRespawnSec: Float,
     val wizardRespawnSec: Float,
     val bossRespawnSec: Float
 ) {
@@ -127,6 +130,7 @@ enum class HellDifficulty(
         label = "EASY",
         accentColorArgb = 0xFF5CE68AL,
         skeletonCount = 4,
+        fireWormCount = 2,
         wizardCount = 1,
         wizardSpawnChance = 0.55f,
         bossCount = 1,
@@ -136,9 +140,11 @@ enum class HellDifficulty(
         telegraphBonusSec = 0.20f,
         enableFireTornado = true,
         skeletonGold = 10,
+        fireWormGold = 25,
         wizardGold = 45,
         bossGold = 180,
         skeletonRespawnSec = 16f,
+        fireWormRespawnSec = 20f,
         wizardRespawnSec = 24f,
         bossRespawnSec = 30f
     ),
@@ -146,6 +152,7 @@ enum class HellDifficulty(
         label = "NORMAL",
         accentColorArgb = 0xFFFFCC4DL,
         skeletonCount = 4,
+        fireWormCount = 2,
         wizardCount = 2,
         wizardSpawnChance = 0.75f,
         bossCount = 1,
@@ -155,9 +162,11 @@ enum class HellDifficulty(
         telegraphBonusSec = 0.08f,
         enableFireTornado = true,
         skeletonGold = 16,
+        fireWormGold = 42,
         wizardGold = 70,
         bossGold = 280,
         skeletonRespawnSec = 18f,
+        fireWormRespawnSec = 24f,
         wizardRespawnSec = 32f,
         bossRespawnSec = 45f
     ),
@@ -165,6 +174,7 @@ enum class HellDifficulty(
         label = "HARD",
         accentColorArgb = 0xFFFF5260L,
         skeletonCount = 5,
+        fireWormCount = 3,
         wizardCount = 3,
         wizardSpawnChance = 0.95f,
         bossCount = 1,
@@ -174,15 +184,17 @@ enum class HellDifficulty(
         telegraphBonusSec = 0.0f,
         enableFireTornado = true,
         skeletonGold = 25,
+        fireWormGold = 65,
         wizardGold = 95,
         bossGold = 400,
         skeletonRespawnSec = 20f,
+        fireWormRespawnSec = 28f,
         wizardRespawnSec = 38f,
         bossRespawnSec = 60f
     )
 }
 
-/** Tiga tier musuh Hell Battleground dengan skala piksel proporsional terhadap Hero (`~53 world px`). */
+/** Empat tier musuh Stringstar Arena dengan skala piksel proporsional terhadap Hero (`~53 world px`). */
 enum class HellEnemyKind(
     val actorId: String,
     val displayName: String,
@@ -202,6 +214,16 @@ enum class HellEnemyKind(
         halfWidth = 14f,
         heightPx = 44f,
         drawScale = 1.35f
+    ),
+    FIRE_WORM(
+        actorId = "fire_worm",
+        displayName = "Fire Worm",
+        baseMaxHp = 240f,
+        baseContactDmg = 34f,
+        moveSpeed = 68f,
+        halfWidth = 22f,
+        heightPx = 46f,
+        drawScale = 1.25f
     ),
     EVIL_WIZARD(
         actorId = "evil_wizard",
@@ -362,6 +384,7 @@ data class HellBattleHudSnapshot(
     val isSwitchingToBattle: Boolean = false,
     val isPaused: Boolean = false,
     val aliveSkeletons: Int = 0,
+    val aliveFireWorms: Int = 0,
     val aliveWizards: Int = 0
 )
 

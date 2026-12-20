@@ -22,37 +22,40 @@ import org.junit.jupiter.api.Test
 class RealmLayoutTest {
 
     @Test
-    fun `base build creates 231x24 three-zone open-air world with expanded hell battleground and earth lake`() {
+    fun `base build creates 246x24 three-zone open-air world with stringstar hell battleground and earth lake`() {
         val world = RealmLayout.build(agentCount = 5)
         val map = world.tileMap
         val bounds = world.zoneBounds
 
-        assertEquals(231, map.width)
+        assertEquals(246, map.width)
         assertEquals(24, map.height)
         assertEquals(32, map.tileSize)
-        assertEquals(7392f, map.worldWidthPx)
+        assertEquals(7872f, map.worldWidthPx)
         assertEquals(768f, map.worldHeightPx)
         assertEquals(12, world.booths.size)
 
-        // Neraka diperluas 64 tile ke kiri untuk 4-section Battleground + Boss Sanctum (tx 0..110 = 111 tile),
-        // Bumi tx 111..183 (73 tile, center 160), Surga tx 184..230 (47 tile).
-        assertEquals(160, bounds.centerTileX)
-        assertEquals(110, bounds.hellEndTileX)
-        assertEquals(184, bounds.heavenStartTileX)
+        // Stringstar/Hell tetap 86 tile (tx 0..85) dengan 8 battle platform & 0 bilik agen,
+        // Bumi tx 86..158 (73 tile, center 135), Surga tx 159..245 (87 tile, 10 bilik dasar).
+        assertEquals(135, bounds.centerTileX)
+        assertEquals(85, bounds.hellEndTileX)
+        assertEquals(159, bounds.heavenStartTileX)
         val hellTiles = bounds.hellEndTileX + 1
         val earthTiles = bounds.heavenStartTileX - bounds.hellEndTileX - 1
         val heavenTiles = map.width - bounds.heavenStartTileX
-        assertEquals(111, hellTiles)
+        assertEquals(86, hellTiles)
         assertEquals(73, earthTiles)
-        assertEquals(47, heavenTiles)
-        assertEquals(hellTiles - RealmLayout.HELL_BATTLEGROUND_EXTENSION_TILES, heavenTiles)
-        assertEquals(6, world.hellBattlePlatforms.size)
+        assertEquals(87, heavenTiles)
+        assertEquals(8, world.hellBattlePlatforms.size)
+        assertEquals(2, world.hellBattlePlatforms.count { it.sectionIndex == 1 })
+        assertEquals(3, world.hellBattlePlatforms.count { it.sectionIndex == 2 })
+        assertEquals(0, world.hellBattlePlatforms.count { it.sectionIndex == 3 })
+        assertEquals(3, world.hellBattlePlatforms.count { it.sectionIndex == 4 })
 
-        assertEquals(WorldZone.HELL, bounds.zoneAtTile(110))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(111))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(160))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(183))
-        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(184))
+        assertEquals(WorldZone.HELL, bounds.zoneAtTile(85))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(86))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(135))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(158))
+        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(159))
 
         // Posisi spawn & White Door di pusat Bumi di atas Bedrock, dengan blok Dirt Lock solid di row 18.
         val centerTx = bounds.centerTileX
@@ -112,39 +115,43 @@ class RealmLayoutTest {
         assertEquals(TileType.CLOUD_TOP, map.tileAt(bounds.heavenStartTileX, 20))
         assertEquals(TileType.MARBLE_BRICK, map.tileAt(bounds.heavenStartTileX, 21))
 
-        // 2 bilik utama di sisi kanan Bumi + 5 bilik di Neraka & 5 di Surga (total 12 bilik dasar).
+        // 2 bilik utama di sisi kanan Bumi + 0 bilik di Hell/Stringstar + 10 bilik di Surga (total 12 bilik dasar).
         assertEquals(WorldZone.EARTH, world.booths[0].zone)
         assertEquals(WorldZone.EARTH, world.booths[1].zone)
-        assertEquals(WorldZone.HELL, world.booths[2].zone)
+        assertEquals(WorldZone.HEAVEN, world.booths[2].zone)
         assertEquals(WorldZone.HEAVEN, world.booths[3].zone)
         assertEquals(2, world.booths.count { it.zone == WorldZone.EARTH })
-        assertEquals(5, world.booths.count { it.zone == WorldZone.HELL })
-        assertEquals(5, world.booths.count { it.zone == WorldZone.HEAVEN })
+        assertEquals(0, world.booths.count { it.zone == WorldZone.HELL })
+        assertTrue(world.booths.count { it.zone == WorldZone.HEAVEN } >= 10)
+        assertEquals(10, world.booths.count { it.zone == WorldZone.HEAVEN })
         assertTrue(world.torches.any { it.zone == WorldZone.EARTH })
         assertTrue(world.torches.any { it.zone == WorldZone.HELL })
         assertTrue(world.torches.any { it.zone == WorldZone.HEAVEN })
     }
 
     @Test
-    fun `world expands symmetrically across hell and heaven beyond twelve agents without overlapping booths`() {
+    fun `world expands strictly in heaven beyond twelve agents without overlapping booths`() {
         val world14 = RealmLayout.build(agentCount = 14)
-        assertEquals(247, world14.tileMap.width)
+        assertEquals(262, world14.tileMap.width)
+        assertEquals(85, world14.zoneBounds.hellEndTileX)
         assertEquals(14, world14.booths.size)
         assertEquals(2, world14.booths.count { it.zone == WorldZone.EARTH })
-        assertEquals(6, world14.booths.count { it.zone == WorldZone.HELL })
-        assertEquals(6, world14.booths.count { it.zone == WorldZone.HEAVEN })
+        assertEquals(0, world14.booths.count { it.zone == WorldZone.HELL })
+        assertEquals(12, world14.booths.count { it.zone == WorldZone.HEAVEN })
 
         val world16 = RealmLayout.build(agentCount = 16)
-        assertEquals(263, world16.tileMap.width)
+        assertEquals(278, world16.tileMap.width)
+        assertEquals(85, world16.zoneBounds.hellEndTileX)
         assertEquals(16, world16.booths.size)
         assertEquals(2, world16.booths.count { it.zone == WorldZone.EARTH })
-        assertEquals(7, world16.booths.count { it.zone == WorldZone.HELL })
-        assertEquals(7, world16.booths.count { it.zone == WorldZone.HEAVEN })
+        assertEquals(0, world16.booths.count { it.zone == WorldZone.HELL })
+        assertEquals(14, world16.booths.count { it.zone == WorldZone.HEAVEN })
 
-        // Zona Neraka meluas simetris di atas perluasan 64-tile Battleground, sementara White Door konsisten di offset Bumi.
+        // Zona Stringstar/Hell tetap 86 tile, sementara Surga meluas menampung bilik tambahan & White Door tetap di offset Bumi.
         val hellWidth16 = world16.zoneBounds.hellEndTileX + 1
         val heavenWidth16 = world16.tileMap.width - world16.zoneBounds.heavenStartTileX
-        assertEquals(hellWidth16 - RealmLayout.HELL_BATTLEGROUND_EXTENSION_TILES, heavenWidth16)
+        assertEquals(86, hellWidth16)
+        assertEquals(119, heavenWidth16)
         assertEquals(hellWidth16 + RealmLayout.EARTH_LEFT_RADIUS_TILES, world16.zoneBounds.centerTileX)
 
         val byZone = world16.booths.groupBy { it.zone }
@@ -163,11 +170,12 @@ class RealmLayoutTest {
     }
 
     @Test
-    fun `every booth has flat one-way floor at least 5 tiles wide and reachable step heights`() {
+    fun `every booth and hell battle platform has flat one-way floor and reachable step heights`() {
         val world = RealmLayout.build(agentCount = 16)
         val map = world.tileMap
 
-        for (zone in listOf(WorldZone.EARTH, WorldZone.HELL, WorldZone.HEAVEN)) {
+        assertEquals(0, world.booths.count { it.zone == WorldZone.HELL })
+        for (zone in listOf(WorldZone.EARTH, WorldZone.HEAVEN)) {
             val expectedTile = when (zone) {
                 WorldZone.EARTH -> TileType.ONE_WAY_PLATFORM
                 WorldZone.HELL -> TileType.ONE_WAY_HELL
@@ -191,6 +199,22 @@ class RealmLayoutTest {
                     val prevRow = (zoneBooths[i - 1].y / map.tileSize).toInt()
                     assertTrue(abs(platformRow - prevRow) <= 2, "Beda tinggi antar bilik > 2 ubin")
                 }
+            }
+        }
+
+        // Seluruh 8 platform battleground Stringstar berada pada ketinggian terjangkau (<= 2 ubin dari tanah atau tier bawah).
+        assertEquals(8, world.hellBattlePlatforms.size)
+        for (plat in world.hellBattlePlatforms) {
+            val platRow = (plat.surfaceY / map.tileSize).toInt()
+            val startTx = (plat.leftX / map.tileSize).toInt()
+            val endTx = (plat.rightX / map.tileSize).toInt() - 1
+            assertTrue(endTx - startTx + 1 >= 6, "Platform Hell section ${plat.sectionIndex} harus >= 6 tile")
+            assertTrue(
+                platRow == RealmLayout.LOWER_BOOTH_ROW || platRow == RealmLayout.UPPER_BOOTH_ROW,
+                "Platform Hell harus di row 18 atau 16, didapat $platRow"
+            )
+            for (tx in startTx..endTx) {
+                assertEquals(TileType.ONE_WAY_HELL, map.tileAt(tx, platRow))
             }
         }
     }
@@ -243,7 +267,7 @@ class RealmLayoutTest {
         }
         assertTrue(landedOnDirtLock, "Pemain harus bisa melompat & memijak blok solid Dirt Lock di row 18")
 
-        // 4. Melompati kolam lava Neraka 2 ubin menuju lantai obsidian & bilik Neraka 0.
+        // 4. Melompati kolam lava/bramble Stringstar 2 ubin menuju lantai obsidian kiri.
         val lavaRunner = PlayerBody(
             posX = (world.lavaStartTileX + 3) * 32f,
             posY = 20f * 32f,
@@ -271,7 +295,25 @@ class RealmLayoutTest {
         assertTrue(lavaRunner.posX < world.lavaStartTileX * 32f, "Pemain harus mendarat di sisi kiri lava")
         assertTrue(lavaRunner.grounded && lavaRunner.posY <= 20f * 32f)
 
-        // 5. Dari tanah Bumi & Surga, melompat naik ke platform one-way bilik Bumi (slot 0) dan bilik Surga.
+        // 5. Dari tanah Bumi, Surga, & Stringstar, melompat naik ke platform one-way bilik Bumi, Surga, dan arena Hell.
+        val sec1LowerPlat = world.hellBattlePlatforms.first {
+            it.sectionIndex == 1 && abs(it.surfaceY - RealmLayout.LOWER_BOOTH_ROW * 32f) < 0.5f
+        }
+        val hellClimber = PlayerBody(posX = sec1LowerPlat.leftX - 32f, posY = 20f * 32f, grounded = true)
+        var reachedHellPlat = false
+        for (t in 1..90) {
+            PlatformerPhysics.step(
+                body = hellClimber,
+                input = InputState(right = true, jumpPressed = (t == 1), jumpHeld = true),
+                tileMap = world.tileMap,
+                tuning = tuning
+            )
+            if (hellClimber.grounded && abs(hellClimber.posY - sec1LowerPlat.surfaceY) < 0.5f) {
+                reachedHellPlat = true
+                break
+            }
+        }
+        assertTrue(reachedHellPlat, "Pemain harus dapat memanjat platform battleground Stringstar Section 1")
         val earthBooth = world.booths[0]
         val earthClimber = PlayerBody(posX = earthBooth.doorX - 48f, posY = 20f * 32f, grounded = true)
         var reachedEarthBooth = false

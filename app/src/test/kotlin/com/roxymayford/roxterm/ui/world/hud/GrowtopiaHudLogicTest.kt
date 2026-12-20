@@ -236,15 +236,15 @@ class GrowtopiaHudLogicTest {
 
     @Test
     fun `formatZoneTitle and resolveZoneAccentColor distinguish HELL EARTH and HEAVEN cleanly`() {
-        assertEquals("SEVEN SINS REALM • HELL", GrowtopiaHudLogic.formatZoneTitle(WorldZone.HELL, compact = false))
+        assertEquals("SEVEN SINS REALM • STRINGSTAR", GrowtopiaHudLogic.formatZoneTitle(WorldZone.HELL, compact = false))
         assertEquals("SEVEN SINS REALM • EARTH", GrowtopiaHudLogic.formatZoneTitle(WorldZone.EARTH, compact = false))
         assertEquals("SEVEN SINS REALM • HEAVEN", GrowtopiaHudLogic.formatZoneTitle(WorldZone.HEAVEN, compact = false))
 
-        assertEquals("REALM • HELL", GrowtopiaHudLogic.formatZoneTitle(WorldZone.HELL, compact = true))
+        assertEquals("REALM • STRINGSTAR", GrowtopiaHudLogic.formatZoneTitle(WorldZone.HELL, compact = true))
         assertEquals("REALM • EARTH", GrowtopiaHudLogic.formatZoneTitle(WorldZone.EARTH, compact = true))
         assertEquals("REALM • HEAVEN", GrowtopiaHudLogic.formatZoneTitle(WorldZone.HEAVEN, compact = true))
 
-        assertEquals(Color(0xFFFF6A1AL), GrowtopiaHudLogic.resolveZoneAccentColor(WorldZone.HELL))
+        assertEquals(Color(0xFFFFA872L), GrowtopiaHudLogic.resolveZoneAccentColor(WorldZone.HELL))
         assertEquals(Color(0xFF7BF08CL), GrowtopiaHudLogic.resolveZoneAccentColor(WorldZone.EARTH))
         assertEquals(Color(0xFFFFC82EL), GrowtopiaHudLogic.resolveZoneAccentColor(WorldZone.HEAVEN))
     }

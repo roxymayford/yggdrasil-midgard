@@ -204,6 +204,83 @@
       "frameHeight": 80,
       "frameCount": 14,
       "fps": 14.0
+    },
+    "fire_worm_fireball": {
+      "image": "fire_worm_fireball.png",
+      "frameWidth": 46,
+      "frameHeight": 46,
+      "frameCount": 6,
+      "fps": 14.0
+    },
+    "fire_worm_explosion": {
+      "image": "fire_worm_explosion.png",
+      "frameWidth": 46,
+      "frameHeight": 46,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "holy_vfx_01_beam": {
+      "image": "holy_vfx_01_beam.png",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 8,
+      "fps": 16.0
+    },
+    "holy_vfx_01_impact": {
+      "image": "holy_vfx_01_impact.png",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "holy_vfx_02_pillar": {
+      "image": "holy_vfx_02_pillar.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "frameCount": 16,
+      "fps": 16.0
+    },
+    "dark_vfx_01_bolt": {
+      "image": "dark_vfx_01_bolt.png",
+      "frameWidth": 40,
+      "frameHeight": 32,
+      "frameCount": 10,
+      "fps": 16.0
+    },
+    "dark_vfx_01_impact": {
+      "image": "dark_vfx_01_impact.png",
+      "frameWidth": 40,
+      "frameHeight": 32,
+      "frameCount": 6,
+      "fps": 16.0
+    },
+    "dark_vfx_02_phantom": {
+      "image": "dark_vfx_02_phantom.png",
+      "frameWidth": 48,
+      "frameHeight": 64,
+      "frameCount": 16,
+      "fps": 15.0
+    },
+    "acid_vfx_01_burst": {
+      "image": "acid_vfx_01_burst.png",
+      "frameWidth": 32,
+      "frameHeight": 32,
+      "frameCount": 16,
+      "fps": 15.0
+    },
+    "acid_vfx_02_stream": {
+      "image": "acid_vfx_02_stream.png",
+      "frameWidth": 56,
+      "frameHeight": 32,
+      "frameCount": 12,
+      "fps": 16.0
+    },
+    "acid_vfx_02_end": {
+      "image": "acid_vfx_02_end.png",
+      "frameWidth": 56,
+      "frameHeight": 32,
+      "frameCount": 6,
+      "fps": 15.0
     }
   }
 }

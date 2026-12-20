@@ -469,18 +469,18 @@ object ParallaxBackgroundRenderer {
 
     private const val BG_WORLD_TOP_Y = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE - 264f
 
-    private val hellZenithColor = Color(0xFF120D18)
+    private val hellZenithColor = Color(0xFF284B7A)
     private val earthZenithColor = Color(0xFF265BB8)
     private val heavenZenithColor = Color(0xFF54A8FF)
 
-    private val hellUpperCapColor = Color(0xFF08050D)
+    private val hellUpperCapColor = Color(0xFF1A345C)
     private val earthSpringUpperCapColor = Color(0xFF121E48)
     private val earthSummerUpperCapColor = Color(0xFF0E235C)
     private val earthAutumnUpperCapColor = Color(0xFF171E38)
     private val earthWinterUpperCapColor = Color(0xFF0D1B36)
     private val heavenUpperCapColor = Color(0xFF1D4494)
 
-    private val hellFallbackMid = Color(0xFF261728)
+    private val hellFallbackMid = Color(0xFF4778B4)
     private val earthFallbackMid = Color(0xFF6AC0EE)
     private val earthSummerZenithColor = Color(0xFF1C4BA8)
     private val earthSummerFallbackMid = Color(0xFF67C6F5)

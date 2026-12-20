@@ -181,16 +181,15 @@ object RealmLayout {
     const val HELL_BOSS_SANCTUM_WIDTH_TILES = 29
     const val HELL_THRESHOLD_WIDTH_TILES = 9
     const val HELL_ARCANE_HALLS_WIDTH_TILES = 26
+    const val HELL_OUTSKIRTS_WIDTH_TILES = 22
     const val HELL_BATTLEGROUND_EXTENSION_TILES =
         HELL_BOSS_SANCTUM_WIDTH_TILES + HELL_THRESHOLD_WIDTH_TILES + HELL_ARCANE_HALLS_WIDTH_TILES
+    const val HELL_TOTAL_WIDTH_TILES =
+        HELL_BATTLEGROUND_EXTENSION_TILES + HELL_OUTSKIRTS_WIDTH_TILES
 
-    private const val BASE_SIDE_BOOTHS = 5
+    private const val BASE_SIDE_BOOTHS = 10
     private const val BASE_CENTER_TILE_X =
-        HELL_BATTLEGROUND_EXTENSION_TILES +
-            SIDE_OUTER_MARGIN_TILES +
-            SIDE_INNER_MARGIN_TILES +
-            BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES +
-            EARTH_LEFT_RADIUS_TILES
+        HELL_TOTAL_WIDTH_TILES + EARTH_LEFT_RADIUS_TILES
 
     /** Koordinat X spawn bawaan (pusat White Door di peta 14-bilik seimbang). */
     const val DEFAULT_SPAWN_X = BASE_CENTER_TILE_X * TILE_SIZE + 16f
@@ -209,13 +208,11 @@ object RealmLayout {
      */
     fun build(agentCount: Int = BASE_BOOTH_CAPACITY): RealmWorld {
         val boothCount = maxOf(BASE_BOOTH_CAPACITY, agentCount)
-        val overflowBooths = (boothCount - EARTH_BASE_BOOTH_COUNT).coerceAtLeast(0)
-        val hellBoothCount = (overflowBooths + 1) / 2
-        val heavenBoothCount = overflowBooths / 2
-        val sideBooths = maxOf(BASE_SIDE_BOOTHS, hellBoothCount, heavenBoothCount)
+        val heavenBoothCount = (boothCount - EARTH_BASE_BOOTH_COUNT).coerceAtLeast(0)
+        val sideBooths = maxOf(BASE_SIDE_BOOTHS, heavenBoothCount)
 
         val sideWidth = SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + sideBooths * BOOTH_BAY_PITCH_TILES
-        val hellWidth = sideWidth + HELL_BATTLEGROUND_EXTENSION_TILES
+        val hellWidth = HELL_TOTAL_WIDTH_TILES
         val widthTiles = hellWidth + EARTH_WIDTH_TILES + sideWidth
         val heightTiles = BASE_HEIGHT_TILES
 
@@ -358,6 +355,23 @@ object RealmLayout {
             )
         }
 
+        // ── SECTION 1: STARLIT MEADOW OUTSKIRTS (2 platform pemandangan Stringstar, tx 64..85, tanpa BG_WALL) ──
+        val sec1Left = Triple(66, 71, LOWER_BOOTH_ROW)
+        val sec1Right = Triple(74, 79, UPPER_BOOTH_ROW)
+        for ((px0, px1, pRow) in listOf(sec1Left, sec1Right)) {
+            builder.fillRect(px0, pRow, px1, pRow, TileType.ONE_WAY_HELL)
+            builder.setTile(px0, pRow - 1, TileType.BOOTH_TRIM)
+            builder.setTile(px1, pRow - 1, TileType.BOOTH_TRIM)
+            hellBattlePlatforms.add(
+                HellArenaPlatform(
+                    sectionIndex = 1,
+                    leftX = px0 * TILE_SIZE.toFloat(),
+                    rightX = (px1 + 1) * TILE_SIZE.toFloat(),
+                    surfaceY = pRow * TILE_SIZE.toFloat()
+                )
+            )
+        }
+
         // Obor di tepi kolam lava Neraka & lentera penyambut di gerbang masuk Surga.
         torches.add(
             TorchAnchor(
@@ -426,7 +440,6 @@ object RealmLayout {
         )
 
         val booths = ArrayList<BoothSlot>(boothCount)
-        var hellSideIdx = 0
         var heavenSideIdx = 0
 
         for (index in 0 until boothCount) {
@@ -438,16 +451,10 @@ object RealmLayout {
                 floorRow = if (index == 0) LOWER_BOOTH_ROW else UPPER_BOOTH_ROW
                 bayLeft = if (index == 0) centerTileX + 4 else centerTileX + 12
             } else {
-                val overflowIdx = index - EARTH_BASE_BOOTH_COUNT
-                val isHell = overflowIdx % 2 == 0
-                val sideIdx = if (isHell) hellSideIdx++ else heavenSideIdx++
-                zone = if (isHell) WorldZone.HELL else WorldZone.HEAVEN
+                val sideIdx = heavenSideIdx++
+                zone = WorldZone.HEAVEN
                 floorRow = if (sideIdx % 2 == 0) LOWER_BOOTH_ROW else UPPER_BOOTH_ROW
-                bayLeft = if (isHell) {
-                    (hellEndTileX - SIDE_INNER_MARGIN_TILES) - sideIdx * BOOTH_BAY_PITCH_TILES - (BOOTH_BAY_PITCH_TILES - 1)
-                } else {
-                    (heavenStartTileX + SIDE_INNER_MARGIN_TILES - 1) + sideIdx * BOOTH_BAY_PITCH_TILES
-                }
+                bayLeft = (heavenStartTileX + SIDE_INNER_MARGIN_TILES - 1) + sideIdx * BOOTH_BAY_PITCH_TILES
             }
 
             val platformStartX = bayLeft + 1
@@ -629,7 +636,7 @@ object RealmLayout {
         1 -> "GREED BOOTH"
         2 -> "SYSTEM BOOTH"
         3 -> "FORGE BOOTH"
-        4 -> "HELL BOOTH"
+        4 -> "VALHALLA BOOTH"
         5 -> "HEAVEN BOOTH"
         else -> "BOOTH #${index + 1}"
     }

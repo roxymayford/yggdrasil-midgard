@@ -229,9 +229,9 @@ class AgslShaderBackend : HdRuntimeShaderBackend {
                 rayB = 0.76f
             }
             ctx.currentZone == WorldZone.HELL -> {
-                rayR = 1.00f
-                rayG = 0.45f
-                rayB = 0.20f
+                rayR = 0.54f
+                rayG = 0.72f
+                rayB = 1.00f
             }
             useMoon -> {
                 rayR = 0.36f

@@ -104,7 +104,7 @@ object HellBattlegroundRenderer {
         elapsedMs: Long,
         reduceFlashing: Boolean
     ) {
-        if (controller.isBattleModeActive && hellActors != null) {
+        if (hellActors != null) {
             for (i in controller.enemies.indices) {
                 val e = controller.enemies[i]
                 // Tampilkan animasi death singkat (1.1 detik pertama), lalu sembunyikan sampai respawn.
@@ -139,14 +139,18 @@ object HellBattlegroundRenderer {
                     alpha = alpha
                 )
 
-                // Mini HP bar di atas Skeleton & Evil Wizard yang sedang bertarung
+                // Mini HP bar di atas Skeleton, Fire Worm, & Evil Wizard yang sedang bertarung
                 if (e.isAlive && e.kind != HellEnemyKind.DEMON_LORD && e.hp < e.maxHp) {
                     drawMiniHpBar(
                         drawScope = drawScope,
                         worldX = e.x,
                         worldTopY = e.y - e.kind.heightPx - 8f,
                         ratio = (e.hp / e.maxHp).coerceIn(0f, 1f),
-                        widthWorld = if (e.kind == HellEnemyKind.EVIL_WIZARD) 42f else 30f,
+                        widthWorld = when (e.kind) {
+                            HellEnemyKind.EVIL_WIZARD -> 42f
+                            HellEnemyKind.FIRE_WORM -> 38f
+                            else -> 30f
+                        },
                         cameraOriginX = cameraOriginX,
                         cameraOriginY = cameraOriginY,
                         worldScale = worldScale
@@ -279,6 +283,13 @@ object HellBattlegroundRenderer {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.HURT -> "hurt"
             HellEnemyAiState.REACT -> "react"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL, HellEnemyAiState.JUMPING -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.FIRE_WORM -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
             HellEnemyAiState.ATTACK -> "attack"
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL, HellEnemyAiState.JUMPING -> "walk"
             else -> "idle"

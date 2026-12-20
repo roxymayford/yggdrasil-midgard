@@ -551,13 +551,31 @@ object KrakenBossRenderer {
             drawScope, pvfx["jorm_tidal_wave"], jx, surfaceY + 4f,
             worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 0, alphaBase * 0.88f, reduceFlashing
         )
-        if (fishing.phase == FishingPhase.FIGHTING || fishing.phase == FishingPhase.REELING) {
+        if ((fishing.phase == FishingPhase.FIGHTING || fishing.phase == FishingPhase.REELING) &&
+            shouldRenderBossVfx(fishing)
+        ) {
             drawVfxStripCentered(
                 drawScope, pvfx["jorm_lightning_strike"], jx + facingSign * 42f, surfaceY - 48f,
                 worldScale, cameraOriginX, cameraOriginY, elapsedMs,
                 effectScale = if (isSurging) 1.40f else 1.12f,
                 frameOffset = 2,
                 alpha = alphaBase,
+                reduceFlashing = reduceFlashing
+            )
+            drawVfxStripCentered(
+                drawScope, pvfx["acid_vfx_02_stream"], jx - facingSign * 36f, surfaceY - 18f,
+                worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                effectScale = if (isSurging) 1.40f else 1.15f,
+                frameOffset = 1,
+                alpha = alphaBase * 0.90f,
+                reduceFlashing = reduceFlashing
+            )
+            drawVfxStripCentered(
+                drawScope, pvfx["acid_vfx_01_burst"], jx + facingSign * 28f, surfaceY - 14f,
+                worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                effectScale = if (isSurging) 1.55f else 1.25f,
+                frameOffset = 4,
+                alpha = alphaBase * 0.92f,
                 reduceFlashing = reduceFlashing
             )
             if (isSurging) {
@@ -747,6 +765,22 @@ object KrakenBossRenderer {
                     alpha = alphaBase * 0.90f,
                     reduceFlashing = reduceFlashing
                 )
+                drawVfxStripCentered(
+                    drawScope, pvfx?.get("dark_vfx_02_phantom"), lakeCenterX - flank * 0.95f, surfaceY - 38f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                    effectScale = if (isSurging) 1.55f else 1.30f,
+                    frameOffset = 0,
+                    alpha = alphaBase * 0.90f,
+                    reduceFlashing = reduceFlashing
+                )
+                drawVfxStripCentered(
+                    drawScope, pvfx?.get("dark_vfx_02_phantom"), lakeCenterX + flank * 0.95f, surfaceY - 38f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                    effectScale = if (isSurging) 1.55f else 1.30f,
+                    frameOffset = 6,
+                    alpha = alphaBase * 0.90f,
+                    reduceFlashing = reduceFlashing
+                )
             }
             FishSpecies.HYDRA -> {
                 drawVfxStripCentered(
@@ -757,6 +791,32 @@ object KrakenBossRenderer {
                     drawScope, bossVfx?.get("hydra_poison"), lakeCenterX + flank, surfaceY - 26f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.0f, 8, alphaBase * 0.90f, reduceFlashing
                 )
+                if (fishing.phase == FishingPhase.FIGHTING || isSurging) {
+                    drawVfxStripCentered(
+                        drawScope, pvfx?.get("acid_vfx_02_stream"), lakeCenterX - flank * 0.72f, surfaceY - 40f,
+                        worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                        effectScale = if (isSurging) 1.45f else 1.20f,
+                        frameOffset = 0,
+                        alpha = alphaBase * 0.90f,
+                        reduceFlashing = reduceFlashing
+                    )
+                    drawVfxStripCentered(
+                        drawScope, pvfx?.get("acid_vfx_02_stream"), lakeCenterX + flank * 0.72f, surfaceY - 40f,
+                        worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                        effectScale = if (isSurging) 1.45f else 1.20f,
+                        frameOffset = 5,
+                        alpha = alphaBase * 0.90f,
+                        reduceFlashing = reduceFlashing
+                    )
+                    drawVfxStripCentered(
+                        drawScope, pvfx?.get("acid_vfx_01_burst"), lakeCenterX, surfaceY - 48f,
+                        worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                        effectScale = if (isSurging) 1.75f else 1.35f,
+                        frameOffset = 3,
+                        alpha = alphaBase * 0.92f,
+                        reduceFlashing = reduceFlashing
+                    )
+                }
                 if (isSurging) {
                     drawVfxStripCentered(
                         drawScope, bossVfx?.get("hydra_splatter"), lakeCenterX, surfaceY - 30f,

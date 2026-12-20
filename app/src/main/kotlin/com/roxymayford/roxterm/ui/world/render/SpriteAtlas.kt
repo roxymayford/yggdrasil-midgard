@@ -203,6 +203,26 @@ data class LoadedHellActorsBundle(
 }
 
 /**
+ * Satu prop statis biome Stringstar siap-render bersama dimensi dan titik jangkar (`1x` piksel logis).
+ */
+@Immutable
+data class LoadedStringstarProp(
+    val id: String,
+    val spec: StringstarPropSpec,
+    val bitmap: ImageBitmap
+)
+
+/**
+ * Bundel seluruh prop biome Stringstar (`assets/props/stringstar/stringstar_props.json`).
+ */
+@Immutable
+data class LoadedStringstarPropsBundle(
+    val props: Map<String, LoadedStringstarProp>
+) {
+    operator fun get(id: String): LoadedStringstarProp? = props[id]
+}
+
+/**
  * Kumpulan lengkap aset sprite dunia *Seven Sins Realm* (karakter, tileset, UI, FX, dan parallax).
  */
 @Immutable
@@ -239,7 +259,8 @@ data class WorldSpriteBundle(
     val hellActors: LoadedHellActorsBundle? = null,
     val inventoryItems: LoadedInventoryItemsAtlas? = null,
     val animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap(),
-    val chibiPetIcons: Map<FishSpecies, ImageBitmap> = emptyMap()
+    val chibiPetIcons: Map<FishSpecies, ImageBitmap> = emptyMap(),
+    val stringstarProps: LoadedStringstarPropsBundle? = null
 ) {
     /** Mengembalikan atlas Devil tanpa pedang default (dipakai saat memegang Pancingan atau Ikan). */
     val devilUnarmedAtlas: LoadedCharacterAtlas?
@@ -420,8 +441,35 @@ class SpriteAtlasLoader(
             hellActors = loadHellActorsInternal(appContext),
             inventoryItems = loadInventoryItemsInternal(appContext),
             animatedFish = animatedFishMap,
-            chibiPetIcons = chibiPetIconsMap
+            chibiPetIcons = chibiPetIconsMap,
+            stringstarProps = loadStringstarPropsInternal(appContext)
         )
+    }
+
+    private fun loadStringstarPropsInternal(context: Context): LoadedStringstarPropsBundle? {
+        val jsonPath = "props/stringstar/stringstar_props.json"
+        if (!assetExists(context, jsonPath)) return null
+        return try {
+            val rawJson = context.assets.open(jsonPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val manifest = SpriteAtlasParser.parseStringstarPropsManifest(rawJson)
+            val options = BitmapFactory.Options().apply { inScaled = false }
+            val loadedMap = LinkedHashMap<String, LoadedStringstarProp>(manifest.props.size)
+            for ((propId, spec) in manifest.props) {
+                val bmp = decodeBitmapOrNull(context, "props/stringstar/${spec.image}", options)?.asImageBitmap()
+                    ?: continue
+                loadedMap[propId] = LoadedStringstarProp(
+                    id = propId,
+                    spec = spec,
+                    bitmap = bmp
+                )
+            }
+            if (loadedMap.isEmpty()) null else LoadedStringstarPropsBundle(props = loadedMap)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.w(TAG, "Gagal memuat $jsonPath: ${ex.message}")
+            null
+        }
     }
 
     private fun loadVfxBundleInternal(
@@ -986,22 +1034,21 @@ class SpriteAtlasLoader(
     }
 
     private fun fillHellUpperSky(pixels: IntArray, width: Int, height: Int) {
-        val apexVoid = 0xFF08050D.toInt()
-        val midVoid = 0xFF0D0914.toInt()
-        val hellTop = 0xFF120D18.toInt()
-        val ashNebula = 0xFF211A2E.toInt()
-        val moonShadow = 0xFF4A0E2A.toInt()
-        val moonCrimson = 0xFF9E1638.toInt()
-        val moonHighlight = 0xFFE6253A.toInt()
-        val emberOrange = 0xFFFF6A1A.toInt()
+        val apexTwilight = 0xFF1A345C.toInt()
+        val midTwilight = 0xFF21406C.toInt()
+        val zenithTwilight = 0xFF284B7A.toInt()
+        val starlightMist = 0xFF335C91.toInt()
+        val starPaleBlue = 0xFFC8EFFF.toInt()
+        val starGold = 0xFFFFE58F.toInt()
+        val starCoral = 0xFFFFA872.toInt()
 
         for (y in 0 until height) {
             val rowOffset = y * width
             for (x in 0 until width) {
                 var color = when {
-                    y < 210 -> bayerBand(x, y, 20, 204, apexVoid, midVoid)
-                    y < 352 -> bayerBand(x, y, 214, 348, midVoid, hellTop)
-                    else -> hellTop
+                    y < 190 -> bayerBand(x, y, 20, 184, apexTwilight, midTwilight)
+                    y < 352 -> bayerBand(x, y, 196, 348, midTwilight, zenithTwilight)
+                    else -> zenithTwilight
                 }
                 if (y in 180..330) {
                     val waveCenter = 252.0 +
@@ -1009,9 +1056,9 @@ class SpriteAtlasLoader(
                         cos(x * 2.0 * PI / 160.0) * 10.0
                     val dist = abs(y - waveCenter).toFloat()
                     if (dist < 28f) {
-                        val density = (1f - dist / 28f) * 0.42f
+                        val density = (1f - dist / 28f) * 0.40f
                         if (density > bayer8Threshold(x, y)) {
-                            color = ashNebula
+                            color = starlightMist
                         }
                     }
                 }
@@ -1019,20 +1066,14 @@ class SpriteAtlasLoader(
             }
         }
 
-        // Bulan merah di langit Neraka bagian atas kanan.
-        drawPixelCircleWrapped(pixels, width, height, 470, 176, 16, moonShadow)
-        drawPixelCircleWrapped(pixels, width, height, 469, 175, 14, moonCrimson)
-        drawPixelCircleWrapped(pixels, width, height, 466, 172, 9, moonHighlight)
-        drawPixelCircleWrapped(pixels, width, height, 474, 180, 3, moonShadow)
-
-        for (idx in 0 until 42) {
-            val ex = (idx * 79 + 19) % width
-            val ey = 26 + ((idx * 61) % 318)
-            if (ey in 0 until height) {
-                pixels[ey * width + ex] = when (idx % 4) {
-                    0 -> emberOrange
-                    1 -> moonHighlight
-                    else -> moonCrimson
+        for (idx in 0 until 44) {
+            val sx = (idx * 79 + 19) % width
+            val sy = 24 + ((idx * 61) % 320)
+            if (sy in 0 until height) {
+                pixels[sy * width + sx] = when (idx % 5) {
+                    0 -> starGold
+                    1 -> starCoral
+                    else -> starPaleBlue
                 }
             }
         }

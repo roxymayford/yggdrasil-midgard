@@ -238,7 +238,7 @@ fun HellBattlegroundHudOverlay(
                 val hint = if (hud.currentSection == HellSection.SEC_3_THRESHOLD) {
                     "← MASUK KE KIRI: RUANG BOSS DEMON LORD!"
                 } else {
-                    "← KE KIRI KE RUANG BOSS  •  SKEL ${hud.aliveSkeletons} · WIZ ${hud.aliveWizards}"
+                    "← KE KIRI KE RUANG BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · WIZ ${hud.aliveWizards}"
                 }
                 Box(
                     modifier = Modifier
@@ -511,7 +511,7 @@ fun HellOverworldStatusOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "HELL LOCKED · ${formatMmSs(hud.deathTimeoutRemainingSec)}",
+                    text = "STRINGSTAR LOCKED · ${formatMmSs(hud.deathTimeoutRemainingSec)}",
                     fontFamily = RoxPixelDisplayFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
@@ -582,7 +582,7 @@ private fun HellPauseOverlay(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "HELL BATTLEGROUND · MENU",
+                text = "STRINGSTAR ARENA · MENU",
                 fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 16.sp,
@@ -621,7 +621,7 @@ private fun HellPauseOverlay(
                             color = col
                         )
                         Text(
-                            text = "${diff.skeletonCount}S·${diff.wizardCount}W·1B",
+                            text = "${diff.skeletonCount}S·${diff.fireWormCount}F·${diff.wizardCount}W·1B",
                             fontFamily = RoxPixelDisplayFamily,
                             fontSize = 9.sp,
                             color = Color(0xFFE8E0F4)
