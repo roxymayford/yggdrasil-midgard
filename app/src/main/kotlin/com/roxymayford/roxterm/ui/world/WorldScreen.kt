@@ -1271,7 +1271,7 @@ class WorldSimulationState {
                 )
             }
         }
-        val nearYggdrasilForHeal = WorldProximityPolicy.isWithinYggdrasilRange(
+        val nearYggdrasilForHeal = WorldMovementMath.isWithinYggdrasilRange(
             playerX = playerBody.posX,
             playerY = playerBody.posY,
             world = world,
@@ -2064,10 +2064,10 @@ fun WorldScreen(
                     hud = hellHud,
                     hellActors = spriteBundle?.hellActors,
                     onMoveLeftChanged = { held ->
-                        simulation.inputController.setActionHeld(GameAction.LEFT, held)
+                        simulation.inputController.setActionHeld(GameAction.MOVE_LEFT, held)
                     },
                     onMoveRightChanged = { held ->
-                        simulation.inputController.setActionHeld(GameAction.RIGHT, held)
+                        simulation.inputController.setActionHeld(GameAction.MOVE_RIGHT, held)
                     },
                     onJumpPressed = {
                         simulation.inputController.triggerEdge(GameAction.JUMP)
