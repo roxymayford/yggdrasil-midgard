@@ -1,5 +1,9 @@
 package com.roxymayford.roxterm.ui.world
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -94,6 +98,13 @@ import com.roxymayford.roxterm.ui.theme.RoxBgVoid
 import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
 import com.roxymayford.roxterm.ui.world.camera.CameraController
 import com.roxymayford.roxterm.ui.world.camera.WorldZoomMath
+import com.roxymayford.roxterm.ui.world.hell.HellBattleHudSnapshot
+import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundController
+import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundHudOverlay
+import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundRenderer
+import com.roxymayford.roxterm.ui.world.hell.HellOverworldStatusOverlay
+import com.roxymayford.roxterm.ui.world.hell.HellStepEvents
+import com.roxymayford.roxterm.ui.world.hell.HellSwitchModeTransitionOverlay
 import com.roxymayford.roxterm.ui.world.hud.AgentRosterDialog
 import com.roxymayford.roxterm.ui.world.hud.BaitShopDialog
 import com.roxymayford.roxterm.ui.world.hud.BotInteractModalDialog
@@ -216,6 +227,10 @@ class WorldSimulationState {
     val livingInteraction = LivingWorldInteractionController()
     val fishingController = FishingController()
     val diningFeastController = DiningFeastController()
+    val hellBattleController = HellBattlegroundController()
+    val hellHudState = mutableStateOf(HellBattleHudSnapshot())
+    var lastHellEvents: HellStepEvents = HellStepEvents()
+    private var hellHudSyncAccumMs: Float = 0f
     val torchLighterController = TorchLighterController(RealmLayout.build()).apply {
         syncStateToClock(CelestialOrbitMath.currentLocalSecondsOfDay())
     }
@@ -532,6 +547,26 @@ class WorldSimulationState {
                     isWaterFrozen = isLakeFrozen,
                     snowDragFactor = snowDrag
                 )
+                // Terapkan bonus kecepatan Shadow/Knight & dash burst selama Battle Mode aktif di Neraka!
+                if (hellBattleController.isBattleModeActive && !hellBattleController.isPaused) {
+                    if (hellBattleController.heroDashTimeSec > 0f) {
+                        playerBody.vx = hellBattleController.heroDashVelocityX
+                        playerBody.posX = (playerBody.posX + playerBody.vx * PlatformerPhysics.FIXED_DT)
+                            .coerceIn(RealmLayout.TILE_SIZE * 2f, world.zoneBounds.hellEndWorldX + 48f)
+                    } else if (abs(playerBody.vx) > 4f) {
+                        val extraSpeed = (hellBattleController.activeForm.moveSpeedMult - 1f).coerceAtLeast(0f)
+                        if (extraSpeed > 0.01f) {
+                            playerBody.posX += playerBody.vx * extraSpeed * PlatformerPhysics.FIXED_DT
+                        }
+                    }
+                }
+                // Segel Gerbang Neraka saat pemain masih dalam Timeout Kematian 180 detik!
+                if (hellBattleController.deathTimeoutRemainingSec > 0f &&
+                    playerBody.posX < world.zoneBounds.hellEndWorldX + 10f
+                ) {
+                    playerBody.posX = world.zoneBounds.hellEndWorldX + 10f
+                    if (playerBody.vx < 0f) playerBody.vx = 0f
+                }
                 if (playerBody.justEnteredWater) {
                     fishingController.triggerWaterRipple(playerBody.posX)
                     particlePool.emitWaterSplash(playerBody.posX, world.lakeSurfaceWorldY + 4f, isBig = true)
@@ -1236,6 +1271,51 @@ class WorldSimulationState {
                 )
             }
         }
+        val nearYggdrasilForHeal = WorldProximityPolicy.isWithinYggdrasilRange(
+            playerX = playerBody.posX,
+            playerY = playerBody.posY,
+            world = world,
+            radiusX = 96f,
+            toleranceY = 64f
+        )
+        val hellEvents = hellBattleController.step(
+            dtSec = dtSec,
+            world = world,
+            playerX = playerBody.posX,
+            playerY = playerBody.posY,
+            playerVx = playerBody.vx,
+            playerVy = playerBody.vy,
+            playerGrounded = playerBody.grounded,
+            isNearYggdrasil = nearYggdrasilForHeal
+        )
+        lastHellEvents = hellEvents
+        if (hellEvents.cameraTrauma > 0f) {
+            addTrauma(hellEvents.cameraTrauma, reduceCameraShake)
+        }
+        if (hellEvents.heroDiedNow) {
+            // Kembalikan Devil ke Bumi (dekat Pohon Yggdrasil) saat kalah di Neraka!
+            inputController.clearAll()
+            playerBody.posX = world.spawnX
+            playerBody.posY = world.spawnY
+            playerBody.vx = 0f
+            playerBody.vy = 0f
+            playerPose.x = world.spawnX
+            playerPose.y = world.spawnY
+            cameraSnapped = false
+        }
+        hellHudSyncAccumMs += clampedDtMs
+        val urgentHellSync = hellEvents.enteredBattleModeNow ||
+            hellEvents.exitedBattleModeNow ||
+            hellEvents.heroDiedNow ||
+            hellEvents.goldAwarded > 0 ||
+            hellEvents.yggdrasilHealedFullNow
+        if (urgentHellSync || hellHudSyncAccumMs >= 65f) {
+            hellHudSyncAccumMs = 0f
+            val nextSnap = hellBattleController.buildHudSnapshot()
+            if (hellHudState.value != nextSnap) {
+                hellHudState.value = nextSnap
+            }
+        }
         particlePool.step(clampedDtMs)
     }
 
@@ -1505,6 +1585,8 @@ fun WorldRoute(
         onFishCaught = viewModel::onFishCaught,
         onFishingRuntimeSync = viewModel::onFishingRuntimeSync,
         onDiningFishCountChanged = viewModel::onDiningFishCountChanged,
+        onHellBattleCoinsEarned = viewModel::onHellBattleCoinsEarned,
+        onHellBattleNotice = viewModel::onHellBattleNotice,
         onFishingRackTapped = {
             viewModel.onFishingRackTapped(
                 viewModel.simulationState.playerBody.posX,
@@ -1601,6 +1683,8 @@ fun WorldScreen(
     onFishCaught: (FishSpecies, Int, Int, String?) -> Unit = { _, _, _, _ -> },
     onFishingRuntimeSync: (FishingPhase, String?, Boolean) -> Unit = { _, _, _ -> },
     onDiningFishCountChanged: (Int) -> Unit = {},
+    onHellBattleCoinsEarned: (Int, String?) -> Unit = { _, _ -> },
+    onHellBattleNotice: (String, Boolean) -> Unit = { _, _ -> },
     onFishingRackTapped: () -> Unit = {},
     onDiningTableTapped: () -> Unit = {},
     onLakeTapped: () -> Unit = {},
@@ -1731,6 +1815,25 @@ fun WorldScreen(
     val latestOnFishCaught by rememberUpdatedState(onFishCaught)
     val latestOnFishingRuntimeSync by rememberUpdatedState(onFishingRuntimeSync)
     val latestOnDiningFishCountChanged by rememberUpdatedState(onDiningFishCountChanged)
+    val latestOnHellBattleCoinsEarned by rememberUpdatedState(onHellBattleCoinsEarned)
+    val latestOnHellBattleNotice by rememberUpdatedState(onHellBattleNotice)
+
+    val hellHud = simulation.hellHudState.value
+    val screenContext = LocalContext.current
+    // Otomatis pindah ke Landscape saat masuk Hell Battle Mode, dan kembalikan ke orientasi normal saat keluar!
+    DisposableEffect(hellHud.isBattleModeActive) {
+        val hostActivity = screenContext.findHostActivity()
+        if (hellHud.isBattleModeActive) {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        onDispose {
+            if (hellHud.isBattleModeActive) {
+                hostActivity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
 
     LaunchedEffect(simulation, uiState.agentNodes) {
         latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
@@ -1789,6 +1892,9 @@ fun WorldScreen(
                     !simulation.fishingController.isKrakenVisible &&
                     !simulation.diningFeastController.hasFish &&
                     !simulation.torchLighterController.isBusyLightingTorches &&
+                    !simulation.hellBattleController.isBattleModeActive &&
+                    !simulation.hellBattleController.isHealingAtYggdrasil &&
+                    simulation.hellBattleController.deathTimeoutRemainingSec <= 0f &&
                     !simulation.isZoomAnimating &&
                     idleMillis >= IDLE_THROTTLE_AFTER_MS
 
@@ -1836,6 +1942,26 @@ fun WorldScreen(
                 }
                 if (simulation.lastStepDiningFishCount != latestDiningFishCount) {
                     latestOnDiningFishCountChanged(simulation.lastStepDiningFishCount)
+                }
+                val hellEv = simulation.lastHellEvents
+                if (hellEv.goldAwarded > 0) {
+                    latestOnHellBattleCoinsEarned(hellEv.goldAwarded, hellEv.defeatedEnemyLabel)
+                }
+                if (hellEv.heroDiedNow) {
+                    latestOnHellBattleNotice(
+                        "Kamu gugur di Hell Battleground! Timeout 180 detik aktif — dekati Pohon Yggdrasil untuk Heal.",
+                        true
+                    )
+                } else if (hellEv.blockedByDeathTimeoutSec > 0) {
+                    val m = hellEv.blockedByDeathTimeoutSec / 60
+                    val s = hellEv.blockedByDeathTimeoutSec % 60
+                    val mmss = String.format(java.util.Locale.US, "%02d:%02d", m, s)
+                    latestOnHellBattleNotice(
+                        "Gerbang Neraka terkunci ($mmss)! Pulihkan HP di Pohon Yggdrasil.",
+                        true
+                    )
+                } else if (hellEv.yggdrasilHealedFullNow) {
+                    latestOnHellBattleNotice("Pohon Yggdrasil memulihkan HP & SP kamu hingga 100%!", false)
                 }
                 val lowFps = simulation.fpsWatchdog.recordFrame(
                     dtMs = rawDtMs,
@@ -1892,7 +2018,7 @@ fun WorldScreen(
             .fillMaxSize()
             .background(RoxBgVoid)
             .then(
-                if (isLandscape) {
+                if (isLandscape || hellHud.isBattleModeActive) {
                     Modifier.imePadding()
                 } else {
                     Modifier
@@ -1901,7 +2027,132 @@ fun WorldScreen(
                 }
             )
     ) {
-        if (!isLandscape) {
+        if (hellHud.isBattleModeActive) {
+            // ── BATTLE MODE (OTOMATIS LANDSCAPE + UI MINIMALIS ARPG!) ──
+            Box(modifier = Modifier.fillMaxSize()) {
+                WorldPlatformerViewport(
+                    uiState = uiState,
+                    worldLayout = worldLayout,
+                    spriteBundle = spriteBundle,
+                    bakedTileMap = bakedTileMap,
+                    simulation = simulation,
+                    isLandscape = true,
+                    onBotTapped = onBotTapped,
+                    onEmptyBoothTapped = onEmptyBoothTapped,
+                    onDoorTapped = { sessionName ->
+                        simulation.triggerActionFeedback(atDoor = true)
+                        onOpenTerminalConfirmed(sessionName)
+                    },
+                    onHardwareAction = handleActionPress,
+                    onWhiteDoorTapped = effectiveRespawnToHome,
+                    butlerSummary = butlerSummary,
+                    isButlerBubbleHidden = true,
+                    onButlerTapped = onOpenButler,
+                    onHideButlerBubble = onHideRatatoskrBubble,
+                    onYggdrasilTapped = onOpenYggdrasil,
+                    activeUploadCount = activeUploadCount,
+                    onErebusTapped = { onOpenOutbox(null) },
+                    outboxHighlightAgents = outboxHighlightAgents,
+                    onFishingRackTapped = onFishingRackTapped,
+                    onDiningTableTapped = onDiningTableTapped,
+                    onLakeTapped = onLakeTapped,
+                    onBaitShopTapped = onBaitShopTapped,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                HellBattlegroundHudOverlay(
+                    hud = hellHud,
+                    hellActors = spriteBundle?.hellActors,
+                    onMoveLeftChanged = { held ->
+                        simulation.inputController.setActionHeld(GameAction.LEFT, held)
+                    },
+                    onMoveRightChanged = { held ->
+                        simulation.inputController.setActionHeld(GameAction.RIGHT, held)
+                    },
+                    onJumpPressed = {
+                        simulation.inputController.triggerEdge(GameAction.JUMP)
+                        onControlHaptic()
+                    },
+                    onAttackPressed = {
+                        val tr = simulation.hellBattleController.triggerBasicAttack(
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                        onControlHaptic()
+                    },
+                    onDashPressed = {
+                        val tr = simulation.hellBattleController.triggerDash(
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                        onControlHaptic()
+                    },
+                    onSkillPressed = {
+                        val tr = simulation.hellBattleController.triggerSkill(
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                        onControlHaptic()
+                    },
+                    onUltPressed = {
+                        val tr = simulation.hellBattleController.triggerUltimate(
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                        onControlHaptic()
+                    },
+                    onSwapFormPressed = {
+                        if (simulation.hellBattleController.requestSwapForm(
+                                playerX = simulation.playerBody.posX,
+                                playerY = simulation.playerBody.posY
+                            )
+                        ) {
+                            simulation.addTrauma(0.24f, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
+                    },
+                    onTogglePause = {
+                        simulation.hellBattleController.setPaused(!simulation.hellBattleController.isPaused)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                    },
+                    onSelectDifficulty = { newDiff ->
+                        simulation.hellBattleController.setDifficulty(newDiff, worldLayout)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                        onControlHaptic()
+                    },
+                    onExitHellToEarth = {
+                        // Keluar Hell -> Morph kembali ke Devil biasa di tepi Bumi + orientasi normal!
+                        val exitX = worldLayout.zoneBounds.hellEndWorldX + 48f
+                        val exitY = worldLayout.spawnY
+                        simulation.inputController.clearAll()
+                        simulation.playerBody.posX = exitX
+                        simulation.playerBody.posY = exitY
+                        simulation.playerBody.vx = 0f
+                        simulation.playerBody.vy = 0f
+                        simulation.playerPose.x = exitX
+                        simulation.playerPose.y = exitY
+                        simulation.cameraSnapped = false
+                        simulation.hellBattleController.exitBattleMode(exitX, exitY)
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                        onPlayerPositionChanged(exitX, exitY)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        } else if (!isLandscape) {
             Column(modifier = Modifier.fillMaxSize()) {
                 WorldHudAnimatedTopBar(
                     uiState = uiState,
@@ -2180,6 +2431,18 @@ fun WorldScreen(
                 )
             }
         }
+
+        // Status ringan Overworld (Timeout Kematian 180s / Yggdrasil Healing bar — tanpa tombol attack/skill!)
+        HellOverworldStatusOverlay(
+            hud = hellHud,
+            modifier = Modifier.align(Alignment.TopStart)
+        )
+
+        // Animasi transisi sinematik saat Switch Mode Overworld <-> Battle Mode!
+        HellSwitchModeTransitionOverlay(
+            hud = hellHud,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 
     if (isHeaderMenuOpen) {
@@ -3511,7 +3774,20 @@ private fun WorldPlatformerViewport(
                 // Otomatis memilih sprite `devil` (Pedang Ganda Default) atau `devil_unarmed` saat memegang Pancingan / Ikan.
                 val devilKey = if (uiState.inventoryState.isHoldingDefaultSwords) "devil" else "devil_unarmed"
                 val devilAtlas = spriteBundle.characters[devilKey] ?: spriteBundle.characters["devil"]
-                if (devilAtlas != null) {
+                // Gambar pemain: saat Battle Mode Hell -> wujud NightBorne/Hell Knight, di luar Hell -> Devil biasa!
+                if (simulation.hellBattleController.isBattleModeActive) {
+                    HellBattlegroundRenderer.drawHellBattleHero(
+                        drawScope = this,
+                        controller = simulation.hellBattleController,
+                        hellActors = spriteBundle.hellActors,
+                        playerX = simulation.playerPose.x,
+                        playerY = simulation.playerPose.y,
+                        facingRight = simulation.playerPose.facingRight,
+                        cameraOriginX = effectiveCamX,
+                        cameraOriginY = effectiveCamY,
+                        worldScale = worldScale
+                    )
+                } else if (devilAtlas != null) {
                     val squashX = simulation.computeSquashScaleX()
                     val squashY = simulation.computeSquashScaleY()
                     val groundRowY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
@@ -3596,6 +3872,38 @@ private fun WorldPlatformerViewport(
                     )
                 }
 
+                // Hell Battleground: segel timeout kematian 180s, seluruh musuh/boss/PVFX, & aura healing Yggdrasil!
+                HellBattlegroundRenderer.drawHellDeathBarrier(
+                    drawScope = this,
+                    controller = simulation.hellBattleController,
+                    world = worldLayout,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
+                )
+                HellBattlegroundRenderer.drawHellEnemiesAndVfx(
+                    drawScope = this,
+                    controller = simulation.hellBattleController,
+                    hellActors = spriteBundle.hellActors,
+                    pvfx = spriteBundle.pvfx,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
+                HellBattlegroundRenderer.drawYggdrasilHealingAura(
+                    drawScope = this,
+                    controller = simulation.hellBattleController,
+                    playerX = simulation.playerPose.x,
+                    playerY = simulation.playerPose.y,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs
+                )
+
                 // Gambar senar pancing, pelampung, ikan hidup makan umpan/melawan, tanda `!`, atau ikan melompat.
                 if (simulation.fishingController.isActive) {
                     CharacterRenderer.drawFishingLineAndBobber(
@@ -3668,6 +3976,7 @@ private fun WorldPlatformerViewport(
                     aspidocheloneAtlas = spriteBundle?.aspidocheloneBoss,
                     aspidocheloneIntroAtlas = spriteBundle?.aspidocheloneIntro,
                     bossVfx = spriteBundle?.bossVfx,
+                    pvfx = spriteBundle?.pvfx,
                     elapsedMs = simulation.elapsedMs,
                     reduceFlashing = uiState.reduceFlashing
                 )
@@ -3703,7 +4012,22 @@ private fun WorldPlatformerViewport(
                     worldScale = worldScale,
                     elapsedMs = simulation.elapsedMs,
                     reduceFlashing = uiState.reduceFlashing,
-                    bossVfx = spriteBundle?.bossVfx
+                    bossVfx = spriteBundle?.bossVfx,
+                    pvfx = spriteBundle?.pvfx
+                )
+            }
+            // PVFX dinamis Jörmungandr (SAGA) mengikuti posisi renang, selam, surge, & lompat breaching!
+            if (simulation.fishingController.isActive) {
+                KrakenBossRenderer.drawJormungandrDynamicVfx(
+                    drawScope = this,
+                    pvfx = spriteBundle?.pvfx,
+                    fishing = simulation.fishingController,
+                    world = worldLayout,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
                 )
             }
             if (!isWinterNow && uiState.effectiveHdShaderLevel.isUltraOrHigher) {
@@ -4400,3 +4724,9 @@ private fun WorldZoomResetPill(
 }
 
 internal const val DEFAULT_WORLD_HEADER_HIDDEN = true
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}

@@ -1,0 +1,200 @@
+package com.roxymayford.roxterm.ui.world
+
+import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundController
+import com.roxymayford.roxterm.ui.world.hell.HellDifficulty
+import com.roxymayford.roxterm.ui.world.hell.HellEnemyAiState
+import com.roxymayford.roxterm.ui.world.hell.HellEnemyKind
+import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
+import com.roxymayford.roxterm.ui.world.tile.RealmLayout
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+/**
+ * Pengujian unit JUnit 5 untuk:
+ * 1. Kelengkapan manifest & seluruh aset PVFX Foundry (Jörmungandr, Leviathan, & Hell Battleground) + 5 aktor Hell.
+ * 2. Komposisi musuh (`4–6` Skeleton paling banyak, `1–3` Evil Wizard, tepat `1` Demon Lord Boss) & hadiah Gold `10–400`.
+ * 3. Meta ganda (`HELL_KNIGHT` vs `NIGHTBORNE`), cooldown skill & swap form (`6.0s`), serta AI Boss melompat naik platform.
+ * 4. Timeout kematian `180 detik` + pemulihan otomatis di dekat Pohon Yggdrasil saat keluar Battleground.
+ */
+class HellBattlegroundTest {
+
+    private fun resolveProjectRoot(): File {
+        val cwd = File(System.getProperty("user.dir") ?: ".")
+        return when {
+            File(cwd, "app/src/main/assets/fx/pvfx").isDirectory -> cwd
+            cwd.parentFile != null &&
+                File(cwd.parentFile, "app/src/main/assets/fx/pvfx").isDirectory -> cwd.parentFile
+            else -> cwd
+        }
+    }
+
+    @Test
+    fun `pvfx foundry pack and hell actors manifests exist with all png sheets`() {
+        val root = resolveProjectRoot()
+        val pvfxDir = File(root, "app/src/main/assets/fx/pvfx")
+        val pvfxManifest = File(pvfxDir, "pvfx_pack.json")
+        assertTrue(pvfxManifest.isFile, "pvfx_pack.json must exist")
+        val pvfxJson = Json.parseToJsonElement(pvfxManifest.readText()).jsonObject
+        val effects = pvfxJson["effects"]?.jsonObject ?: error("effects missing")
+        assertEquals(29, effects.size, "Expected 29 PVFX strips (Jormungandr + Leviathan + Hell)")
+        for ((id, elem) in effects) {
+            val obj = elem.jsonObject
+            val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
+            val frames = obj["frameCount"]?.jsonPrimitive?.int ?: 0
+            assertTrue(File(pvfxDir, img).isFile, "Missing PVFX strip for $id: $img")
+            assertTrue(frames >= 8, "PVFX strip $id should have >= 8 frames")
+        }
+
+        val actorsDir = File(root, "app/src/main/assets/hell/actors")
+        val actorsManifest = File(actorsDir, "hell_actors.json")
+        assertTrue(actorsManifest.isFile, "hell_actors.json must exist")
+        val actorsJson = Json.parseToJsonElement(actorsManifest.readText()).jsonObject
+        val actors = actorsJson["actors"]?.jsonObject ?: error("actors missing")
+        for (req in listOf("nightborne", "hell_knight", "skeleton", "evil_wizard", "demon_lord")) {
+            val obj = actors[req]?.jsonObject ?: error("Missing actor $req")
+            val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
+            assertTrue(File(actorsDir, img).isFile, "Missing sheet PNG for $req: $img")
+        }
+    }
+
+    @Test
+    fun `enemy roster counts and gold rewards stay strictly within user specification`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+
+        for (diff in HellDifficulty.entries) {
+            ctrl.setDifficulty(diff, world)
+            ctrl.ensureArenaInitialized(world, forceReset = true)
+            val skels = ctrl.enemies.count { it.kind == HellEnemyKind.SKELETON }
+            val wizards = ctrl.enemies.count { it.kind == HellEnemyKind.EVIL_WIZARD }
+            val bosses = ctrl.enemies.count { it.kind == HellEnemyKind.DEMON_LORD }
+
+            assertTrue(skels > wizards, "Skeletons ($skels) must outnumber Wizards ($wizards) on $diff")
+            assertTrue(wizards in 1..3, "Wizards ($wizards) must be 1..3 on $diff")
+            assertEquals(1, bosses, "Boss count must always be exactly 1 on $diff")
+
+            for (kind in HellEnemyKind.entries) {
+                val gold = ctrl.goldRewardFor(kind, diff)
+                assertTrue(gold in 10..400, "Gold reward for $kind on $diff ($gold) must be within 10..400")
+            }
+        }
+    }
+
+    @Test
+    fun `dual hero meta forms and skill plus morph cooldowns work cleanly`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        val hellX = world.zoneBounds.hellEndWorldX - 180f
+        val floorY = world.spawnY
+
+        assertTrue(ctrl.tryEnterBattleMode(hellX, floorY, world))
+        assertTrue(ctrl.isBattleModeActive)
+        assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
+        assertTrue(HellHeroForm.HELL_KNIGHT.maxHp > HellHeroForm.NIGHTBORNE.maxHp)
+        assertTrue(HellHeroForm.NIGHTBORNE.moveSpeedMult > HellHeroForm.HELL_KNIGHT.moveSpeedMult)
+        assertTrue(HellHeroForm.NIGHTBORNE.critChance > HellHeroForm.HELL_KNIGHT.critChance)
+
+        // Swap form -> NIGHTBORNE memicu cooldown 6 detik dan menolak spam swap langsung!
+        assertTrue(ctrl.requestSwapForm(hellX, floorY))
+        assertEquals(HellHeroForm.NIGHTBORNE, ctrl.activeForm)
+        assertTrue(ctrl.morphCdSec >= 5.9f)
+        assertFalse(ctrl.requestSwapForm(hellX, floorY), "Swap form must respect 6.0s cooldown")
+
+        // Dash NightBorne memberi Guaranteed Crit & cooldown 2.0s
+        ctrl.triggerDash(hellX, floorY, facingRight = true)
+        assertTrue(ctrl.heroGuaranteedCrit)
+        assertTrue(ctrl.dashCdSec >= 1.9f)
+
+        // Skill VOID mengurangi 30 SP dan memicu cooldown 5.0s
+        val spBefore = ctrl.heroSp
+        ctrl.triggerSkill(hellX, floorY, facingRight = true)
+        assertEquals(spBefore - 30f, ctrl.heroSp, 0.5f)
+        assertTrue(ctrl.skillCdSec >= 4.9f)
+    }
+
+    @Test
+    fun `hero death triggers 180s hell timeout and yggdrasil heals outside battleground`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        val hellX = world.zoneBounds.hellEndWorldX - 180f
+        val floorY = world.spawnY
+
+        assertTrue(ctrl.tryEnterBattleMode(hellX, floorY, world))
+        ctrl.applyDirectHeroDamageForTest(10_000f)
+
+        val deathEvents = ctrl.step(
+            dtSec = 0.016f,
+            world = world,
+            playerX = hellX,
+            playerY = floorY,
+            playerVx = 0f,
+            playerVy = 0f,
+            playerGrounded = true,
+            isNearYggdrasil = false
+        )
+        assertTrue(deathEvents.heroDiedNow, "Hero death must emit heroDiedNow")
+        assertFalse(ctrl.isBattleModeActive, "Battle mode must auto-exit on hero death")
+        assertEquals(180f, ctrl.deathTimeoutRemainingSec, 0.5f, "Death timeout must be 180 seconds")
+        assertFalse(ctrl.tryEnterBattleMode(hellX, floorY, world), "Re-entry into Hell must be blocked during 180s timeout")
+
+        // Hero bangun di Bumi dalam kondisi terluka (< maxHp), lalu berdiri dekat Pohon Yggdrasil untuk Heal!
+        assertTrue(ctrl.heroHp < ctrl.activeForm.maxHp)
+        var healedFull = false
+        repeat(400) {
+            val ev = ctrl.step(
+                dtSec = 0.05f,
+                world = world,
+                playerX = world.yggdrasilX,
+                playerY = world.yggdrasilY,
+                playerVx = 0f,
+                playerVy = 0f,
+                playerGrounded = true,
+                isNearYggdrasil = true
+            )
+            if (ev.yggdrasilHealedFullNow) healedFull = true
+        }
+        assertTrue(healedFull, "Standing near Yggdrasil outside Battleground must heal hero to 100%")
+        assertEquals(ctrl.activeForm.maxHp, ctrl.heroHp, 0.5f)
+        assertNotEquals(180f, ctrl.deathTimeoutRemainingSec, "Death timeout must count down over time")
+    }
+
+    @Test
+    fun `demon lord boss leaps onto elevated platform when player camps above`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        val boss = run {
+            ctrl.ensureArenaInitialized(world, forceReset = true)
+            ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        }
+        assertTrue(ctrl.tryEnterBattleMode(boss.x, boss.y, world))
+        boss.leapCooldownSec = 0f
+        val highPlat = ctrl.platforms.first()
+        boss.x = highPlat.centerX + 40f
+
+        var sawJumpOrTelegraph = false
+        repeat(60) {
+            ctrl.step(
+                dtSec = 0.05f,
+                world = world,
+                playerX = highPlat.centerX,
+                playerY = highPlat.surfaceY,
+                playerVx = 0f,
+                playerVy = 0f,
+                playerGrounded = true,
+                isNearYggdrasil = false
+            )
+            if (boss.aiState == HellEnemyAiState.JUMPING) {
+                sawJumpOrTelegraph = true
+            }
+        }
+        assertTrue(sawJumpOrTelegraph, "Demon Lord boss must leap up onto elevated platforms to pursue camping players")
+    }
+}

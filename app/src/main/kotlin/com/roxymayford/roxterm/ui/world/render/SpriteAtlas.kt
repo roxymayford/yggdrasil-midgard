@@ -167,6 +167,42 @@ data class LoadedBossVfxBundle(
 }
 
 /**
+ * Definisi satu klip animasi pada sprite sheet multi-baris Hell Battleground (`assets/hell/actors/`).
+ */
+@Immutable
+data class LoadedHellActorClip(
+    val row: Int,
+    val frameCount: Int,
+    val fps: Float,
+    val loop: Boolean
+)
+
+/**
+ * Sprite sheet multi-baris satu aktor Hell Battleground (NightBorne, Hell Knight, Skeleton, Evil Wizard, Demon Lord).
+ */
+@Immutable
+data class LoadedHellActorSheet(
+    val id: String,
+    val sheet: ImageBitmap,
+    val frameWidth: Int,
+    val frameHeight: Int,
+    val footY: Int,
+    val clips: Map<String, LoadedHellActorClip>
+) {
+    operator fun get(clipName: String): LoadedHellActorClip? = clips[clipName]
+}
+
+/**
+ * Bundel seluruh aktor Hell Battleground yang dimuat sekali pada `Dispatchers.IO`.
+ */
+@Immutable
+data class LoadedHellActorsBundle(
+    val actors: Map<String, LoadedHellActorSheet>
+) {
+    operator fun get(id: String): LoadedHellActorSheet? = actors[id]
+}
+
+/**
  * Kumpulan lengkap aset sprite dunia *Seven Sins Realm* (karakter, tileset, UI, FX, dan parallax).
  */
 @Immutable
@@ -199,6 +235,8 @@ data class WorldSpriteBundle(
     val leviathanIntro: LoadedCharacterAtlas? = null,
     val aspidocheloneIntro: LoadedCharacterAtlas? = null,
     val bossVfx: LoadedBossVfxBundle? = null,
+    val pvfx: LoadedBossVfxBundle? = null,
+    val hellActors: LoadedHellActorsBundle? = null,
     val inventoryItems: LoadedInventoryItemsAtlas? = null,
     val animatedFish: Map<String, LoadedCharacterAtlas> = emptyMap(),
     val chibiPetIcons: Map<FishSpecies, ImageBitmap> = emptyMap()
@@ -377,15 +415,21 @@ class SpriteAtlasLoader(
             hydraIntro = loadPropAtlasInternal(appContext, "hydra_intro"),
             leviathanIntro = loadPropAtlasInternal(appContext, "leviathan_intro"),
             aspidocheloneIntro = loadPropAtlasInternal(appContext, "aspidochelone_intro"),
-            bossVfx = loadBossVfxInternal(appContext),
+            bossVfx = loadVfxBundleInternal(appContext, "fx/boss_vfx", "boss_vfx.json"),
+            pvfx = loadVfxBundleInternal(appContext, "fx/pvfx", "pvfx_pack.json"),
+            hellActors = loadHellActorsInternal(appContext),
             inventoryItems = loadInventoryItemsInternal(appContext),
             animatedFish = animatedFishMap,
             chibiPetIcons = chibiPetIconsMap
         )
     }
 
-    private fun loadBossVfxInternal(context: Context): LoadedBossVfxBundle? {
-        val jsonPath = "fx/boss_vfx/boss_vfx.json"
+    private fun loadVfxBundleInternal(
+        context: Context,
+        dirPath: String,
+        manifestFile: String
+    ): LoadedBossVfxBundle? {
+        val jsonPath = "$dirPath/$manifestFile"
         if (!assetExists(context, jsonPath)) return null
         return try {
             val rawJson = context.assets.open(jsonPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -399,7 +443,7 @@ class SpriteAtlasLoader(
                 val obj = effectsObj.optJSONObject(id) ?: continue
                 val imgName = obj.optString("image", "")
                 if (imgName.isBlank()) continue
-                val bmp = decodeBitmapOrNull(context, "fx/boss_vfx/$imgName", options)?.asImageBitmap()
+                val bmp = decodeBitmapOrNull(context, "$dirPath/$imgName", options)?.asImageBitmap()
                     ?: continue
                 val fw = obj.optInt("frameWidth", 64).coerceAtLeast(1)
                 val fh = obj.optInt("frameHeight", 64).coerceAtLeast(1)
@@ -414,6 +458,59 @@ class SpriteAtlasLoader(
                 )
             }
             if (strips.isEmpty()) null else LoadedBossVfxBundle(strips = strips)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (ex: Exception) {
+            SafeLogger.w(TAG, "Gagal memuat $jsonPath: ${ex.message}")
+            null
+        }
+    }
+
+    private fun loadHellActorsInternal(context: Context): LoadedHellActorsBundle? {
+        val jsonPath = "hell/actors/hell_actors.json"
+        if (!assetExists(context, jsonPath)) return null
+        return try {
+            val rawJson = context.assets.open(jsonPath).bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val root = JSONObject(rawJson)
+            val actorsObj = root.optJSONObject("actors") ?: return null
+            val options = BitmapFactory.Options().apply { inScaled = false }
+            val map = LinkedHashMap<String, LoadedHellActorSheet>()
+            val keys = actorsObj.keys()
+            while (keys.hasNext()) {
+                val actorId = keys.next()
+                val obj = actorsObj.optJSONObject(actorId) ?: continue
+                val imgName = obj.optString("image", "")
+                if (imgName.isBlank()) continue
+                val bmp = decodeBitmapOrNull(context, "hell/actors/$imgName", options)?.asImageBitmap()
+                    ?: continue
+                val fw = obj.optInt("frameWidth", 80).coerceAtLeast(1)
+                val fh = obj.optInt("frameHeight", 80).coerceAtLeast(1)
+                val footY = obj.optInt("footY", fh).coerceIn(1, fh)
+                val animsObj = obj.optJSONObject("animations") ?: continue
+                val clips = LinkedHashMap<String, LoadedHellActorClip>()
+                val animKeys = animsObj.keys()
+                while (animKeys.hasNext()) {
+                    val clipName = animKeys.next()
+                    val cObj = animsObj.optJSONObject(clipName) ?: continue
+                    clips[clipName] = LoadedHellActorClip(
+                        row = cObj.optInt("row", 0).coerceAtLeast(0),
+                        frameCount = cObj.optInt("frameCount", 1).coerceAtLeast(1),
+                        fps = cObj.optDouble("fps", 10.0).toFloat().coerceAtLeast(1f),
+                        loop = cObj.optBoolean("loop", true)
+                    )
+                }
+                if (clips.isNotEmpty()) {
+                    map[actorId] = LoadedHellActorSheet(
+                        id = actorId,
+                        sheet = bmp,
+                        frameWidth = fw,
+                        frameHeight = fh,
+                        footY = footY,
+                        clips = clips
+                    )
+                }
+            }
+            if (map.isEmpty()) null else LoadedHellActorsBundle(actors = map)
         } catch (ce: CancellationException) {
             throw ce
         } catch (ex: Exception) {

@@ -118,6 +118,7 @@ object KrakenBossRenderer {
         aspidocheloneAtlas: LoadedCharacterAtlas? = null,
         aspidocheloneIntroAtlas: LoadedCharacterAtlas? = null,
         bossVfx: LoadedBossVfxBundle? = null,
+        pvfx: LoadedBossVfxBundle? = null,
         elapsedMs: Long = 0L,
         reduceFlashing: Boolean = false
     ) {
@@ -177,10 +178,11 @@ object KrakenBossRenderer {
         }
 
         // Lapisan VFX belakang khusus tiap Boss MITOS & SAGA (muncul setelah 16-frame intro selesai!)
-        if (bossVfx != null && emergence > 0.20f && shouldRenderBossVfx(fishing)) {
+        if ((bossVfx != null || pvfx != null) && emergence > 0.20f && shouldRenderBossVfx(fishing)) {
             drawBossBackVfx(
                 drawScope = drawScope,
                 bossVfx = bossVfx,
+                pvfx = pvfx,
                 bossSpecies = bossSpecies,
                 fishing = fishing,
                 lakeCenterX = lakeCenterX,
@@ -250,7 +252,8 @@ object KrakenBossRenderer {
         worldScale: Float,
         elapsedMs: Long,
         reduceFlashing: Boolean,
-        bossVfx: LoadedBossVfxBundle? = null
+        bossVfx: LoadedBossVfxBundle? = null,
+        pvfx: LoadedBossVfxBundle? = null
     ) {
         val emergence = fishing.krakenEmergence
         if (emergence <= 0.10f) return
@@ -488,10 +491,11 @@ object KrakenBossRenderer {
         }
 
         // 7. Lapisan VFX depan animasi pixel-art (muncul setelah 16-frame intro selesai!)
-        if (bossVfx != null && emergence > 0.22f && shouldRenderBossVfx(fishing)) {
+        if ((bossVfx != null || pvfx != null) && emergence > 0.22f && shouldRenderBossVfx(fishing)) {
             drawBossFrontVfx(
                 drawScope = drawScope,
                 bossVfx = bossVfx,
+                pvfx = pvfx,
                 bossSpecies = bossSpecies,
                 fishing = fishing,
                 lakeCenterX = (leftBank + rightBank) * 0.5f,
@@ -505,6 +509,63 @@ object KrakenBossRenderer {
                 elapsedMs = elapsedMs,
                 reduceFlashing = reduceFlashing
             )
+        }
+    }
+
+    /**
+     * Merender efek PVFX dinamis khusus **Jörmungandr (SAGA)** yang mengikuti koordinat renang,
+     * selam, surge menjauh, dan lompatan *breaching* (`fishing.liveFishX / liveFishY`) secara real-time!
+     */
+    fun drawJormungandrDynamicVfx(
+        drawScope: DrawScope,
+        pvfx: LoadedBossVfxBundle?,
+        fishing: FishingController,
+        world: RealmWorld,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        reduceFlashing: Boolean
+    ) {
+        if (pvfx == null) return
+        val activeSpecies = fishing.liveFishSpecies ?: fishing.reelingFish
+        if (activeSpecies != FishSpecies.JORMUNGANDR) return
+        val visible = fishing.isLiveFishVisibleInWater || fishing.phase == FishingPhase.REELING
+        if (!visible) return
+
+        val jx = fishing.liveFishX
+        val surfaceY = world.lakeSurfaceWorldY
+        val isSurging = fishing.isFishSurging || fishing.phase == FishingPhase.REELING
+        val alphaBase = if (reduceFlashing) 0.70f else 0.94f
+        val facingSign = if (fishing.liveFishFacingRight) 1f else -1f
+
+        drawVfxStripCentered(
+            drawScope, pvfx["jorm_storm_field"], jx, surfaceY - 4f,
+            worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.35f, 0, alphaBase * 0.92f, reduceFlashing
+        )
+        drawVfxStripCentered(
+            drawScope, pvfx["jorm_water_geyser"], jx - facingSign * 44f, surfaceY - 26f,
+            worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.15f, 4, alphaBase * 0.88f, reduceFlashing
+        )
+        drawVfxStripCentered(
+            drawScope, pvfx["jorm_tidal_wave"], jx, surfaceY + 4f,
+            worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 0, alphaBase * 0.88f, reduceFlashing
+        )
+        if (fishing.phase == FishingPhase.FIGHTING || fishing.phase == FishingPhase.REELING) {
+            drawVfxStripCentered(
+                drawScope, pvfx["jorm_lightning_strike"], jx + facingSign * 42f, surfaceY - 48f,
+                worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                effectScale = if (isSurging) 1.40f else 1.12f,
+                frameOffset = 2,
+                alpha = alphaBase,
+                reduceFlashing = reduceFlashing
+            )
+            if (isSurging) {
+                drawVfxStripCentered(
+                    drawScope, pvfx["jorm_toxic_explosion"], jx + facingSign * 56f, surfaceY + 2f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.15f, 5, alphaBase * 0.90f, reduceFlashing
+                )
+            }
         }
     }
 
@@ -544,7 +605,8 @@ object KrakenBossRenderer {
 
     private fun drawBossBackVfx(
         drawScope: DrawScope,
-        bossVfx: LoadedBossVfxBundle,
+        bossVfx: LoadedBossVfxBundle?,
+        pvfx: LoadedBossVfxBundle?,
         bossSpecies: FishSpecies,
         fishing: FishingController,
         lakeCenterX: Float,
@@ -565,7 +627,7 @@ object KrakenBossRenderer {
         if (isVictory) {
             drawVfxStripCentered(
                 drawScope = drawScope,
-                strip = bossVfx["boss_catch_burst"],
+                strip = bossVfx?.get("boss_catch_burst"),
                 worldCenterX = lakeCenterX,
                 worldCenterY = surfaceY - 76f,
                 worldScale = worldScale,
@@ -581,18 +643,18 @@ object KrakenBossRenderer {
         when (bossSpecies) {
             FishSpecies.ASPIDOCHELONE -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["aspid_geyser"], lakeCenterX - flank, surfaceY - 46f,
+                    drawScope, bossVfx?.get("aspid_geyser"), lakeCenterX - flank, surfaceY - 46f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.05f, 0, alphaBase, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["aspid_geyser"], lakeCenterX + flank, surfaceY - 46f,
+                    drawScope, bossVfx?.get("aspid_geyser"), lakeCenterX + flank, surfaceY - 46f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.05f, 5, alphaBase, reduceFlashing
                 )
             }
             FishSpecies.UMIBOZU -> {
                 if (isSurging || fishing.phase == FishingPhase.FIGHTING) {
                     drawVfxStripCentered(
-                        drawScope, bossVfx["umibozu_death_kanji"], lakeCenterX, surfaceY - 122f,
+                        drawScope, bossVfx?.get("umibozu_death_kanji"), lakeCenterX, surfaceY - 122f,
                         worldScale, cameraOriginX, cameraOriginY, elapsedMs,
                         effectScale = if (fishing.isFishSurging) 1.75f else 1.45f,
                         alpha = if (fishing.isFishSurging) alphaBase else alphaBase * 0.65f,
@@ -600,33 +662,37 @@ object KrakenBossRenderer {
                     )
                 }
                 drawVfxStripCentered(
-                    drawScope, bossVfx["umibozu_lightning"], lakeCenterX - flank, surfaceY - 74f,
+                    drawScope, bossVfx?.get("umibozu_lightning"), lakeCenterX - flank, surfaceY - 74f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 0, alphaBase, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["umibozu_lightning"], lakeCenterX + flank, surfaceY - 74f,
+                    drawScope, bossVfx?.get("umibozu_lightning"), lakeCenterX + flank, surfaceY - 74f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 3, alphaBase, reduceFlashing
                 )
             }
             FishSpecies.HYDRA -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["hydra_ring"], lakeCenterX, surfaceY - 56f,
+                    drawScope, bossVfx?.get("hydra_ring"), lakeCenterX, surfaceY - 56f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.35f, 0, alphaBase * 0.88f, reduceFlashing
                 )
             }
             FishSpecies.LEVIATHAN -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["leviathan_steam"], lakeCenterX - flank, surfaceY - 34f,
-                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.15f, 0, alphaBase * 0.85f, reduceFlashing
+                    drawScope, pvfx?.get("levi_lava_geyser"), lakeCenterX - flank * 1.08f, surfaceY - 26f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.35f, 2, alphaBase, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["leviathan_steam"], lakeCenterX + flank, surfaceY - 34f,
-                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.15f, 7, alphaBase * 0.85f, reduceFlashing
+                    drawScope, pvfx?.get("levi_fire_pillar"), lakeCenterX + flank * 1.12f, surfaceY - 46f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.35f, 6, alphaBase, reduceFlashing
+                )
+                drawVfxStripCentered(
+                    drawScope, bossVfx?.get("leviathan_steam"), lakeCenterX - flank, surfaceY - 34f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.05f, 0, alphaBase * 0.72f, reduceFlashing
                 )
             }
             FishSpecies.KRAKEN -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["kraken_orb"], lakeCenterX, surfaceY - 58f,
+                    drawScope, bossVfx?.get("kraken_orb"), lakeCenterX, surfaceY - 58f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.35f, 0, alphaBase * 0.88f, reduceFlashing
                 )
             }
@@ -636,7 +702,8 @@ object KrakenBossRenderer {
 
     private fun drawBossFrontVfx(
         drawScope: DrawScope,
-        bossVfx: LoadedBossVfxBundle,
+        bossVfx: LoadedBossVfxBundle?,
+        pvfx: LoadedBossVfxBundle?,
         bossSpecies: FishSpecies,
         fishing: FishingController,
         lakeCenterX: Float,
@@ -658,23 +725,23 @@ object KrakenBossRenderer {
         when (bossSpecies) {
             FishSpecies.ASPIDOCHELONE -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["aspid_sparkle"], lakeCenterX - flank * 0.6f, surfaceY - 82f,
+                    drawScope, bossVfx?.get("aspid_sparkle"), lakeCenterX - flank * 0.6f, surfaceY - 82f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.15f, 2, alphaBase, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["aspid_sparkle"], lakeCenterX + flank * 0.65f, surfaceY - 76f,
+                    drawScope, bossVfx?.get("aspid_sparkle"), lakeCenterX + flank * 0.65f, surfaceY - 76f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.05f, 8, alphaBase, reduceFlashing
                 )
                 if (isSurging) {
                     drawVfxStripCentered(
-                        drawScope, bossVfx["boss_water_impact"], lakeCenterX, surfaceY - 6f,
+                        drawScope, bossVfx?.get("boss_water_impact"), lakeCenterX, surfaceY - 6f,
                         worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 0, alphaBase, reduceFlashing
                     )
                 }
             }
             FishSpecies.UMIBOZU -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["umibozu_vortex"], lakeCenterX, surfaceY - 22f,
+                    drawScope, bossVfx?.get("umibozu_vortex"), lakeCenterX, surfaceY - 22f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs,
                     effectScale = if (isSurging) 1.35f else 1.10f,
                     alpha = alphaBase * 0.90f,
@@ -683,48 +750,56 @@ object KrakenBossRenderer {
             }
             FishSpecies.HYDRA -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["hydra_poison"], lakeCenterX - flank, surfaceY - 26f,
+                    drawScope, bossVfx?.get("hydra_poison"), lakeCenterX - flank, surfaceY - 26f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.0f, 0, alphaBase * 0.90f, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["hydra_poison"], lakeCenterX + flank, surfaceY - 26f,
+                    drawScope, bossVfx?.get("hydra_poison"), lakeCenterX + flank, surfaceY - 26f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.0f, 8, alphaBase * 0.90f, reduceFlashing
                 )
                 if (isSurging) {
                     drawVfxStripCentered(
-                        drawScope, bossVfx["hydra_splatter"], lakeCenterX, surfaceY - 30f,
+                        drawScope, bossVfx?.get("hydra_splatter"), lakeCenterX, surfaceY - 30f,
                         worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 2, alphaBase, reduceFlashing
                     )
                 }
             }
             FishSpecies.LEVIATHAN -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["leviathan_fire"], lakeCenterX - flank, surfaceY - 42f,
-                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 0.95f, 0, alphaBase, reduceFlashing
+                    drawScope, pvfx?.get("levi_fire_nova"), lakeCenterX + 8f, surfaceY + 2f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.75f, 0, alphaBase * 0.94f, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["leviathan_fire"], lakeCenterX + flank, surfaceY - 42f,
-                    worldScale, cameraOriginX, cameraOriginY, elapsedMs, 0.95f, 2, alphaBase, reduceFlashing
+                    drawScope, pvfx?.get("levi_fire_breath"), lakeCenterX + 86f, surfaceY - 78f,
+                    worldScale, cameraOriginX, cameraOriginY, elapsedMs,
+                    effectScale = if (isSurging) 1.45f else 1.20f,
+                    frameOffset = 0,
+                    alpha = alphaBase,
+                    reduceFlashing = reduceFlashing
                 )
                 if (isSurging) {
                     drawVfxStripCentered(
-                        drawScope, bossVfx["leviathan_explosion"], lakeCenterX, surfaceY - 32f,
-                        worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.20f, 0, alphaBase, reduceFlashing
+                        drawScope, pvfx?.get("levi_lava_burst"), lakeCenterX - flank * 0.55f, surfaceY - 12f,
+                        worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.30f, 3, alphaBase, reduceFlashing
+                    )
+                    drawVfxStripCentered(
+                        drawScope, bossVfx?.get("leviathan_explosion"), lakeCenterX, surfaceY - 32f,
+                        worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.15f, 0, alphaBase * 0.85f, reduceFlashing
                     )
                 }
             }
             FishSpecies.KRAKEN -> {
                 drawVfxStripCentered(
-                    drawScope, bossVfx["kraken_lightning"], lakeCenterX - flank, surfaceY - 28f,
+                    drawScope, bossVfx?.get("kraken_lightning"), lakeCenterX - flank, surfaceY - 28f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 0, alphaBase, reduceFlashing
                 )
                 drawVfxStripCentered(
-                    drawScope, bossVfx["kraken_lightning"], lakeCenterX + flank, surfaceY - 28f,
+                    drawScope, bossVfx?.get("kraken_lightning"), lakeCenterX + flank, surfaceY - 28f,
                     worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.25f, 4, alphaBase, reduceFlashing
                 )
                 if (isSurging) {
                     drawVfxStripCentered(
-                        drawScope, bossVfx["boss_water_impact"], lakeCenterX, surfaceY - 4f,
+                        drawScope, bossVfx?.get("boss_water_impact"), lakeCenterX, surfaceY - 4f,
                         worldScale, cameraOriginX, cameraOriginY, elapsedMs, 1.20f, 3, alphaBase, reduceFlashing
                     )
                 }
@@ -979,7 +1054,8 @@ object KrakenBossRenderer {
         worldScale: Float,
         elapsedMs: Long,
         reduceFlashing: Boolean,
-        bossVfx: LoadedBossVfxBundle? = null
+        bossVfx: LoadedBossVfxBundle? = null,
+        pvfx: LoadedBossVfxBundle? = null
     ) {
         if (fishing.phase != FishingPhase.FIGHTING) return
 

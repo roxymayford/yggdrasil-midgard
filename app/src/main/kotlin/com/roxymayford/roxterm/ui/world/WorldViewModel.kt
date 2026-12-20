@@ -1582,6 +1582,41 @@ class WorldViewModel(
         persistInventoryState()
     }
 
+    /** Dipanggil saat pemain mengalahkan musuh/boss di Hell Battleground untuk menambahkan hadiah Gold (10–400). */
+    fun onHellBattleCoinsEarned(
+        gold: Int,
+        enemyLabel: String? = null
+    ) {
+        if (gold <= 0) return
+        val next = _uiState.value.inventoryState.addCoins(gold)
+        val banner = if (enemyLabel != null && gold >= 180) {
+            "$enemyLabel dikalahkan! +$gold Gold"
+        } else {
+            _uiState.value.bannerMessage
+        }
+        _uiState.update { state ->
+            state.copy(
+                inventoryState = next,
+                bannerMessage = banner,
+                isBannerError = if (enemyLabel != null && gold >= 180) false else state.isBannerError
+            )
+        }
+        _feedbackCues.tryEmit(
+            if (gold >= 180) WorldFeedbackCue.AGENT_TASK_DONE else WorldFeedbackCue.QUICK_REPLY_SENT
+        )
+        persistInventoryState()
+    }
+
+    /** Menampilkan pemberitahuan singkat dari simulasi Hell Battleground (timeout kematian 180s / heal Yggdrasil). */
+    fun onHellBattleNotice(message: String, isError: Boolean = false) {
+        _uiState.update { state ->
+            state.copy(
+                bannerMessage = message,
+                isBannerError = isError
+            )
+        }
+    }
+
     /** Dipanggil dari loop simulasi saat ikan berhasil dipancing hingga masuk ke tangan Devil (tanpa banner OK). */
     @Suppress("UNUSED_PARAMETER")
     fun onFishCaught(

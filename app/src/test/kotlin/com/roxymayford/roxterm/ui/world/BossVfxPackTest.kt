@@ -57,7 +57,7 @@ class BossVfxPackTest {
 
     @Test
     fun `boss vfx waits until 16-frame intro finishes or fight starts`() {
-        val world = RealmLayout.build(emptyList())
+        val world = RealmLayout.build()
         val fc = FishingController(initialSeed = 42)
         val castX = world.lakeRightWorldX + 12f
         val castY = world.lakeSurfaceWorldY

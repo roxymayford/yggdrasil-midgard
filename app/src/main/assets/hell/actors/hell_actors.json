@@ -1,0 +1,243 @@
+{
+  "schemaVersion": 1,
+  "actors": {
+    "nightborne": {
+      "image": "nightborne.png",
+      "frameWidth": 80,
+      "frameHeight": 80,
+      "footY": 64,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 9,
+          "fps": 10.0,
+          "loop": true
+        },
+        "run": {
+          "row": 1,
+          "frameCount": 6,
+          "fps": 12.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 2,
+          "frameCount": 12,
+          "fps": 18.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 3,
+          "frameCount": 5,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 4,
+          "frameCount": 23,
+          "fps": 14.0,
+          "loop": false
+        }
+      }
+    },
+    "hell_knight": {
+      "image": "hell_knight.png",
+      "frameWidth": 120,
+      "frameHeight": 80,
+      "footY": 80,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 10,
+          "fps": 10.0,
+          "loop": true
+        },
+        "run": {
+          "row": 1,
+          "frameCount": 10,
+          "fps": 13.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 2,
+          "frameCount": 3,
+          "fps": 10.0,
+          "loop": false
+        },
+        "fall": {
+          "row": 3,
+          "frameCount": 3,
+          "fps": 10.0,
+          "loop": true
+        },
+        "dash": {
+          "row": 4,
+          "frameCount": 2,
+          "fps": 12.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 5,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "combo": {
+          "row": 6,
+          "frameCount": 10,
+          "fps": 15.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 7,
+          "frameCount": 1,
+          "fps": 8.0,
+          "loop": false
+        },
+        "death": {
+          "row": 8,
+          "frameCount": 10,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "skeleton": {
+      "image": "skeleton.png",
+      "frameWidth": 44,
+      "frameHeight": 38,
+      "footY": 37,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 11,
+          "fps": 10.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 1,
+          "frameCount": 13,
+          "fps": 12.0,
+          "loop": true
+        },
+        "react": {
+          "row": 2,
+          "frameCount": 4,
+          "fps": 10.0,
+          "loop": false
+        },
+        "attack": {
+          "row": 3,
+          "frameCount": 18,
+          "fps": 15.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 4,
+          "frameCount": 8,
+          "fps": 14.0,
+          "loop": false
+        },
+        "death": {
+          "row": 5,
+          "frameCount": 15,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "evil_wizard": {
+      "image": "evil_wizard.png",
+      "frameWidth": 200,
+      "frameHeight": 168,
+      "footY": 158,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 8,
+          "fps": 10.0,
+          "loop": true
+        },
+        "run": {
+          "row": 1,
+          "frameCount": 8,
+          "fps": 12.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 2,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": false
+        },
+        "fall": {
+          "row": 3,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": true
+        },
+        "attack1": {
+          "row": 4,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 5,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 6,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 7,
+          "frameCount": 7,
+          "fps": 10.0,
+          "loop": false
+        }
+      }
+    },
+    "demon_lord": {
+      "image": "demon_lord.png",
+      "frameWidth": 288,
+      "frameHeight": 160,
+      "footY": 160,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 6,
+          "fps": 9.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 1,
+          "frameCount": 12,
+          "fps": 11.0,
+          "loop": true
+        },
+        "cleave": {
+          "row": 2,
+          "frameCount": 15,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 3,
+          "frameCount": 5,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 4,
+          "frameCount": 22,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    }
+  }
+}

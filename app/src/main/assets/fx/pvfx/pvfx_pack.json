@@ -1,0 +1,209 @@
+{
+  "schemaVersion": 1,
+  "attribution": "PVFX Foundry (CC0 1.0 Universal)",
+  "effects": {
+    "jorm_storm_field": {
+      "image": "jorm_storm_field.png",
+      "frameWidth": 124,
+      "frameHeight": 129,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "jorm_lightning_strike": {
+      "image": "jorm_lightning_strike.png",
+      "frameWidth": 96,
+      "frameHeight": 128,
+      "frameCount": 14,
+      "fps": 15.0
+    },
+    "jorm_water_geyser": {
+      "image": "jorm_water_geyser.png",
+      "frameWidth": 48,
+      "frameHeight": 88,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "jorm_tidal_wave": {
+      "image": "jorm_tidal_wave.png",
+      "frameWidth": 96,
+      "frameHeight": 56,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "jorm_toxic_explosion": {
+      "image": "jorm_toxic_explosion.png",
+      "frameWidth": 128,
+      "frameHeight": 96,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "levi_fire_nova": {
+      "image": "levi_fire_nova.png",
+      "frameWidth": 96,
+      "frameHeight": 64,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "levi_lava_geyser": {
+      "image": "levi_lava_geyser.png",
+      "frameWidth": 64,
+      "frameHeight": 96,
+      "frameCount": 14,
+      "fps": 13.0
+    },
+    "levi_fire_pillar": {
+      "image": "levi_fire_pillar.png",
+      "frameWidth": 64,
+      "frameHeight": 112,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "levi_fire_breath": {
+      "image": "levi_fire_breath.png",
+      "frameWidth": 160,
+      "frameHeight": 96,
+      "frameCount": 14,
+      "fps": 15.0
+    },
+    "levi_lava_burst": {
+      "image": "levi_lava_burst.png",
+      "frameWidth": 64,
+      "frameHeight": 72,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "hell_shadow_explosion": {
+      "image": "hell_shadow_explosion.png",
+      "frameWidth": 112,
+      "frameHeight": 112,
+      "frameCount": 14,
+      "fps": 15.0
+    },
+    "hell_void_implosion": {
+      "image": "hell_void_implosion.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 14,
+      "fps": 15.0
+    },
+    "hell_void_rift": {
+      "image": "hell_void_rift.png",
+      "frameWidth": 64,
+      "frameHeight": 94,
+      "frameCount": 14,
+      "fps": 15.0
+    },
+    "hell_shadow_step": {
+      "image": "hell_shadow_step.png",
+      "frameWidth": 96,
+      "frameHeight": 60,
+      "frameCount": 12,
+      "fps": 16.0
+    },
+    "hell_x_slash": {
+      "image": "hell_x_slash.png",
+      "frameWidth": 80,
+      "frameHeight": 80,
+      "frameCount": 11,
+      "fps": 16.0
+    },
+    "hell_fire_dash": {
+      "image": "hell_fire_dash.png",
+      "frameWidth": 128,
+      "frameHeight": 56,
+      "frameCount": 12,
+      "fps": 16.0
+    },
+    "hell_greatsword_sweep": {
+      "image": "hell_greatsword_sweep.png",
+      "frameWidth": 104,
+      "frameHeight": 64,
+      "frameCount": 12,
+      "fps": 16.0
+    },
+    "hell_holy_sword_fall": {
+      "image": "hell_holy_sword_fall.png",
+      "frameWidth": 104,
+      "frameHeight": 112,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "hell_attack_glint": {
+      "image": "hell_attack_glint.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "frameCount": 10,
+      "fps": 16.0
+    },
+    "hell_ground_crack_warn": {
+      "image": "hell_ground_crack_warn.png",
+      "frameWidth": 84,
+      "frameHeight": 56,
+      "frameCount": 12,
+      "fps": 14.0
+    },
+    "hell_boss_roar_wave": {
+      "image": "hell_boss_roar_wave.png",
+      "frameWidth": 128,
+      "frameHeight": 104,
+      "frameCount": 12,
+      "fps": 14.0
+    },
+    "hell_meteor_shadow": {
+      "image": "hell_meteor_shadow.png",
+      "frameWidth": 64,
+      "frameHeight": 44,
+      "frameCount": 12,
+      "fps": 14.0
+    },
+    "hell_bone_spike_erupt": {
+      "image": "hell_bone_spike_erupt.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "hell_shadow_bolt": {
+      "image": "hell_shadow_bolt.png",
+      "frameWidth": 112,
+      "frameHeight": 56,
+      "frameCount": 12,
+      "fps": 15.0
+    },
+    "hell_shadow_spikes": {
+      "image": "hell_shadow_spikes.png",
+      "frameWidth": 136,
+      "frameHeight": 64,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "hell_blink_out": {
+      "image": "hell_blink_out.png",
+      "frameWidth": 64,
+      "frameHeight": 80,
+      "frameCount": 10,
+      "fps": 16.0
+    },
+    "hell_teleport_in": {
+      "image": "hell_teleport_in.png",
+      "frameWidth": 40,
+      "frameHeight": 64,
+      "frameCount": 10,
+      "fps": 16.0
+    },
+    "hell_meteor_strike": {
+      "image": "hell_meteor_strike.png",
+      "frameWidth": 96,
+      "frameHeight": 96,
+      "frameCount": 14,
+      "fps": 14.0
+    },
+    "hell_fire_tornado": {
+      "image": "hell_fire_tornado.png",
+      "frameWidth": 48,
+      "frameHeight": 80,
+      "frameCount": 14,
+      "fps": 14.0
+    }
+  }
+}

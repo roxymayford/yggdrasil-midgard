@@ -1,0 +1,989 @@
+package com.roxymayford.roxterm.ui.world.hell
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
+import com.roxymayford.roxterm.ui.world.render.LoadedHellActorSheet
+import com.roxymayford.roxterm.ui.world.render.LoadedHellActorsBundle
+import kotlin.math.ceil
+
+/**
+ * HUD minimalis ARPG untuk **Hell Battleground** (sesuai referensi desain pengguna):
+ * - **Kiri Atas:** Avatar kotak membulat (portrait NightBorne / Hell Knight) + nama + badge meta + bar HP & SP flat-gradient.
+ * - **Tengah Atas:** Bar HP Boss (atau hitung mundur Respawn Boss) + indikator mode `EASY`/`NORMAL`/`HARD`.
+ * - **Kanan Atas:** Tombol bulat Pause (`||`) untuk mengganti mode `EASY`/`NORMAL`/`HARD` atau keluar ke Bumi.
+ * - **Kiri Bawah:** Grup kapsul tombol `<` dan `>` khusus gerak horizontal.
+ * - **Kanan Bawah:** Tombol besar `ATK`, `JUMP` di sebelah kirinya, serta lengkungan `DASH`, `FLAME`/`VOID`, `ULT`,
+ *   dan tombol swap wujud (`SHADOW`/`KNIGHT`) — semuanya dilengkapi sapuan cooldown radial & detik mundur!
+ */
+@Composable
+fun HellBattlegroundHudOverlay(
+    hud: HellBattleHudSnapshot,
+    hellActors: LoadedHellActorsBundle?,
+    onMoveLeftChanged: (Boolean) -> Unit,
+    onMoveRightChanged: (Boolean) -> Unit,
+    onJumpPressed: () -> Unit,
+    onAttackPressed: () -> Unit,
+    onDashPressed: () -> Unit,
+    onSkillPressed: () -> Unit,
+    onUltPressed: () -> Unit,
+    onSwapFormPressed: () -> Unit,
+    onTogglePause: () -> Unit,
+    onSelectDifficulty: (HellDifficulty) -> Unit,
+    onExitHellToEarth: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val form = hud.activeForm
+    val accent = Color(form.accentColorArgb)
+    val otherForm = form.other()
+    val otherAccent = Color(otherForm.accentColorArgb)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        // ── 1. KIRI ATAS: Portrait Medallion + Nama + Pill Meta + Bar HP & SP ──
+        Row(
+            modifier = Modifier.align(Alignment.TopStart),
+            verticalAlignment = Alignment.Top
+        ) {
+            HeroPortraitBox(
+                sheet = hellActors?.get(form.actorId),
+                form = form,
+                accent = accent
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = form.displayName,
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color(0xFFFFF8EE)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color(0xCC180E26))
+                            .border(1.5.dp, accent, RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = form.metaTag,
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = accent
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(5.dp))
+                FlatGradientBar(
+                    ratio = (hud.heroHp.toFloat() / hud.heroMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    leftColor = Color(0xFFD82A3E),
+                    rightColor = Color(0xFFF65C6E),
+                    bgColor = Color(0xFF38101A),
+                    label = "HP ${hud.heroHp} / ${hud.heroMaxHp}",
+                    width = 180.dp,
+                    height = 17.dp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                FlatGradientBar(
+                    ratio = (hud.heroSp.toFloat() / hud.heroMaxSp.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    leftColor = Color(0xFF3A86E8),
+                    rightColor = Color(0xFF6CC2FF),
+                    bgColor = Color(0xFF121E36),
+                    label = "SP ${hud.heroSp}",
+                    width = 180.dp,
+                    height = 13.dp
+                )
+            }
+        }
+
+        // ── 2. TENGAH ATAS: Boss HP Bar / Boss Respawn Timer + Mode Badge ──
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .width(268.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val title = if (hud.bossAlive) {
+                    if (hud.bossPhaseTwo) "${hud.bossName} · PHASE II" else hud.bossName
+                } else {
+                    "BOSS RESPAWN: ${formatMmSs(hud.bossRespawnRemainingSec)}"
+                }
+                Text(
+                    text = title,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = if (hud.bossAlive) Color(0xFFFFCC74) else Color(0xFF9AE6B4)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = hud.difficulty.label,
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 10.sp,
+                        color = Color(hud.difficulty.accentColorArgb),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xBB160E24))
+                            .border(1.dp, Color(hud.difficulty.accentColorArgb), RoundedCornerShape(4.dp))
+                            .clickable(onClick = onTogglePause)
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                    if (hud.bossAlive) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "${(hud.bossHpFraction * 100f).toInt()}%",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color(0xFFFFCC74)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            if (hud.bossAlive) {
+                FlatGradientBar(
+                    ratio = hud.bossHpFraction,
+                    leftColor = Color(0xFFE2362A),
+                    rightColor = Color(0xFFFF8838),
+                    bgColor = Color(0xFF361216),
+                    label = "",
+                    width = 268.dp,
+                    height = 13.dp
+                )
+            } else {
+                val totalRespawn = hud.difficulty.bossRespawnSec.coerceAtLeast(1f)
+                val progress = 1f - (hud.bossRespawnRemainingSec / totalRespawn).coerceIn(0f, 1f)
+                FlatGradientBar(
+                    ratio = progress,
+                    leftColor = Color(0xFF2FA866),
+                    rightColor = Color(0xFF8EF5AE),
+                    bgColor = Color(0xFF14241C),
+                    label = "SKEL ${hud.aliveSkeletons} · WIZ ${hud.aliveWizards}",
+                    width = 268.dp,
+                    height = 14.dp
+                )
+            }
+        }
+
+        // ── 3. KANAN ATAS: Tombol Bulat Pause (||) ──
+        CircleActionButton(
+            modifier = Modifier.align(Alignment.TopEnd),
+            size = 44.dp,
+            ringColor = Color(0xFFD2C6EC),
+            fillColor = Color(0xE0160E24),
+            iconKind = HellBtnIcon.PAUSE,
+            onTap = onTogglePause
+        )
+
+        // ── 4. KIRI BAWAH: Grup Kapsul Tombol < dan > ──
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 4.dp, bottom = 6.dp)
+                .clip(RoundedCornerShape(40.dp))
+                .background(Color(0x1EFFFFFF))
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            HoldCircleMoveButton(
+                size = 62.dp,
+                iconKind = HellBtnIcon.LEFT,
+                onHeldChanged = onMoveLeftChanged
+            )
+            HoldCircleMoveButton(
+                size = 62.dp,
+                iconKind = HellBtnIcon.RIGHT,
+                onHeldChanged = onMoveRightChanged
+            )
+        }
+
+        // ── 5. KANAN BAWAH: Lengkungan Ergonomis (ATK + JUMP + DASH + SKILL + ULT + MORPH) ──
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .size(width = 250.dp, height = 236.dp)
+        ) {
+            // Tombol besar ATK (pojok kanan bawah)
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-6).dp, y = (-4).dp),
+                size = 82.dp,
+                ringColor = Color(0xFFFFC692),
+                fillColor = Color(0xF0EC6C34),
+                iconKind = HellBtnIcon.SWORD,
+                label = "ATK",
+                glow = true,
+                onTap = onAttackPressed
+            )
+
+            // Tombol JUMP tepat di sebelah kiri ATK
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-104).dp, y = (-8).dp),
+                size = 60.dp,
+                ringColor = Color(0xFFE2D8F4),
+                fillColor = Color(0xE0160E24),
+                iconKind = HellBtnIcon.UP,
+                label = "JUMP",
+                onTap = onJumpPressed
+            )
+
+            // DASH (biru cyan) — dengan radial cooldown!
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-98).dp, y = (-80).dp),
+                size = 52.dp,
+                ringColor = Color(0xFF5CC4FF),
+                fillColor = Color(0xE6121628),
+                iconKind = HellBtnIcon.DASH,
+                label = "DASH",
+                cdRemainingSec = hud.dashCdRemainingSec,
+                cdTotalSec = hud.dashCdTotalSec,
+                onTap = onDashPressed
+            )
+
+            // SKILL UTAMA (FLAME / VOID) — badge 30 SP + radial cooldown!
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-54).dp, y = (-126).dp),
+                size = 52.dp,
+                ringColor = accent,
+                fillColor = Color(0xEB180E24),
+                iconKind = if (form == HellHeroForm.NIGHTBORNE) HellBtnIcon.VOID else HellBtnIcon.FLAME,
+                label = form.skillName,
+                badge = "${form.skillSpCost.toInt()}",
+                badgeBg = Color(0xF0143056),
+                badgeBorder = Color(0xFF5CB8FF),
+                cdRemainingSec = hud.skillCdRemainingSec,
+                cdTotalSec = hud.skillCdTotalSec,
+                onTap = onSkillPressed
+            )
+
+            // ULT (glow emas + badge MAX) — dengan radial cooldown!
+            val ultReady = hud.ultCdRemainingSec <= 0f && hud.heroSp >= form.ultSpCost.toInt()
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-2).dp, y = (-132).dp),
+                size = 58.dp,
+                ringColor = Color(0xFFFFD644),
+                fillColor = Color(0xEB1C1420),
+                iconKind = HellBtnIcon.ULT,
+                label = "ULT",
+                glow = ultReady,
+                badge = if (ultReady) "MAX" else "${form.ultSpCost.toInt()}",
+                badgeBg = Color(0xF030240C),
+                badgeBorder = Color(0xFFFFD644),
+                cdRemainingSec = hud.ultCdRemainingSec,
+                cdTotalSec = hud.ultCdTotalSec,
+                onTap = onUltPressed
+            )
+
+            // MORPH SWAP (SHADOW <-> KNIGHT) di atas kiri lengkungan — dengan CD 6.0s!
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-126).dp, y = (-146).dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                CircleActionButton(
+                    size = 46.dp,
+                    ringColor = otherAccent,
+                    fillColor = Color(0xE6160E24),
+                    iconKind = HellBtnIcon.SWAP,
+                    cdRemainingSec = hud.morphCdRemainingSec,
+                    cdTotalSec = hud.morphCdTotalSec,
+                    onTap = onSwapFormPressed
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (otherForm == HellHeroForm.NIGHTBORNE) "SHADOW" else "KNIGHT",
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = otherAccent
+                )
+            }
+        }
+    }
+
+    // ── 6. OVERLAY PAUSE + PILIHAN DIFFICULTY (EASY / NORMAL / HARD) + KELUAR HELL ──
+    if (hud.isPaused) {
+        HellPauseOverlay(
+            hud = hud,
+            onSelectDifficulty = onSelectDifficulty,
+            onResume = onTogglePause,
+            onExitHellToEarth = onExitHellToEarth
+        )
+    }
+}
+
+/**
+ * Animasi transisi **Switch Mode** sinematik saat berpindah antara Overworld (Devil) <-> Battle Mode (Landscape).
+ */
+@Composable
+fun HellSwitchModeTransitionOverlay(
+    hud: HellBattleHudSnapshot,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = hud.switchAnimProgress > 0.02f,
+        enter = fadeIn(),
+        exit = fadeOut(),
+        modifier = modifier.fillMaxSize()
+    ) {
+        val accent = if (hud.isSwitchingToBattle) Color(hud.activeForm.accentColorArgb) else Color(0xFF7BF08C)
+        val title = if (hud.isSwitchingToBattle) {
+            "BATTLE MODE · ${hud.activeForm.displayName}"
+        } else {
+            "OVERWORLD · DEVIL FORM"
+        }
+        val subtitle = if (hud.isSwitchingToBattle) {
+            "${hud.activeForm.metaTag} META  •  ${hud.difficulty.label} ARENA"
+        } else {
+            "Dekati Pohon Yggdrasil untuk memulihkan HP & SP"
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x88080410)),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0xEE180C26), Color(0xEE2B1230), Color(0xEE180C26))
+                        )
+                    )
+                    .border(2.dp, accent, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 28.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = title,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 20.sp,
+                    color = accent
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = subtitle,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontSize = 12.sp,
+                    color = Color(0xFFF2EAF8)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Pill status ringan di **Overworld Bumi** (TIDAK ada tombol attack/skill!):
+ * - Menampilkan hitung mundur **Timeout Kematian 180 detik** bila baru mati di Hell,
+ * - Menampilkan bar **Pemulihan Yggdrasil** bila sedang berdiri dekat Pohon Yggdrasil untuk heal!
+ */
+@Composable
+fun HellOverworldStatusOverlay(
+    hud: HellBattleHudSnapshot,
+    modifier: Modifier = Modifier
+) {
+    if (hud.isBattleModeActive) return
+    val showTimeout = hud.deathTimeoutRemainingSec > 0
+    val showHeal = hud.isHealingAtYggdrasil || (hud.heroHp < hud.heroMaxHp)
+    if (!showTimeout && !showHeal) return
+
+    Column(
+        modifier = modifier
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(top = 56.dp, start = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (showTimeout) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xDD280A14))
+                    .border(1.5.dp, Color(0xFFFF5260), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "HELL LOCKED · ${formatMmSs(hud.deathTimeoutRemainingSec)}",
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    color = Color(0xFFFF8692)
+                )
+            }
+        }
+        if (showHeal) {
+            Column(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xDD101C18))
+                    .border(
+                        1.5.dp,
+                        if (hud.isHealingAtYggdrasil) Color(0xFF66F298) else Color(0xFFFFB86C),
+                        RoundedCornerShape(8.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = if (hud.isHealingAtYggdrasil) {
+                        "YGGDRASIL HEALING..."
+                    } else {
+                        "TERLUKA — Dekati Pohon Yggdrasil untuk Heal"
+                    },
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    color = if (hud.isHealingAtYggdrasil) Color(0xFF8EF5AE) else Color(0xFFFFD08A)
+                )
+                Spacer(modifier = Modifier.height(3.dp))
+                FlatGradientBar(
+                    ratio = (hud.heroHp.toFloat() / hud.heroMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    leftColor = if (hud.isHealingAtYggdrasil) Color(0xFF34C76E) else Color(0xFFD82A3E),
+                    rightColor = if (hud.isHealingAtYggdrasil) Color(0xFF8EF5AE) else Color(0xFFF65C6E),
+                    bgColor = Color(0xFF1A1424),
+                    label = "HP ${hud.heroHp} / ${hud.heroMaxHp}",
+                    width = 164.dp,
+                    height = 13.dp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HellPauseOverlay(
+    hud: HellBattleHudSnapshot,
+    onSelectDifficulty: (HellDifficulty) -> Unit,
+    onResume: () -> Unit,
+    onExitHellToEarth: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xBB080410))
+            .clickable(onClick = onResume),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .width(360.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Color(0xF5180E26))
+                .border(2.dp, Color(0xFFFF9244), RoundedCornerShape(14.dp))
+                .clickable(enabled = false, onClick = {})
+                .padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "HELL BATTLEGROUND · MENU",
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp,
+                color = Color(0xFFFFCC74)
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "PILIH DIFFICULTY (REWARD 10–400 GOLD)",
+                fontFamily = RoxPixelDisplayFamily,
+                fontSize = 11.sp,
+                color = Color(0xFFD8CCE6)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                for (diff in HellDifficulty.entries) {
+                    val selected = diff == hud.difficulty
+                    val col = Color(diff.accentColorArgb)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) col.copy(alpha = 0.22f) else Color(0xFF221434))
+                            .border(if (selected) 2.dp else 1.dp, if (selected) col else Color(0xFF5A4A70), RoundedCornerShape(8.dp))
+                            .clickable { onSelectDifficulty(diff) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = diff.label,
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp,
+                            color = col
+                        )
+                        Text(
+                            text = "${diff.skeletonCount}S·${diff.wizardCount}W·1B",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontSize = 9.sp,
+                            color = Color(0xFFE8E0F4)
+                        )
+                        Text(
+                            text = "${diff.skeletonGold}-${diff.bossGold}G",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontSize = 9.sp,
+                            color = Color(0xFFFFDE6B)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "KNIGHT: HP 750 · Burn + Heal 6%  |  SHADOW: Speed +28% · Crit 35% + Blink",
+                fontFamily = RoxPixelDisplayFamily,
+                fontSize = 10.sp,
+                color = Color(0xFFC8BCE0)
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF2A1C40))
+                        .border(1.5.dp, Color(0xFF7BF08C), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onResume)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "LANJUTKAN",
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color(0xFF7BF08C)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF3A1420))
+                        .border(1.5.dp, Color(0xFFFF6E5C), RoundedCornerShape(8.dp))
+                        .clickable(onClick = onExitHellToEarth)
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "KELUAR KE BUMI",
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        color = Color(0xFFFF9888)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroPortraitBox(
+    sheet: LoadedHellActorSheet?,
+    form: HellHeroForm,
+    accent: Color
+) {
+    Box(
+        modifier = Modifier
+            .size(54.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xEB120C1E))
+            .border(2.5.dp, accent, RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (sheet != null) {
+            Canvas(modifier = Modifier.size(44.dp)) {
+                val srcOffset = if (form == HellHeroForm.NIGHTBORNE) IntOffset(18, 24) else IntOffset(38, 34)
+                val srcSize = if (form == HellHeroForm.NIGHTBORNE) IntSize(42, 40) else IntSize(42, 42)
+                drawImage(
+                    image = sheet.sheet,
+                    srcOffset = srcOffset,
+                    srcSize = srcSize,
+                    dstOffset = IntOffset.Zero,
+                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                    filterQuality = FilterQuality.None
+                )
+            }
+        } else {
+            Text(
+                text = if (form == HellHeroForm.NIGHTBORNE) "N" else "K",
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                color = accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun FlatGradientBar(
+    ratio: Float,
+    leftColor: Color,
+    rightColor: Color,
+    bgColor: Color,
+    label: String,
+    width: Dp,
+    height: Dp
+) {
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .background(bgColor)
+            .border(1.5.dp, Color(0xFF08050E)),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (ratio > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(ratio)
+                    .fillMaxHeight()
+                    .background(Brush.horizontalGradient(listOf(leftColor, rightColor)))
+            )
+        }
+        if (label.isNotEmpty()) {
+            Text(
+                text = label,
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = if (height >= 16.dp) 11.sp else 9.sp,
+                color = Color.White,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+    }
+}
+
+private enum class HellBtnIcon {
+    PAUSE, LEFT, RIGHT, UP, SWORD, DASH, FLAME, VOID, ULT, SWAP
+}
+
+@Composable
+private fun HoldCircleMoveButton(
+    size: Dp,
+    iconKind: HellBtnIcon,
+    onHeldChanged: (Boolean) -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(Color(0xD2160E24))
+            .border(2.5.dp, Color(0xEBC6BAE8), CircleShape)
+            .pointerInput(iconKind) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    onHeldChanged(true)
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        onHeldChanged(false)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.45f)) {
+            drawMinimalIcon(iconKind, Color.White)
+        }
+    }
+}
+
+@Composable
+private fun CircleActionButton(
+    size: Dp,
+    ringColor: Color,
+    fillColor: Color,
+    iconKind: HellBtnIcon,
+    onTap: () -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "",
+    glow: Boolean = false,
+    badge: String = "",
+    badgeBg: Color = Color(0xF0143056),
+    badgeBorder: Color = Color(0xFF5CB8FF),
+    cdRemainingSec: Float = 0f,
+    cdTotalSec: Float = 1f
+) {
+    val onCooldown = cdRemainingSec > 0.04f
+    val cdFraction = if (onCooldown && cdTotalSec > 0f) (cdRemainingSec / cdTotalSec).coerceIn(0f, 1f) else 0f
+
+    Box(modifier = modifier.size(size)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(if (glow && !onCooldown) ringColor.copy(alpha = 0.22f) else Color.Transparent)
+                .padding(if (glow && !onCooldown) 3.dp else 0.dp)
+                .clip(CircleShape)
+                .background(fillColor)
+                .border(2.5.dp, if (onCooldown) ringColor.copy(alpha = 0.55f) else ringColor, CircleShape)
+                .pointerInput(onTap) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        onTap()
+                        waitForUpOrCancellation()
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val icOffsetY = if (label.isNotEmpty()) -this.size.height * 0.09f else 0f
+                drawMinimalIcon(
+                    kind = iconKind,
+                    color = if (onCooldown) Color(0x88B4B0C8) else Color.White,
+                    centerOverride = Offset(this.size.width * 0.5f, this.size.height * 0.5f + icOffsetY),
+                    scale = this.size.minDimension * 0.22f
+                )
+                if (onCooldown) {
+                    drawArc(
+                        color = Color(0xB8080610),
+                        startAngle = -90f,
+                        sweepAngle = 360f * cdFraction,
+                        useCenter = true,
+                        topLeft = Offset(2f, 2f),
+                        size = Size(this.size.width - 4f, this.size.height - 4f)
+                    )
+                }
+            }
+            if (onCooldown) {
+                val cdText = if (cdRemainingSec >= 10f) {
+                    "${ceil(cdRemainingSec).toInt()}"
+                } else {
+                    String.format(java.util.Locale.US, "%.1f", cdRemainingSec)
+                }
+                Text(
+                    text = cdText,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    color = Color.White,
+                    modifier = Modifier.offset(y = if (label.isNotEmpty()) (-5).dp else 0.dp)
+                )
+            }
+            if (label.isNotEmpty()) {
+                Text(
+                    text = label,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (size >= 76.dp) 11.sp else 9.sp,
+                    color = Color(0xFFF6F2FF),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = if (size >= 76.dp) 9.dp else 5.dp)
+                )
+            }
+        }
+
+        if (badge.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 4.dp, y = (-4).dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(badgeBg)
+                    .border(1.dp, badgeBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp)
+            ) {
+                Text(
+                    text = badge,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 9.sp,
+                    color = Color(0xFFFFFAE8)
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawMinimalIcon(
+    kind: HellBtnIcon,
+    color: Color,
+    centerOverride: Offset? = null,
+    scale: Float = size.minDimension * 0.42f
+) {
+    val c = centerOverride ?: Offset(size.width * 0.5f, size.height * 0.5f)
+    val stroke = Stroke(width = (scale * 0.24f).coerceAtLeast(2.2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+    when (kind) {
+        HellBtnIcon.PAUSE -> {
+            val w = scale * 0.28f
+            val h = scale * 1.25f
+            drawRect(color, Offset(c.x - w * 1.6f, c.y - h * 0.5f), Size(w, h))
+            drawRect(color, Offset(c.x + w * 0.6f, c.y - h * 0.5f), Size(w, h))
+        }
+        HellBtnIcon.LEFT -> {
+            val p = Path().apply {
+                moveTo(c.x + scale * 0.35f, c.y - scale * 0.72f)
+                lineTo(c.x - scale * 0.40f, c.y)
+                lineTo(c.x + scale * 0.35f, c.y + scale * 0.72f)
+            }
+            drawPath(p, color, style = stroke)
+        }
+        HellBtnIcon.RIGHT -> {
+            val p = Path().apply {
+                moveTo(c.x - scale * 0.35f, c.y - scale * 0.72f)
+                lineTo(c.x + scale * 0.40f, c.y)
+                lineTo(c.x - scale * 0.35f, c.y + scale * 0.72f)
+            }
+            drawPath(p, color, style = stroke)
+        }
+        HellBtnIcon.UP -> {
+            drawLine(color, Offset(c.x, c.y + scale * 0.65f), Offset(c.x, c.y - scale * 0.65f), stroke.width, StrokeCap.Round)
+            val p = Path().apply {
+                moveTo(c.x - scale * 0.55f, c.y - scale * 0.10f)
+                lineTo(c.x, c.y - scale * 0.65f)
+                lineTo(c.x + scale * 0.55f, c.y - scale * 0.10f)
+            }
+            drawPath(p, color, style = stroke)
+        }
+        HellBtnIcon.DASH -> {
+            val p = Path().apply {
+                moveTo(c.x - scale * 0.65f, c.y - scale * 0.50f)
+                lineTo(c.x - scale * 0.12f, c.y)
+                lineTo(c.x - scale * 0.65f, c.y + scale * 0.50f)
+                moveTo(c.x + scale * 0.05f, c.y - scale * 0.50f)
+                lineTo(c.x + scale * 0.58f, c.y)
+                lineTo(c.x + scale * 0.05f, c.y + scale * 0.50f)
+            }
+            drawPath(p, color, style = stroke)
+        }
+        HellBtnIcon.SWAP -> {
+            val thin = Stroke(width = (scale * 0.20f).coerceAtLeast(2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
+            val p = Path().apply {
+                moveTo(c.x - scale * 0.65f, c.y - scale * 0.34f)
+                lineTo(c.x + scale * 0.55f, c.y - scale * 0.34f)
+                moveTo(c.x + scale * 0.22f, c.y - scale * 0.66f)
+                lineTo(c.x + scale * 0.55f, c.y - scale * 0.34f)
+                lineTo(c.x + scale * 0.22f, c.y - scale * 0.02f)
+
+                moveTo(c.x + scale * 0.65f, c.y + scale * 0.34f)
+                lineTo(c.x - scale * 0.55f, c.y + scale * 0.34f)
+                moveTo(c.x - scale * 0.22f, c.y + scale * 0.02f)
+                lineTo(c.x - scale * 0.55f, c.y + scale * 0.34f)
+                lineTo(c.x - scale * 0.22f, c.y + scale * 0.66f)
+            }
+            drawPath(p, color, style = thin)
+        }
+        HellBtnIcon.SWORD -> {
+            drawLine(color, Offset(c.x - scale * 0.65f, c.y + scale * 0.65f), Offset(c.x + scale * 0.65f, c.y - scale * 0.65f), stroke.width * 1.2f, StrokeCap.Round)
+            drawLine(color, Offset(c.x - scale * 0.52f, c.y + scale * 0.06f), Offset(c.x - scale * 0.06f, c.y + scale * 0.52f), stroke.width, StrokeCap.Round)
+        }
+        HellBtnIcon.FLAME -> {
+            val p = Path().apply {
+                moveTo(c.x, c.y - scale * 0.85f)
+                lineTo(c.x + scale * 0.58f, c.y + scale * 0.12f)
+                lineTo(c.x + scale * 0.34f, c.y + scale * 0.72f)
+                lineTo(c.x - scale * 0.34f, c.y + scale * 0.72f)
+                lineTo(c.x - scale * 0.58f, c.y + scale * 0.12f)
+                close()
+            }
+            drawPath(p, color)
+        }
+        HellBtnIcon.VOID -> {
+            drawCircle(color, radius = scale * 0.68f, center = c, style = stroke)
+            drawCircle(color, radius = scale * 0.25f, center = c)
+        }
+        HellBtnIcon.ULT -> {
+            val p = Path().apply {
+                moveTo(c.x, c.y - scale * 0.88f)
+                lineTo(c.x + scale * 0.24f, c.y - scale * 0.24f)
+                lineTo(c.x + scale * 0.88f, c.y)
+                lineTo(c.x + scale * 0.24f, c.y + scale * 0.24f)
+                lineTo(c.x, c.y + scale * 0.88f)
+                lineTo(c.x - scale * 0.24f, c.y + scale * 0.24f)
+                lineTo(c.x - scale * 0.88f, c.y)
+                lineTo(c.x - scale * 0.24f, c.y - scale * 0.24f)
+                close()
+            }
+            drawPath(p, color)
+        }
+    }
+}
+
+private fun formatMmSs(totalSec: Int): String {
+    val s = totalSec.coerceAtLeast(0)
+    val mins = s / 60
+    val secs = s % 60
+    return String.format(java.util.Locale.US, "%02d:%02d", mins, secs)
+}
