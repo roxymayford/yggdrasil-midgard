@@ -5,6 +5,7 @@ import com.roxymayford.roxterm.ui.world.hell.HellDifficulty
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyAiState
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyKind
 import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
+import com.roxymayford.roxterm.ui.world.hell.HellSection
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import java.io.File
 import kotlinx.serialization.json.Json
@@ -63,6 +64,64 @@ class HellBattlegroundTest {
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             assertTrue(File(actorsDir, img).isFile, "Missing sheet PNG for $req: $img")
         }
+
+        // Pastikan seluruh 10 SFX combat & boss Hell tersedia di res/raw/
+        val rawDir = File(root, "app/src/main/res/raw")
+        val requiredSfx = listOf(
+            "sfx_hell_sword_slash.wav",
+            "sfx_hell_shadow_slash.wav",
+            "sfx_hell_crit_hit.wav",
+            "sfx_hell_dash.wav",
+            "sfx_hell_flame_skill.wav",
+            "sfx_hell_void_skill.wav",
+            "sfx_hell_ult_impact.wav",
+            "sfx_hell_morph.wav",
+            "sfx_hell_boss_slam.wav",
+            "sfx_hell_hero_hurt.wav"
+        )
+        for (wav in requiredSfx) {
+            assertTrue(File(rawDir, wav).isFile, "Missing Hell combat SFX: $wav")
+        }
+    }
+
+    @Test
+    fun `hero and boss scales are heroic and four hell sections isolate boss sanctum`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+
+        assertTrue(HellHeroForm.HELL_KNIGHT.drawScale >= 1.4f, "Hell Knight must be heroic scale (not tiny)")
+        assertTrue(HellHeroForm.NIGHTBORNE.drawScale >= 1.4f, "NightBorne must be heroic scale (not tiny)")
+        assertTrue(HellEnemyKind.DEMON_LORD.drawScale >= 1.25f, "Demon Lord boss must tower over hero")
+        assertTrue(
+            HellDifficulty.EASY.wizardSpawnChance < HellDifficulty.NORMAL.wizardSpawnChance &&
+                HellDifficulty.NORMAL.wizardSpawnChance < HellDifficulty.HARD.wizardSpawnChance,
+            "Wizard spawn chance should scale with difficulty"
+        )
+
+        // Boss selalu berada di Section 4 (Ruang Boss Khusus), Section 3 (Threshold) bebas mob!
+        val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        assertEquals(4, boss.sectionIndex, "Demon Lord must inhabit private Section 4 Boss Sanctum")
+        assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Threshold must stay mob-free")
+        assertTrue(
+            HellEnemyKind.DEMON_LORD.baseMaxHp * HellDifficulty.EASY.bossHpMult >= 2000f,
+            "Demon Lord must remain tough even on EASY mode"
+        )
+
+        // Saat pemain berada di Section 1 (Outskirts), Boss di Section 4 belum bangun & BGM Boss mati!
+        val sec1X = world.zoneBounds.hellEndWorldX - 120f
+        assertTrue(ctrl.tryEnterBattleMode(sec1X, world.spawnY, world))
+        val sec1Events = ctrl.step(0.05f, world, sec1X, world.spawnY, 0f, 0f, true, false)
+        assertEquals(HellSection.SEC_1_OUTSKIRTS, ctrl.currentSection)
+        assertFalse(boss.bossAwakened)
+        assertFalse(sec1Events.audioCues.bossBgmActive)
+
+        // Begitu melangkah masuk ke Section 4 (Boss Sanctum), Boss bangun mengaum & BGM Boss menyala!
+        val sec4Events = ctrl.step(0.05f, world, boss.x + 80f, world.spawnY, 0f, 0f, true, false)
+        assertEquals(HellSection.SEC_4_BOSS_SANCTUM, ctrl.currentSection)
+        assertTrue(boss.bossAwakened)
+        assertTrue(sec4Events.audioCues.bossRoar)
+        assertTrue(sec4Events.audioCues.bossBgmActive)
     }
 
     @Test
@@ -176,7 +235,7 @@ class HellBattlegroundTest {
         }
         assertTrue(ctrl.tryEnterBattleMode(boss.x, boss.y, world))
         boss.leapCooldownSec = 0f
-        val highPlat = ctrl.platforms.first()
+        val highPlat = ctrl.platforms.first { it.sectionIndex == 4 }
         boss.x = highPlat.centerX + 40f
 
         var sawJumpOrTelegraph = false

@@ -67,6 +67,17 @@ data class NestShelterBounds(
 }
 
 /**
+ * Satu platform obsidian khusus arena tempur di dalam Hell Battleground (Section 2 & Boss Sanctum).
+ */
+@Immutable
+data class HellArenaPlatform(
+    val sectionIndex: Int,
+    val leftX: Float,
+    val rightX: Float,
+    val surfaceY: Float
+)
+
+/**
  * Paket tata letak lengkap dunia *Seven Sins Realm* hasil pembangkitan deterministik [RealmLayout.build].
  */
 @Immutable
@@ -101,7 +112,14 @@ data class RealmWorld(
     val baitShopX: Float = spawnX - RealmLayout.TILE_SIZE * 23f,
     val baitShopY: Float = spawnY,
     val fishingRackX: Float = nestX - 88f,
-    val fishingRackY: Float = nestY
+    val fishingRackY: Float = nestY,
+    val hellBossSanctumRightX: Float = RealmLayout.HELL_BOSS_SANCTUM_WIDTH_TILES * RealmLayout.TILE_SIZE.toFloat(),
+    val hellThresholdRightX: Float = (RealmLayout.HELL_BOSS_SANCTUM_WIDTH_TILES + RealmLayout.HELL_THRESHOLD_WIDTH_TILES) *
+        RealmLayout.TILE_SIZE.toFloat(),
+    val hellArcaneHallsRightX: Float = (RealmLayout.HELL_BOSS_SANCTUM_WIDTH_TILES +
+        RealmLayout.HELL_THRESHOLD_WIDTH_TILES +
+        RealmLayout.HELL_ARCANE_HALLS_WIDTH_TILES) * RealmLayout.TILE_SIZE.toFloat(),
+    val hellBattlePlatforms: List<HellArenaPlatform> = emptyList()
 ) {
     /** Koordinat X dunia tepi kiri cekungan danau Bumi. */
     val lakeLeftWorldX: Float
@@ -159,9 +177,20 @@ object RealmLayout {
     const val SIDE_INNER_MARGIN_TILES = 5
     const val LAVA_PIT_WIDTH_TILES = 2
 
+    // Perluasan Hell Battleground ke kiri: Ruang Boss Khusus (29 tile) + Gerbang Threshold (9 tile) + Arcane Halls (26 tile) = 64 tile!
+    const val HELL_BOSS_SANCTUM_WIDTH_TILES = 29
+    const val HELL_THRESHOLD_WIDTH_TILES = 9
+    const val HELL_ARCANE_HALLS_WIDTH_TILES = 26
+    const val HELL_BATTLEGROUND_EXTENSION_TILES =
+        HELL_BOSS_SANCTUM_WIDTH_TILES + HELL_THRESHOLD_WIDTH_TILES + HELL_ARCANE_HALLS_WIDTH_TILES
+
     private const val BASE_SIDE_BOOTHS = 5
     private const val BASE_CENTER_TILE_X =
-        SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES + EARTH_LEFT_RADIUS_TILES
+        HELL_BATTLEGROUND_EXTENSION_TILES +
+            SIDE_OUTER_MARGIN_TILES +
+            SIDE_INNER_MARGIN_TILES +
+            BASE_SIDE_BOOTHS * BOOTH_BAY_PITCH_TILES +
+            EARTH_LEFT_RADIUS_TILES
 
     /** Koordinat X spawn bawaan (pusat White Door di peta 14-bilik seimbang). */
     const val DEFAULT_SPAWN_X = BASE_CENTER_TILE_X * TILE_SIZE + 16f
@@ -186,10 +215,11 @@ object RealmLayout {
         val sideBooths = maxOf(BASE_SIDE_BOOTHS, hellBoothCount, heavenBoothCount)
 
         val sideWidth = SIDE_OUTER_MARGIN_TILES + SIDE_INNER_MARGIN_TILES + sideBooths * BOOTH_BAY_PITCH_TILES
-        val widthTiles = sideWidth * 2 + EARTH_WIDTH_TILES
+        val hellWidth = sideWidth + HELL_BATTLEGROUND_EXTENSION_TILES
+        val widthTiles = hellWidth + EARTH_WIDTH_TILES + sideWidth
         val heightTiles = BASE_HEIGHT_TILES
 
-        val centerTileX = sideWidth + EARTH_LEFT_RADIUS_TILES
+        val centerTileX = hellWidth + EARTH_LEFT_RADIUS_TILES
         val hellEndTileX = centerTileX - EARTH_LEFT_RADIUS_TILES - 1
         val heavenStartTileX = centerTileX + EARTH_RADIUS_TILES + 1
         val zoneBounds = ZoneBounds(
@@ -245,7 +275,89 @@ object RealmLayout {
         builder.fillRect(heavenStartTileX, GROUND_SURFACE_ROW, widthTiles - 2, GROUND_SURFACE_ROW, TileType.CLOUD_TOP)
         builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
 
-        val torches = ArrayList<TorchAnchor>(boothCount + 4)
+        val torches = ArrayList<TorchAnchor>(boothCount + 16)
+        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(8)
+
+        // ── SECTION 4 (Kiri Jauh): RUANG BOSS KHUSUS "DEMON LORD'S SANCTUM" (tx 1..28) ──
+        // 3 platform tempur simetris untuk menghindar Meteor Rain, Fire Tornado, & platform leap Boss!
+        val sanctumLeft = Triple(3, 8, LOWER_BOOTH_ROW)
+        val sanctumMid = Triple(12, 18, UPPER_BOOTH_ROW)
+        val sanctumRight = Triple(21, 26, LOWER_BOOTH_ROW)
+        for ((sx0, sx1, sRow) in listOf(sanctumLeft, sanctumMid, sanctumRight)) {
+            builder.fillRect(sx0, sRow, sx1, sRow, TileType.ONE_WAY_HELL)
+            builder.setTile(sx0, sRow - 1, TileType.BOOTH_TRIM)
+            builder.setTile(sx1, sRow - 1, TileType.BOOTH_TRIM)
+            builder.fillBgRect(sx0 + 1, sRow - 3, sx1 - 1, sRow - 1, TileType.BG_WALL)
+            hellBattlePlatforms.add(
+                HellArenaPlatform(
+                    sectionIndex = 4,
+                    leftX = sx0 * TILE_SIZE.toFloat(),
+                    rightX = (sx1 + 1) * TILE_SIZE.toFloat(),
+                    surfaceY = sRow * TILE_SIZE.toFloat()
+                )
+            )
+        }
+        for (tx in listOf(4, 15, 25)) {
+            torches.add(
+                TorchAnchor(
+                    x = tx * TILE_SIZE + 16f,
+                    y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                    isBrazier = true,
+                    zone = WorldZone.HELL
+                )
+            )
+        }
+
+        // ── SECTION 3: CRIMSON THRESHOLD (Gerbang Pemisah Ruang Boss, tx 29..37, bebas mob!) ──
+        builder.fillBgRect(30, GROUND_SURFACE_ROW - 6, 31, GROUND_SURFACE_ROW - 1, TileType.BG_WALL)
+        builder.fillBgRect(35, GROUND_SURFACE_ROW - 6, 36, GROUND_SURFACE_ROW - 1, TileType.BG_WALL)
+        builder.fillBgRect(30, GROUND_SURFACE_ROW - 6, 36, GROUND_SURFACE_ROW - 5, TileType.BG_WALL)
+        torches.add(
+            TorchAnchor(
+                x = 32 * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = true,
+                zone = WorldZone.HELL
+            )
+        )
+        torches.add(
+            TorchAnchor(
+                x = 34 * TILE_SIZE + 16f,
+                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                isBrazier = true,
+                zone = WorldZone.HELL
+            )
+        )
+
+        // ── SECTION 2: ARCANE OBSIDIAN HALLS (Zona Wizard & Platform Multi-Tier, tx 38..63) ──
+        val hallLeft = Triple(39, 44, LOWER_BOOTH_ROW)
+        val hallMid = Triple(47, 53, UPPER_BOOTH_ROW)
+        val hallRight = Triple(56, 62, LOWER_BOOTH_ROW)
+        for ((hx0, hx1, hRow) in listOf(hallLeft, hallMid, hallRight)) {
+            builder.fillRect(hx0, hRow, hx1, hRow, TileType.ONE_WAY_HELL)
+            builder.setTile(hx0, hRow - 1, TileType.BOOTH_TRIM)
+            builder.setTile(hx1, hRow - 1, TileType.BOOTH_TRIM)
+            builder.fillBgRect(hx0 + 1, hRow - 3, hx1 - 1, hRow - 1, TileType.BG_WALL)
+            hellBattlePlatforms.add(
+                HellArenaPlatform(
+                    sectionIndex = 2,
+                    leftX = hx0 * TILE_SIZE.toFloat(),
+                    rightX = (hx1 + 1) * TILE_SIZE.toFloat(),
+                    surfaceY = hRow * TILE_SIZE.toFloat()
+                )
+            )
+        }
+        for (tx in listOf(42, 50, 59)) {
+            torches.add(
+                TorchAnchor(
+                    x = tx * TILE_SIZE + 16f,
+                    y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
+                    isBrazier = false,
+                    zone = WorldZone.HELL
+                )
+            )
+        }
+
         // Obor di tepi kolam lava Neraka & lentera penyambut di gerbang masuk Surga.
         torches.add(
             TorchAnchor(
@@ -446,7 +558,13 @@ object RealmLayout {
             baitShopX = baitShopX,
             baitShopY = spawnY,
             fishingRackX = fishingRackX,
-            fishingRackY = spawnY
+            fishingRackY = spawnY,
+            hellBossSanctumRightX = HELL_BOSS_SANCTUM_WIDTH_TILES * TILE_SIZE.toFloat(),
+            hellThresholdRightX = (HELL_BOSS_SANCTUM_WIDTH_TILES + HELL_THRESHOLD_WIDTH_TILES) * TILE_SIZE.toFloat(),
+            hellArcaneHallsRightX = (HELL_BOSS_SANCTUM_WIDTH_TILES +
+                HELL_THRESHOLD_WIDTH_TILES +
+                HELL_ARCANE_HALLS_WIDTH_TILES) * TILE_SIZE.toFloat(),
+            hellBattlePlatforms = hellBattlePlatforms
         )
     }
 

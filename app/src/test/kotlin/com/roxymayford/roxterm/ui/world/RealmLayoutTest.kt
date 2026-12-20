@@ -22,35 +22,37 @@ import org.junit.jupiter.api.Test
 class RealmLayoutTest {
 
     @Test
-    fun `base build creates 167x24 three-zone open-air world with wide 16-tile earth lake and bait shop beside dining`() {
+    fun `base build creates 231x24 three-zone open-air world with expanded hell battleground and earth lake`() {
         val world = RealmLayout.build(agentCount = 5)
         val map = world.tileMap
         val bounds = world.zoneBounds
 
-        assertEquals(167, map.width)
+        assertEquals(231, map.width)
         assertEquals(24, map.height)
         assertEquals(32, map.tileSize)
-        assertEquals(5344f, map.worldWidthPx)
+        assertEquals(7392f, map.worldWidthPx)
         assertEquals(768f, map.worldHeightPx)
         assertEquals(12, world.booths.size)
 
-        // Neraka tx 0..46 (47 tile), Bumi diperluas ke kiri untuk Danau 16-tile & Mimir Shop tx 47..119 (73 tile, center 96), Surga tx 120..166 (47 tile).
-        assertEquals(96, bounds.centerTileX)
-        assertEquals(46, bounds.hellEndTileX)
-        assertEquals(120, bounds.heavenStartTileX)
+        // Neraka diperluas 64 tile ke kiri untuk 4-section Battleground + Boss Sanctum (tx 0..110 = 111 tile),
+        // Bumi tx 111..183 (73 tile, center 160), Surga tx 184..230 (47 tile).
+        assertEquals(160, bounds.centerTileX)
+        assertEquals(110, bounds.hellEndTileX)
+        assertEquals(184, bounds.heavenStartTileX)
         val hellTiles = bounds.hellEndTileX + 1
         val earthTiles = bounds.heavenStartTileX - bounds.hellEndTileX - 1
         val heavenTiles = map.width - bounds.heavenStartTileX
-        assertEquals(47, hellTiles)
+        assertEquals(111, hellTiles)
         assertEquals(73, earthTiles)
         assertEquals(47, heavenTiles)
-        assertEquals(hellTiles, heavenTiles)
+        assertEquals(hellTiles - RealmLayout.HELL_BATTLEGROUND_EXTENSION_TILES, heavenTiles)
+        assertEquals(6, world.hellBattlePlatforms.size)
 
-        assertEquals(WorldZone.HELL, bounds.zoneAtTile(46))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(47))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(96))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(119))
-        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(120))
+        assertEquals(WorldZone.HELL, bounds.zoneAtTile(110))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(111))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(160))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(183))
+        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(184))
 
         // Posisi spawn & White Door di pusat Bumi di atas Bedrock, dengan blok Dirt Lock solid di row 18.
         val centerTx = bounds.centerTileX
@@ -126,23 +128,24 @@ class RealmLayoutTest {
     @Test
     fun `world expands symmetrically across hell and heaven beyond twelve agents without overlapping booths`() {
         val world14 = RealmLayout.build(agentCount = 14)
-        assertEquals(183, world14.tileMap.width)
+        assertEquals(247, world14.tileMap.width)
         assertEquals(14, world14.booths.size)
         assertEquals(2, world14.booths.count { it.zone == WorldZone.EARTH })
         assertEquals(6, world14.booths.count { it.zone == WorldZone.HELL })
         assertEquals(6, world14.booths.count { it.zone == WorldZone.HEAVEN })
 
         val world16 = RealmLayout.build(agentCount = 16)
-        assertEquals(199, world16.tileMap.width)
+        assertEquals(263, world16.tileMap.width)
         assertEquals(16, world16.booths.size)
         assertEquals(2, world16.booths.count { it.zone == WorldZone.EARTH })
         assertEquals(7, world16.booths.count { it.zone == WorldZone.HELL })
         assertEquals(7, world16.booths.count { it.zone == WorldZone.HEAVEN })
 
-        // Zona Neraka dan Surga tetap sama lebar saat meluas, sementara White Door konsisten di offset Bumi.
-        val sideWidth16 = world16.zoneBounds.hellEndTileX + 1
-        assertEquals(sideWidth16, world16.tileMap.width - world16.zoneBounds.heavenStartTileX)
-        assertEquals(sideWidth16 + RealmLayout.EARTH_LEFT_RADIUS_TILES, world16.zoneBounds.centerTileX)
+        // Zona Neraka meluas simetris di atas perluasan 64-tile Battleground, sementara White Door konsisten di offset Bumi.
+        val hellWidth16 = world16.zoneBounds.hellEndTileX + 1
+        val heavenWidth16 = world16.tileMap.width - world16.zoneBounds.heavenStartTileX
+        assertEquals(hellWidth16 - RealmLayout.HELL_BATTLEGROUND_EXTENSION_TILES, heavenWidth16)
+        assertEquals(hellWidth16 + RealmLayout.EARTH_LEFT_RADIUS_TILES, world16.zoneBounds.centerTileX)
 
         val byZone = world16.booths.groupBy { it.zone }
         for ((zone, zoneBooths) in byZone) {

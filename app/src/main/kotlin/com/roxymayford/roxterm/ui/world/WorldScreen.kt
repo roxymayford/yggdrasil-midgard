@@ -189,6 +189,22 @@ interface WorldSfxSink {
 
     fun onTickBossMusicDucking() = Unit
 
+    fun onHellAttack(isShadow: Boolean) = Unit
+
+    fun onHellCritHit() = Unit
+
+    fun onHellDash() = Unit
+
+    fun onHellSkill(isShadow: Boolean) = Unit
+
+    fun onHellUlt() = Unit
+
+    fun onHellMorph() = Unit
+
+    fun onHellBossSlam() = Unit
+
+    fun onHellHeroHurt() = Unit
+
     companion object {
         val None: WorldSfxSink = object : WorldSfxSink {
             override fun onJump() = Unit
@@ -765,14 +781,10 @@ class WorldSimulationState {
         if (fishingRes.godCastTriggered) {
             sfxSink.onGodRodCast()
         }
-        val bossMusicActive = (fishingController.phase == FishingPhase.BITE ||
+        val fishingBossMusicActive = (fishingController.phase == FishingPhase.BITE ||
             fishingController.phase == FishingPhase.FIGHTING ||
             fishingController.phase == FishingPhase.REELING) &&
             (fishingController.liveFishSpecies?.rarity?.ordinal ?: -1) >= FishRarity.MYTHIC.ordinal
-        sfxSink.onBossBattleMusicChanged(bossMusicActive)
-        if (bossMusicActive) {
-            sfxSink.onTickBossMusicDucking()
-        }
         if (fishingRes.bossBiteTriggered) {
             sfxSink.onBossBite()
         }
@@ -1289,6 +1301,17 @@ class WorldSimulationState {
             isNearYggdrasil = nearYggdrasilForHeal
         )
         lastHellEvents = hellEvents
+        val hellCues = hellEvents.audioCues
+        val anyBossMusicActive = fishingBossMusicActive || hellCues.bossBgmActive
+        sfxSink.onBossBattleMusicChanged(anyBossMusicActive)
+        if (anyBossMusicActive) {
+            sfxSink.onTickBossMusicDucking()
+        }
+        if (hellCues.bossRoar) sfxSink.onBossEmerge(isSaga = true)
+        if (hellCues.bossSlam) sfxSink.onHellBossSlam()
+        if (hellCues.bossDefeated) sfxSink.onBossCatch(isSaga = true)
+        if (hellCues.heroHurt) sfxSink.onHellHeroHurt()
+        if (hellCues.morphBurst) sfxSink.onHellMorph()
         if (hellEvents.cameraTrauma > 0f) {
             addTrauma(hellEvents.cameraTrauma, reduceCameraShake)
         }
@@ -2074,44 +2097,62 @@ fun WorldScreen(
                         onControlHaptic()
                     },
                     onAttackPressed = {
-                        val tr = simulation.hellBattleController.triggerBasicAttack(
+                        val isShadow = simulation.hellBattleController.activeForm == com.roxymayford.roxterm.ui.world.hell.HellHeroForm.NIGHTBORNE
+                        val res = simulation.hellBattleController.triggerBasicAttack(
                             playerX = simulation.playerBody.posX,
                             playerY = simulation.playerBody.posY,
                             facingRight = simulation.playerBody.facingRight
                         )
-                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
-                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
-                        onControlHaptic()
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellAttack(isShadow = isShadow)
+                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
                     },
                     onDashPressed = {
-                        val tr = simulation.hellBattleController.triggerDash(
+                        val res = simulation.hellBattleController.triggerDash(
                             playerX = simulation.playerBody.posX,
                             playerY = simulation.playerBody.posY,
                             facingRight = simulation.playerBody.facingRight
                         )
-                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
-                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
-                        onControlHaptic()
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellDash()
+                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
                     },
                     onSkillPressed = {
-                        val tr = simulation.hellBattleController.triggerSkill(
+                        val isShadow = simulation.hellBattleController.activeForm == com.roxymayford.roxterm.ui.world.hell.HellHeroForm.NIGHTBORNE
+                        val res = simulation.hellBattleController.triggerSkill(
                             playerX = simulation.playerBody.posX,
                             playerY = simulation.playerBody.posY,
                             facingRight = simulation.playerBody.facingRight
                         )
-                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
-                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
-                        onControlHaptic()
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellSkill(isShadow = isShadow)
+                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
                     },
                     onUltPressed = {
-                        val tr = simulation.hellBattleController.triggerUltimate(
+                        val res = simulation.hellBattleController.triggerUltimate(
                             playerX = simulation.playerBody.posX,
                             playerY = simulation.playerBody.posY,
                             facingRight = simulation.playerBody.facingRight
                         )
-                        if (tr > 0f) simulation.addTrauma(tr, uiState.reduceCameraShake)
-                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
-                        onControlHaptic()
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellUlt()
+                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
                     },
                     onSwapFormPressed = {
                         if (simulation.hellBattleController.requestSwapForm(
@@ -2119,6 +2160,7 @@ fun WorldScreen(
                                 playerY = simulation.playerBody.posY
                             )
                         ) {
+                            simulation.sfxSink.onHellMorph()
                             simulation.addTrauma(0.24f, uiState.reduceCameraShake)
                             simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
                             onControlHaptic()
@@ -3129,7 +3171,7 @@ private fun WorldPlatformerViewport(
                     world = worldLayout,
                     spriteBundle = spriteBundle,
                     playerPose = simulation.playerPose,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                     animalNpcs = simulation.animalNpcController.npcs,
                     elapsedMs = simulation.elapsedMs
                 )
@@ -3469,7 +3511,7 @@ private fun WorldPlatformerViewport(
                     world = worldLayout,
                     spriteBundle = spriteBundle,
                     playerPose = simulation.playerPose,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                     agentNodes = nodes,
                     animalNpcs = simulation.animalNpcController.npcs,
                     snowmen = simulation.snowmanController.snowmen,
@@ -4037,7 +4079,7 @@ private fun WorldPlatformerViewport(
                     spriteBundle = spriteBundle,
                     playerPose = simulation.playerPose,
                     playerInWater = simulation.playerBody.inWater,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                     animalNpcs = simulation.animalNpcController.npcs,
                     cameraOriginX = effectiveCamX,
                     cameraOriginY = effectiveCamY,
@@ -4109,7 +4151,7 @@ private fun WorldPlatformerViewport(
                     isSnowstormActive = isSnowstormActiveNow,
                     isWinterSnow = isWinterNow || hasDynamicSnow,
                     spriteBundle = spriteBundle,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                     agentNodes = nodes,
                     elapsedMs = simulation.elapsedMs,
                     butlerWorldX = butlerLiveX,
@@ -4120,8 +4162,8 @@ private fun WorldPlatformerViewport(
                 )
             }
 
-            // Pendaran bilah Demon Sword sejati pasca-selubung malam (kontur piksel magma murni, nol bola cahaya bulat!).
-            if (uiState.inventoryState.isHoldingDefaultSwords) {
+            // Pendaran bilah Demon Sword sejati pasca-selubung malam (nonaktif di Hell Battleground karena hero punya pedang sendiri!).
+            if (uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive) {
                 val devilSwordAtlas = spriteBundle?.characters?.get("devil")
                 if (devilSwordAtlas != null) {
                     val groundRowY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
@@ -4377,7 +4419,7 @@ private fun WorldPlatformerViewport(
                     isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
                     hearthWarmthLevel = simulation.playerWarmthLevel,
                     isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                     weatherRainIntensity = simulation.weatherController.rainIntensity,
                     weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity,
                     torchLitStates = simulation.torchLighterController.torchLitStates,
@@ -4455,7 +4497,7 @@ private fun WorldPlatformerViewport(
                                 isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
                                 hearthWarmthLevel = simulation.playerWarmthLevel,
                                 isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
-                                isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                                isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                                 weatherRainIntensity = simulation.weatherController.rainIntensity,
                                 weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity,
                                 torchLitStates = simulation.torchLighterController.torchLitStates,
@@ -4590,7 +4632,7 @@ private fun WorldPlatformerViewport(
                     isSnowstormActive = simulation.seasonController.snowstormIntensity > 0.05f,
                     hearthWarmthLevel = simulation.playerWarmthLevel,
                     isLakeFrozen = uiState.activeSeason == WorldSeason.WINTER,
-                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords,
+                    isHoldingDefaultSwords = uiState.inventoryState.isHoldingDefaultSwords && !simulation.hellBattleController.isBattleModeActive,
                     weatherRainIntensity = simulation.weatherController.rainIntensity,
                     weatherDawnFogIntensity = simulation.weatherController.dawnFogIntensity,
                     torchLitStates = simulation.torchLighterController.torchLitStates,
@@ -4642,38 +4684,40 @@ private fun WorldPlatformerViewport(
             }
         }
 
-        AgentSpeechBubblesOverlay(
-            nodes = uiState.agentNodes,
-            activeBotSessionName = uiState.activeBotSessionName,
-            focusedEmptyBooth = uiState.focusedEmptyBooth,
-            cameraSnapshot = simulation.cameraSnapshot,
-            frameTickProvider = { simulation.frameTick.longValue },
-            reduceFlashing = uiState.reduceFlashing,
-            onBotTapped = onBotTapped,
-            onEmptyBoothTapped = onEmptyBoothTapped,
-            butlerSummary = butlerSummary,
-            butlerX = worldLayout.butlerX,
-            butlerY = worldLayout.butlerY,
-            butlerXProvider = {
-                if (simulation.torchLighterController.isBusyLightingTorches) {
-                    simulation.torchLighterController.x
-                } else {
-                    worldLayout.butlerX
-                }
-            },
-            butlerYProvider = {
-                if (simulation.torchLighterController.isBusyLightingTorches) {
-                    simulation.torchLighterController.y
-                } else {
-                    worldLayout.butlerY
-                }
-            },
-            isButlerBubbleHidden = isButlerBubbleHidden,
-            onButlerTapped = onButlerTapped,
-            onHideButlerBubble = onHideButlerBubble,
-            outboxActiveAgents = outboxHighlightAgents,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (!simulation.hellBattleController.isBattleModeActive) {
+            AgentSpeechBubblesOverlay(
+                nodes = uiState.agentNodes,
+                activeBotSessionName = uiState.activeBotSessionName,
+                focusedEmptyBooth = uiState.focusedEmptyBooth,
+                cameraSnapshot = simulation.cameraSnapshot,
+                frameTickProvider = { simulation.frameTick.longValue },
+                reduceFlashing = uiState.reduceFlashing,
+                onBotTapped = onBotTapped,
+                onEmptyBoothTapped = onEmptyBoothTapped,
+                butlerSummary = butlerSummary,
+                butlerX = worldLayout.butlerX,
+                butlerY = worldLayout.butlerY,
+                butlerXProvider = {
+                    if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.x
+                    } else {
+                        worldLayout.butlerX
+                    }
+                },
+                butlerYProvider = {
+                    if (simulation.torchLighterController.isBusyLightingTorches) {
+                        simulation.torchLighterController.y
+                    } else {
+                        worldLayout.butlerY
+                    }
+                },
+                isButlerBubbleHidden = isButlerBubbleHidden,
+                onButlerTapped = onButlerTapped,
+                onHideButlerBubble = onHideButlerBubble,
+                outboxActiveAgents = outboxHighlightAgents,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         WorldZoomResetPill(
             zoomProvider = { simulation.zoomBadgeState.floatValue },

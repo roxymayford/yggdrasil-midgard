@@ -3,6 +3,24 @@ package com.roxymayford.roxterm.ui.world.hell
 import androidx.compose.runtime.Immutable
 
 /**
+ * Empat seksi berurutan pada Hell Battleground (dari gerbang kanan menuju ruang Boss paling kiri):
+ * - **SEC 1 — ASHEN OUTSKIRTS:** Koridor awal dengan 2–3 Skeleton longgar (tidak ramai).
+ * - **SEC 2 — ARCANE HALLS:** Aula platform obsidian tempat Evil Wizard melompat & blink (spawn rate dinamis).
+ * - **SEC 3 — BOSS THRESHOLD:** Jembatan tenang bebas mob sebelum masuk gerbang ruang Boss.
+ * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruangan khusus Boss Overlord dengan 3 platform tempur simetris!
+ */
+enum class HellSection(
+    val index: Int,
+    val title: String,
+    val accentColorArgb: Long
+) {
+    SEC_1_OUTSKIRTS(1, "SEC 1 · ASHEN OUTSKIRTS", 0xFFD2C4E8L),
+    SEC_2_ARCANE_HALLS(2, "SEC 2 · ARCANE HALLS", 0xFFC28AFFL),
+    SEC_3_THRESHOLD(3, "SEC 3 · BOSS THRESHOLD", 0xFFFFCC74L),
+    SEC_4_BOSS_SANCTUM(4, "BOSS SANCTUM · DEMON LORD", 0xFFFF6644L)
+}
+
+/**
  * Dua wujud tempur yang dapat dipilih & ditukar oleh pemain saat memasuki Hell Battleground.
  * Masing-masing memiliki **meta**, statistik, skill, dan ritme bertarung tersendiri.
  */
@@ -24,7 +42,8 @@ enum class HellHeroForm(
     val skillSpCost: Float,
     val skillCooldownSec: Float,
     val ultSpCost: Float,
-    val ultCooldownSec: Float
+    val ultCooldownSec: Float,
+    val drawScale: Float
 ) {
     /** Meta Bruiser / Tanky Burn & Stagger: HP tebal, pengurangan damage, Burn DoT, & Heal saat skill kena. */
     HELL_KNIGHT(
@@ -34,7 +53,7 @@ enum class HellHeroForm(
         accentColorArgb = 0xFFFF9244L,
         maxHp = 750f,
         maxSp = 200f,
-        moveSpeedMult = 1.05f,
+        moveSpeedMult = 1.06f,
         damageReduction = 0.25f,
         critChance = 0.12f,
         critMultiplier = 1.45f,
@@ -45,7 +64,8 @@ enum class HellHeroForm(
         skillSpCost = 30f,
         skillCooldownSec = 5.5f,
         ultSpCost = 80f,
-        ultCooldownSec = 18.0f
+        ultCooldownSec = 18.0f,
+        drawScale = 1.48f
     ),
 
     /** Meta Assassin / High-Speed Burst & Crit: gerak lincah, i-frame blink, Crit tinggi, & Armor Shred. */
@@ -60,14 +80,15 @@ enum class HellHeroForm(
         damageReduction = 0.0f,
         critChance = 0.35f,
         critMultiplier = 1.80f,
-        basicAtkDamage = 50f,
+        basicAtkDamage = 52f,
         basicAtkCooldownSec = 0.33f,
         dashCooldownSec = 2.0f,
         skillName = "VOID",
         skillSpCost = 30f,
         skillCooldownSec = 5.0f,
         ultSpCost = 80f,
-        ultCooldownSec = 16.0f
+        ultCooldownSec = 16.0f,
+        drawScale = 1.56f
     );
 
     /** Mengembalikan wujud tempur alternatif untuk tombol Swap Form (`SHADOW` <-> `KNIGHT`). */
@@ -78,16 +99,20 @@ enum class HellHeroForm(
 }
 
 /**
- * Tingkat kesulitan Hell Battleground yang mengatur jumlah musuh, skala HP/DMG,
- * jeda telegraph, waktu respawn, dan hadiah Gold dalam rentang **10–400 Gold**.
+ * Tingkat kesulitan Hell Battleground:
+ * - Mengatur komposisi musuh non-ramai per seksi (`Skeleton` terbanyak, `Wizard 1–3` dengan spawn rate dinamis, `Boss = 1`),
+ * - Boss Demon Lord tetap **menantang bahkan di `EASY` mode** (HP tebal, platform leap, meteor rain, & Phase II Fire Tornado!),
+ * - Hadiah Gold ketat dalam rentang **10–400 Gold**.
  */
 enum class HellDifficulty(
     val label: String,
     val accentColorArgb: Long,
     val skeletonCount: Int,
     val wizardCount: Int,
+    val wizardSpawnChance: Float,
     val bossCount: Int,
-    val enemyHpMult: Float,
+    val mobHpMult: Float,
+    val bossHpMult: Float,
     val enemyDmgMult: Float,
     val telegraphBonusSec: Float,
     val enableFireTornado: Boolean,
@@ -103,55 +128,61 @@ enum class HellDifficulty(
         accentColorArgb = 0xFF5CE68AL,
         skeletonCount = 4,
         wizardCount = 1,
+        wizardSpawnChance = 0.55f,
         bossCount = 1,
-        enemyHpMult = 0.70f,
-        enemyDmgMult = 0.65f,
-        telegraphBonusSec = 0.35f,
-        enableFireTornado = false,
+        mobHpMult = 0.80f,
+        bossHpMult = 0.85f,
+        enemyDmgMult = 0.85f,
+        telegraphBonusSec = 0.24f,
+        enableFireTornado = true,
         skeletonGold = 10,
         wizardGold = 45,
         bossGold = 180,
-        skeletonRespawnSec = 12f,
-        wizardRespawnSec = 20f,
-        bossRespawnSec = 25f
+        skeletonRespawnSec = 16f,
+        wizardRespawnSec = 24f,
+        bossRespawnSec = 30f
     ),
     NORMAL(
         label = "NORMAL",
         accentColorArgb = 0xFFFFCC4DL,
-        skeletonCount = 5,
+        skeletonCount = 4,
         wizardCount = 2,
+        wizardSpawnChance = 0.75f,
         bossCount = 1,
-        enemyHpMult = 1.0f,
-        enemyDmgMult = 1.0f,
-        telegraphBonusSec = 0.12f,
+        mobHpMult = 1.0f,
+        bossHpMult = 1.12f,
+        enemyDmgMult = 1.08f,
+        telegraphBonusSec = 0.10f,
         enableFireTornado = true,
         skeletonGold = 16,
         wizardGold = 70,
         bossGold = 280,
-        skeletonRespawnSec = 15f,
-        wizardRespawnSec = 30f,
+        skeletonRespawnSec = 18f,
+        wizardRespawnSec = 32f,
         bossRespawnSec = 45f
     ),
     HARD(
         label = "HARD",
         accentColorArgb = 0xFFFF5260L,
-        skeletonCount = 6,
+        skeletonCount = 5,
         wizardCount = 3,
+        wizardSpawnChance = 0.95f,
         bossCount = 1,
-        enemyHpMult = 1.50f,
+        mobHpMult = 1.35f,
+        bossHpMult = 1.50f,
         enemyDmgMult = 1.45f,
         telegraphBonusSec = 0.0f,
         enableFireTornado = true,
         skeletonGold = 25,
         wizardGold = 95,
         bossGold = 400,
-        skeletonRespawnSec = 18f,
-        wizardRespawnSec = 40f,
+        skeletonRespawnSec = 20f,
+        wizardRespawnSec = 38f,
         bossRespawnSec = 60f
     )
 }
 
-/** Tiga tier musuh Hell Battleground. */
+/** Tiga tier musuh Hell Battleground dengan skala piksel proporsional terhadap Hero (`~53 world px`). */
 enum class HellEnemyKind(
     val actorId: String,
     val displayName: String,
@@ -165,32 +196,32 @@ enum class HellEnemyKind(
     SKELETON(
         actorId = "skeleton",
         displayName = "Skeleton",
-        baseMaxHp = 180f,
+        baseMaxHp = 185f,
         baseContactDmg = 28f,
-        moveSpeed = 76f,
+        moveSpeed = 74f,
         halfWidth = 14f,
-        heightPx = 38f,
-        drawScale = 1.42f
+        heightPx = 44f,
+        drawScale = 1.35f
     ),
     EVIL_WIZARD(
         actorId = "evil_wizard",
         displayName = "Evil Wizard",
         baseMaxHp = 340f,
-        baseContactDmg = 40f,
-        moveSpeed = 92f,
+        baseContactDmg = 42f,
+        moveSpeed = 90f,
         halfWidth = 18f,
-        heightPx = 56f,
-        drawScale = 0.68f
+        heightPx = 62f,
+        drawScale = 0.92f
     ),
     DEMON_LORD(
         actorId = "demon_lord",
         displayName = "DEMON LORD",
-        baseMaxHp = 1850f,
-        baseContactDmg = 68f,
-        moveSpeed = 72f,
-        halfWidth = 36f,
-        heightPx = 86f,
-        drawScale = 0.86f
+        baseMaxHp = 2600f,
+        baseContactDmg = 78f,
+        moveSpeed = 82f,
+        halfWidth = 48f,
+        heightPx = 128f,
+        drawScale = 1.32f
     )
 }
 
@@ -211,6 +242,7 @@ enum class HellEnemyAiState {
 /** Platform satu arah di dalam arena Neraka yang bisa dipijak & dilompati musuh dan Boss. */
 @Immutable
 data class HellPlatformLedge(
+    val sectionIndex: Int,
     val leftX: Float,
     val rightX: Float,
     val surfaceY: Float
@@ -218,10 +250,13 @@ data class HellPlatformLedge(
     val centerX: Float get() = (leftX + rightX) * 0.5f
 }
 
-/** Satu entitas musuh aktif (dimutasi in-place di loop 60 Hz untuk menghindari GC spike). */
+/** Satu entitas musuh aktif yang terikat pada seksi Hell masing-masing (zero-allocation 60 Hz). */
 class HellEnemyEntity(
     val slotId: Int,
     val kind: HellEnemyKind,
+    val sectionIndex: Int,
+    val minZoneX: Float,
+    val maxZoneX: Float,
     var homeX: Float,
     var homeY: Float,
     var x: Float = homeX,
@@ -243,6 +278,7 @@ class HellEnemyEntity(
     var armorShredRemainingSec: Float = 0f,
     var stunRemainingSec: Float = 0f,
     var phaseTwoTriggered: Boolean = false,
+    var bossAwakened: Boolean = false,
     var hasDealtAttackHit: Boolean = false,
     var activeSkillIndex: Int = 0,
     var leapStartX: Float = homeX,
@@ -297,6 +333,8 @@ data class HellBattleHudSnapshot(
     val isBattleModeActive: Boolean = false,
     val activeForm: HellHeroForm = HellHeroForm.HELL_KNIGHT,
     val difficulty: HellDifficulty = HellDifficulty.NORMAL,
+    val currentSection: HellSection = HellSection.SEC_1_OUTSKIRTS,
+    val inBossSanctum: Boolean = false,
     val heroHp: Int = 750,
     val heroMaxHp: Int = 750,
     val heroSp: Int = 200,
@@ -323,6 +361,17 @@ data class HellBattleHudSnapshot(
     val aliveWizards: Int = 0
 )
 
+/** Sinyal audio combat & boss per tick simulasi agar pertarungan terasa hidup dan menggelegar! */
+data class HellCombatAudioCues(
+    val critHit: Boolean = false,
+    val bossRoar: Boolean = false,
+    val bossSlam: Boolean = false,
+    val bossDefeated: Boolean = false,
+    val heroHurt: Boolean = false,
+    val morphBurst: Boolean = false,
+    val bossBgmActive: Boolean = false
+)
+
 /** Output satu tick simulasi Hell Battleground yang dikonsumsi `WorldScreen` / `WorldViewModel`. */
 data class HellStepEvents(
     val goldAwarded: Int = 0,
@@ -332,5 +381,13 @@ data class HellStepEvents(
     val exitedBattleModeNow: Boolean = false,
     val blockedByDeathTimeoutSec: Int = 0,
     val cameraTrauma: Float = 0f,
-    val yggdrasilHealedFullNow: Boolean = false
+    val yggdrasilHealedFullNow: Boolean = false,
+    val audioCues: HellCombatAudioCues = HellCombatAudioCues()
+)
+
+/** Hasil instan satu tombol aksi tempur (ATK / DASH / SKILL / ULT) untuk kamera & SFX langsung. */
+data class HellActionFeedback(
+    val triggered: Boolean = false,
+    val cameraTrauma: Float = 0f,
+    val landedCrit: Boolean = false
 )

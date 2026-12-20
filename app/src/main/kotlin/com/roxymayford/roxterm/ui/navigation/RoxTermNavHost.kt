@@ -216,6 +216,44 @@ fun RoxTermNavHost(
             override fun onTickBossMusicDucking() {
                 deps.soundController.syncBossFightMusicDucking()
             }
+
+            override fun onHellAttack(isShadow: Boolean) {
+                deps.soundController.play(
+                    id = if (isShadow) SfxId.HELL_SHADOW_SLASH else SfxId.HELL_SWORD_SLASH,
+                    gain = 1.15f
+                )
+            }
+
+            override fun onHellCritHit() {
+                deps.soundController.play(SfxId.HELL_CRIT_HIT, gain = 1.25f)
+            }
+
+            override fun onHellDash() {
+                deps.soundController.play(SfxId.HELL_DASH, gain = 1.05f)
+            }
+
+            override fun onHellSkill(isShadow: Boolean) {
+                deps.soundController.play(
+                    id = if (isShadow) SfxId.HELL_VOID_SKILL else SfxId.HELL_FLAME_SKILL,
+                    gain = 1.25f
+                )
+            }
+
+            override fun onHellUlt() {
+                deps.soundController.play(SfxId.HELL_ULT_IMPACT, gain = 1.35f)
+            }
+
+            override fun onHellMorph() {
+                deps.soundController.play(SfxId.HELL_MORPH, gain = 1.25f)
+            }
+
+            override fun onHellBossSlam() {
+                deps.soundController.play(SfxId.HELL_BOSS_SLAM, gain = 1.35f)
+            }
+
+            override fun onHellHeroHurt() {
+                deps.soundController.play(SfxId.HELL_HERO_HURT, gain = 1.20f)
+            }
         }
     }
 

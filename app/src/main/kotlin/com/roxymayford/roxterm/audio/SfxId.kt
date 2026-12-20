@@ -36,7 +36,17 @@ enum class SfxId(
     BOSS_SPLASH(R.raw.sfx_boss_splash, 1.00f, 550L),
     BOSS_SURGE(R.raw.sfx_boss_surge, 1.00f, 650L),
     BOSS_CATCH(R.raw.sfx_boss_catch, 1.00f, 800L),
-    GOD_CHIME(R.raw.sfx_god_chime, 1.00f, 450L);
+    GOD_CHIME(R.raw.sfx_god_chime, 1.00f, 450L),
+    HELL_SWORD_SLASH(R.raw.sfx_hell_sword_slash, 0.90f, 70L),
+    HELL_SHADOW_SLASH(R.raw.sfx_hell_shadow_slash, 0.90f, 70L),
+    HELL_CRIT_HIT(R.raw.sfx_hell_crit_hit, 0.95f, 80L),
+    HELL_DASH(R.raw.sfx_hell_dash, 0.85f, 120L),
+    HELL_FLAME_SKILL(R.raw.sfx_hell_flame_skill, 0.95f, 220L),
+    HELL_VOID_SKILL(R.raw.sfx_hell_void_skill, 0.95f, 220L),
+    HELL_ULT_IMPACT(R.raw.sfx_hell_ult_impact, 1.00f, 400L),
+    HELL_MORPH(R.raw.sfx_hell_morph, 0.95f, 350L),
+    HELL_BOSS_SLAM(R.raw.sfx_hell_boss_slam, 1.00f, 260L),
+    HELL_HERO_HURT(R.raw.sfx_hell_hero_hurt, 0.95f, 180L);
 
     /** Durasi auto-ducking BGM Boss (ms) agar auman, gigitan, dan cipratan Boss tidak pernah kalah suara. */
     val bossDuckDurationMs: Long
@@ -47,6 +57,8 @@ enum class SfxId(
             BOSS_SPLASH -> 1_100L
             BOSS_BITE -> 900L
             BOSS_CATCH -> 1_800L
+            HELL_ULT_IMPACT -> 1_100L
+            HELL_BOSS_SLAM -> 950L
             else -> 0L
         }
 }

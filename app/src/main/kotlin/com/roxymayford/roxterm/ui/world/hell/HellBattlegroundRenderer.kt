@@ -68,10 +68,7 @@ object HellBattlegroundRenderer {
     ) {
         if (!controller.isBattleModeActive) return
         val sheet = hellActors?.get(controller.activeForm.actorId) ?: return
-        val scale = when (controller.activeForm) {
-            HellHeroForm.NIGHTBORNE -> 0.88f
-            HellHeroForm.HELL_KNIGHT -> 0.80f
-        }
+        val scale = controller.activeForm.drawScale
         val blinkAlpha = if (controller.heroHurtFlashSec > 0f) {
             0.55f
         } else if (controller.heroInvulnSec > 0f && ((controller.heroAnimElapsedMs / 65L) % 2L == 0L)) {

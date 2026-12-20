@@ -147,16 +147,16 @@ fun HellBattlegroundHudOverlay(
                     bgColor = Color(0xFF121E36),
                     label = "SP ${hud.heroSp}",
                     width = 180.dp,
-                    height = 13.dp
+                    height = 15.dp
                 )
             }
         }
 
-        // ── 2. TENGAH ATAS: Boss HP Bar / Boss Respawn Timer + Mode Badge ──
+        // ── 2. TENGAH ATAS: Header Seksi (SEC 1..3) atau Boss HP / Respawn di Ruang Boss (SEC 4) ──
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .width(268.dp),
+                .width(276.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -164,17 +164,26 @@ fun HellBattlegroundHudOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val title = if (hud.bossAlive) {
-                    if (hud.bossPhaseTwo) "${hud.bossName} · PHASE II" else hud.bossName
-                } else {
-                    "BOSS RESPAWN: ${formatMmSs(hud.bossRespawnRemainingSec)}"
+                val title = when {
+                    hud.inBossSanctum && hud.bossAlive -> {
+                        if (hud.bossPhaseTwo) "${hud.bossName} · PHASE II" else hud.bossName
+                    }
+                    hud.inBossSanctum && !hud.bossAlive -> {
+                        "BOSS RESPAWN: ${formatMmSs(hud.bossRespawnRemainingSec)}"
+                    }
+                    else -> hud.currentSection.title
+                }
+                val titleCol = when {
+                    hud.inBossSanctum && hud.bossAlive -> Color(0xFFFFCC74)
+                    hud.inBossSanctum -> Color(0xFF9AE6B4)
+                    else -> Color(hud.currentSection.accentColorArgb)
                 }
                 Text(
                     text = title,
                     fontFamily = RoxPixelDisplayFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 11.sp,
-                    color = if (hud.bossAlive) Color(0xFFFFCC74) else Color(0xFF9AE6B4)
+                    color = titleCol
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -190,7 +199,7 @@ fun HellBattlegroundHudOverlay(
                             .clickable(onClick = onTogglePause)
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
-                    if (hud.bossAlive) {
+                    if (hud.inBossSanctum && hud.bossAlive) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = "${(hud.bossHpFraction * 100f).toInt()}%",
@@ -203,17 +212,17 @@ fun HellBattlegroundHudOverlay(
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
-            if (hud.bossAlive) {
+            if (hud.inBossSanctum && hud.bossAlive) {
                 FlatGradientBar(
                     ratio = hud.bossHpFraction,
                     leftColor = Color(0xFFE2362A),
                     rightColor = Color(0xFFFF8838),
                     bgColor = Color(0xFF361216),
                     label = "",
-                    width = 268.dp,
-                    height = 13.dp
+                    width = 276.dp,
+                    height = 14.dp
                 )
-            } else {
+            } else if (hud.inBossSanctum && !hud.bossAlive) {
                 val totalRespawn = hud.difficulty.bossRespawnSec.coerceAtLeast(1f)
                 val progress = 1f - (hud.bossRespawnRemainingSec / totalRespawn).coerceIn(0f, 1f)
                 FlatGradientBar(
@@ -221,10 +230,33 @@ fun HellBattlegroundHudOverlay(
                     leftColor = Color(0xFF2FA866),
                     rightColor = Color(0xFF8EF5AE),
                     bgColor = Color(0xFF14241C),
-                    label = "SKEL ${hud.aliveSkeletons} · WIZ ${hud.aliveWizards}",
-                    width = 268.dp,
-                    height = 14.dp
+                    label = "MENUNGGU DEMON LORD...",
+                    width = 276.dp,
+                    height = 15.dp
                 )
+            } else {
+                val hint = if (hud.currentSection == HellSection.SEC_3_THRESHOLD) {
+                    "← MASUK KE KIRI: RUANG BOSS DEMON LORD!"
+                } else {
+                    "← KE KIRI KE RUANG BOSS  •  SKEL ${hud.aliveSkeletons} · WIZ ${hud.aliveWizards}"
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xB8140C22))
+                        .border(1.dp, Color(hud.currentSection.accentColorArgb).copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = hint,
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        color = Color(0xFFF0E6FF)
+                    )
+                }
             }
         }
 
@@ -726,7 +758,7 @@ private fun FlatGradientBar(
                 text = label,
                 fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (height >= 16.dp) 11.sp else 9.sp,
+                fontSize = if (height >= 16.dp) 11.sp else 10.sp,
                 color = Color.White,
                 modifier = Modifier.padding(start = 6.dp)
             )
