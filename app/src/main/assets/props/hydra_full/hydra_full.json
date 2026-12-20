@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "hydra_full",
+  "image": "sheet.png",
+  "frameWidth": 304,
+  "frameHeight": 192,
+  "columns": 4,
+  "anchor": {
+    "x": 152,
+    "y": 180
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        175,
+        175,
+        175,
+        175
+      ],
+      "fps": 5.71,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

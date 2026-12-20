@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "npc_nest",
+  "image": "sheet.png",
+  "frameWidth": 192,
+  "frameHeight": 72,
+  "columns": 4,
+  "anchor": {
+    "x": 96,
+    "y": 68
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        340,
+        340,
+        340,
+        340
+      ],
+      "fps": 2.9,
+      "loop": true
+    },
+    "night": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        280,
+        280,
+        280,
+        280
+      ],
+      "fps": 3.6,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

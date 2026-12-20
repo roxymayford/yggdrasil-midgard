@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "npc_nest_shelter",
+  "image": "sheet.png",
+  "frameWidth": 240,
+  "frameHeight": 120,
+  "columns": 4,
+  "anchor": {
+    "x": 120,
+    "y": 116
+  },
+  "animations": {
+    "back_normal": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        320,
+        320,
+        320,
+        320
+      ],
+      "fps": 3.1,
+      "loop": true
+    },
+    "back_snow": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        260,
+        260,
+        260,
+        260
+      ],
+      "fps": 3.8,
+      "loop": true
+    },
+    "roof_normal": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        320,
+        320,
+        320,
+        320
+      ],
+      "fps": 3.1,
+      "loop": true
+    },
+    "roof_snow": {
+      "frames": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "durationsMs": [
+        260,
+        260,
+        260,
+        260
+      ],
+      "fps": 3.8,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

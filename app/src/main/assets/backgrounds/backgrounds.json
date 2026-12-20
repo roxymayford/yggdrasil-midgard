@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "width": 640,
+  "height": 360,
+  "transitionWidthPx": 48,
+  "parallaxSpeeds": {
+    "sky": 0.0,
+    "far": 0.2,
+    "near": 0.5
+  },
+  "zones": {
+    "hell": {
+      "sky": "hell_sky.png",
+      "far": "hell_far.png",
+      "near": "hell_near.png"
+    },
+    "earth": {
+      "sky": "earth_sky.png",
+      "far": "earth_far.png",
+      "near": "earth_near.png"
+    },
+    "heaven": {
+      "sky": "heaven_sky.png",
+      "far": "heaven_far.png",
+      "near": "heaven_near.png"
+    }
+  },
+  "earthSeasons": {
+    "spring": {
+      "sky": "earth_spring_sky.png",
+      "far": "earth_spring_far.png",
+      "near": "earth_spring_near.png"
+    },
+    "summer": {
+      "sky": "earth_summer_sky.png",
+      "far": "earth_summer_far.png",
+      "near": "earth_summer_near.png"
+    },
+    "autumn": {
+      "sky": "earth_autumn_sky.png",
+      "far": "earth_autumn_far.png",
+      "near": "earth_autumn_near.png"
+    },
+    "winter": {
+      "sky": "earth_winter_sky.png",
+      "far": "earth_winter_far.png",
+      "near": "earth_winter_near.png"
+    }
+  }
+}

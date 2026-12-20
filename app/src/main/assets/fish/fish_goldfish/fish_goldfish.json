@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "fish_goldfish",
+  "image": "sheet.png",
+  "frameWidth": 32,
+  "frameHeight": 24,
+  "columns": 4,
+  "anchor": {
+    "x": 16,
+    "y": 12
+  },
+  "animations": {
+    "swim": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        143,
+        143,
+        143,
+        143
+      ],
+      "fps": 7.0,
+      "loop": true
+    },
+    "bite": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        100,
+        100,
+        100,
+        100
+      ],
+      "fps": 10.0,
+      "loop": true
+    },
+    "struggle": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        77,
+        77,
+        77,
+        77
+      ],
+      "fps": 13.0,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "fish_minnow",
+  "image": "sheet.png",
+  "frameWidth": 32,
+  "frameHeight": 24,
+  "columns": 4,
+  "anchor": {
+    "x": 16,
+    "y": 12
+  },
+  "animations": {
+    "swim": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    },
+    "bite": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        91,
+        91,
+        91,
+        91
+      ],
+      "fps": 11.0,
+      "loop": true
+    },
+    "struggle": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        71,
+        71,
+        71,
+        71
+      ],
+      "fps": 14.0,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

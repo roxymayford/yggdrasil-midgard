@@ -1,0 +1,485 @@
+{
+  "schemaVersion": 1,
+  "id": "devil_unarmed",
+  "image": "body_sheet.png",
+  "frameWidth": 128,
+  "frameHeight": 128,
+  "columns": 8,
+  "anchor": {
+    "x": 64,
+    "y": 118
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        165,
+        170,
+        160,
+        150,
+        170,
+        155
+      ],
+      "fps": 6.19,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "durationsMs": [
+        85,
+        85,
+        85,
+        85,
+        85,
+        85,
+        85,
+        85
+      ],
+      "fps": 11.76,
+      "loop": true
+    },
+    "jump_up": {
+      "frames": [
+        14,
+        15,
+        16,
+        17
+      ],
+      "durationsMs": [
+        60,
+        80,
+        80,
+        85
+      ],
+      "fps": 13.11,
+      "loop": false
+    },
+    "fall": {
+      "frames": [
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "durationsMs": [
+        75,
+        75,
+        95,
+        90,
+        80,
+        80
+      ],
+      "fps": 12.12,
+      "loop": true
+    },
+    "land": {
+      "frames": [
+        24,
+        25,
+        26
+      ],
+      "durationsMs": [
+        60,
+        70,
+        80
+      ],
+      "fps": 14.29,
+      "loop": false
+    },
+    "action": {
+      "frames": [
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34
+      ],
+      "durationsMs": [
+        65,
+        60,
+        50,
+        55,
+        65,
+        65,
+        65,
+        75
+      ],
+      "fps": 16.0,
+      "loop": false
+    },
+    "shocked": {
+      "frames": [
+        35,
+        36,
+        37,
+        38
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.52,
+      "loop": true
+    },
+    "angry": {
+      "frames": [
+        39,
+        40,
+        41,
+        42
+      ],
+      "durationsMs": [
+        115,
+        115,
+        115,
+        115
+      ],
+      "fps": 8.7,
+      "loop": true
+    },
+    "grossed": {
+      "frames": [
+        43,
+        44,
+        45,
+        46
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    },
+    "happy": {
+      "frames": [
+        47,
+        48,
+        49,
+        50
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140
+      ],
+      "fps": 7.14,
+      "loop": true
+    },
+    "fish_cast": {
+      "frames": [
+        51,
+        52,
+        53,
+        54
+      ],
+      "durationsMs": [
+        90,
+        95,
+        90,
+        110
+      ],
+      "fps": 10.4,
+      "loop": false
+    },
+    "fish_wait": {
+      "frames": [
+        55,
+        56,
+        57,
+        58
+      ],
+      "durationsMs": [
+        280,
+        280,
+        220,
+        280
+      ],
+      "fps": 3.8,
+      "loop": true
+    },
+    "fish_bite": {
+      "frames": [
+        59,
+        60,
+        61,
+        62
+      ],
+      "durationsMs": [
+        110,
+        110,
+        110,
+        110
+      ],
+      "fps": 9.1,
+      "loop": true
+    },
+    "fish_fight": {
+      "frames": [
+        63,
+        64,
+        65,
+        66
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.5,
+      "loop": true
+    },
+    "fish_catch": {
+      "frames": [
+        67,
+        68,
+        69,
+        70
+      ],
+      "durationsMs": [
+        160,
+        170,
+        170,
+        160
+      ],
+      "fps": 6.1,
+      "loop": true
+    },
+    "rod_idle": {
+      "frames": [
+        71,
+        72,
+        73,
+        74
+      ],
+      "durationsMs": [
+        280,
+        280,
+        200,
+        280
+      ],
+      "fps": 3.8,
+      "loop": true
+    },
+    "rod_walk": {
+      "frames": [
+        75,
+        76,
+        77,
+        78,
+        79,
+        80
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.5,
+      "loop": true
+    },
+    "rod_jump": {
+      "frames": [
+        81,
+        82
+      ],
+      "durationsMs": [
+        180,
+        180
+      ],
+      "fps": 5.5,
+      "loop": false
+    },
+    "fish_fail": {
+      "frames": [
+        83,
+        84,
+        85,
+        86
+      ],
+      "durationsMs": [
+        240,
+        260,
+        260,
+        240
+      ],
+      "fps": 4.0,
+      "loop": true
+    },
+    "hold_small_idle": {
+      "frames": [
+        87,
+        88,
+        89,
+        90
+      ],
+      "durationsMs": [
+        280,
+        280,
+        200,
+        280
+      ],
+      "fps": 3.8,
+      "loop": true
+    },
+    "hold_small_walk": {
+      "frames": [
+        91,
+        92,
+        93,
+        94,
+        95,
+        96
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.5,
+      "loop": true
+    },
+    "hold_medium_idle": {
+      "frames": [
+        97,
+        98,
+        99,
+        100
+      ],
+      "durationsMs": [
+        280,
+        280,
+        200,
+        280
+      ],
+      "fps": 3.8,
+      "loop": true
+    },
+    "hold_medium_walk": {
+      "frames": [
+        101,
+        102,
+        103,
+        104,
+        105,
+        106
+      ],
+      "durationsMs": [
+        115,
+        115,
+        115,
+        115,
+        115,
+        115
+      ],
+      "fps": 8.7,
+      "loop": true
+    },
+    "hold_giant_idle": {
+      "frames": [
+        107,
+        108,
+        109,
+        110
+      ],
+      "durationsMs": [
+        280,
+        280,
+        280,
+        280
+      ],
+      "fps": 3.6,
+      "loop": true
+    },
+    "hold_giant_walk": {
+      "frames": [
+        111,
+        112,
+        113,
+        114,
+        115,
+        116
+      ],
+      "durationsMs": [
+        130,
+        130,
+        130,
+        130,
+        130,
+        130
+      ],
+      "fps": 7.7,
+      "loop": true
+    },
+    "hold_kraken_idle": {
+      "frames": [
+        117,
+        118,
+        119,
+        120
+      ],
+      "durationsMs": [
+        280,
+        280,
+        280,
+        280
+      ],
+      "fps": 3.6,
+      "loop": true
+    },
+    "hold_kraken_walk": {
+      "frames": [
+        121,
+        122,
+        123,
+        124,
+        125,
+        126
+      ],
+      "durationsMs": [
+        135,
+        135,
+        135,
+        135,
+        135,
+        135
+      ],
+      "fps": 7.4,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

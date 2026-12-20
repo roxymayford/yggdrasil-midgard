@@ -1,0 +1,45 @@
+[package]
+name = "yggdrasil-desktop"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+eframe = { version = "0.38.0", default-features = false, features = ["glow", "default_fonts", "clipboard", "x11", "wayland"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+rust-embed = { version = "8.14.0", default-features = false, features = ["include-exclude"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "io-util", "macros", "fs"] }
+russh = { version = "0.66.1", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm", "cipher-aes-cbc", "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption"] }
+russh-sftp = "4.0.0"
+vt100 = "0.18.1"
+directories = "6.0.0"
+sha2 = "0.11.3"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+arboard = "3.7.0"
+
+[target.'cfg(windows)'.dependencies]
+keyring = "4.2.0"
+rodio = { version = "0.20.1", default-features = false, features = ["wav"] }
+tray-icon = { version = "0.21.0", default-features = false }
+tauri-winrt-notification = "0.8.1"
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_UI_Shell",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

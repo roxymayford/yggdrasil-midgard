@@ -1,0 +1,223 @@
+{
+  "schemaVersion": 1,
+  "id": "pet_jormungandr",
+  "image": "sheet.png",
+  "frameWidth": 32,
+  "frameHeight": 32,
+  "columns": 8,
+  "anchor": {
+    "x": 16,
+    "y": 29
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        170,
+        170,
+        170,
+        170,
+        170,
+        170
+      ],
+      "fps": 5.88,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.52,
+      "loop": true
+    },
+    "run": {
+      "frames": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        80,
+        80,
+        80,
+        80,
+        80,
+        80
+      ],
+      "fps": 12.5,
+      "loop": true
+    },
+    "jump": {
+      "frames": [
+        7,
+        13,
+        14,
+        15
+      ],
+      "durationsMs": [
+        100,
+        100,
+        100,
+        100
+      ],
+      "fps": 10.0,
+      "loop": false
+    },
+    "fly": {
+      "frames": [
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        110,
+        110,
+        110,
+        110,
+        110,
+        110
+      ],
+      "fps": 9.09,
+      "loop": true
+    },
+    "affection": {
+      "frames": [
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    },
+    "sleep": {
+      "frames": [
+        18,
+        19,
+        20,
+        21
+      ],
+      "durationsMs": [
+        340,
+        340,
+        340,
+        340
+      ],
+      "fps": 2.94,
+      "loop": true
+    },
+    "eat": {
+      "frames": [
+        22,
+        23,
+        24,
+        25
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140
+      ],
+      "fps": 7.14,
+      "loop": true
+    },
+    "special": {
+      "frames": [
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "durationsMs": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120
+      ],
+      "fps": 8.33,
+      "loop": true
+    },
+    "mischief": {
+      "frames": [
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "durationsMs": [
+        120,
+        120,
+        120,
+        120,
+        120,
+        120
+      ],
+      "fps": 8.33,
+      "loop": true
+    },
+    "build_snowman": {
+      "frames": [
+        12,
+        13,
+        14,
+        15,
+        16,
+        17
+      ],
+      "durationsMs": [
+        140,
+        140,
+        140,
+        140,
+        140,
+        140
+      ],
+      "fps": 7.14,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

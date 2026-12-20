@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "greed_bot",
+  "image": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "columns": 8,
+  "anchor": {
+    "x": 24,
+    "y": 46
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1
+      ],
+      "durationsMs": [
+        260,
+        260
+      ],
+      "fps": 3.85,
+      "loop": true
+    },
+    "working": {
+      "frames": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        120,
+        120,
+        120,
+        120
+      ],
+      "fps": 8.33,
+      "loop": true
+    },
+    "waiting_input": {
+      "frames": [
+        6,
+        7
+      ],
+      "durationsMs": [
+        280,
+        280
+      ],
+      "fps": 3.57,
+      "loop": true
+    },
+    "error": {
+      "frames": [
+        8,
+        9,
+        10
+      ],
+      "durationsMs": [
+        110,
+        120,
+        110
+      ],
+      "fps": 8.82,
+      "loop": true
+    },
+    "disconnected": {
+      "frames": [
+        11
+      ],
+      "durationsMs": [
+        500
+      ],
+      "fps": 2.0,
+      "loop": false
+    }
+  },
+  "wearables": []
+}

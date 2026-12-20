@@ -1,0 +1,9 @@
+[Unit]
+Description=Run RoxTerm unified daily cleanup (inbox, outbox, and export cache)
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+
+[Install]
+WantedBy=timers.target

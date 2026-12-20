@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "hydra_boss",
+  "image": "sheet.png",
+  "frameWidth": 320,
+  "frameHeight": 160,
+  "columns": 4,
+  "anchor": {
+    "x": 160,
+    "y": 144
+  },
+  "animations": {
+    "emerge": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        170,
+        170,
+        170,
+        170
+      ],
+      "fps": 5.88,
+      "loop": true
+    },
+    "thrash": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

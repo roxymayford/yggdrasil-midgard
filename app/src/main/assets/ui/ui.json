@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 1,
+  "image": "ui_sheet.png",
+  "nineSlices": {
+    "hud_bar": {
+      "frame": {
+        "x": 0,
+        "y": 0,
+        "w": 40,
+        "h": 24
+      },
+      "margins": {
+        "left": 4,
+        "top": 4,
+        "right": 4,
+        "bottom": 4
+      }
+    },
+    "hud_panel": {
+      "frame": {
+        "x": 48,
+        "y": 0,
+        "w": 40,
+        "h": 24
+      },
+      "margins": {
+        "left": 4,
+        "top": 4,
+        "right": 4,
+        "bottom": 4
+      }
+    },
+    "speech_bubble": {
+      "frame": {
+        "x": 96,
+        "y": 0,
+        "w": 40,
+        "h": 18
+      },
+      "margins": {
+        "left": 6,
+        "top": 6,
+        "right": 6,
+        "bottom": 6
+      },
+      "tail": {
+        "x": 112,
+        "y": 20,
+        "w": 8,
+        "h": 6
+      }
+    },
+    "dialog_panel": {
+      "frame": {
+        "x": 144,
+        "y": 0,
+        "w": 44,
+        "h": 28
+      },
+      "margins": {
+        "left": 5,
+        "top": 5,
+        "right": 5,
+        "bottom": 5
+      }
+    }
+  },
+  "buttons": {
+    "dpad_left": {
+      "normal": {
+        "x": 0,
+        "y": 32,
+        "w": 28,
+        "h": 28
+      },
+      "pressed": {
+        "x": 48,
+        "y": 32,
+        "w": 28,
+        "h": 28
+      }
+    },
+    "dpad_right": {
+      "normal": {
+        "x": 96,
+        "y": 32,
+        "w": 28,
+        "h": 28
+      },
+      "pressed": {
+        "x": 144,
+        "y": 32,
+        "w": 28,
+        "h": 28
+      }
+    },
+    "btn_jump": {
+      "normal": {
+        "x": 0,
+        "y": 64,
+        "w": 36,
+        "h": 30
+      },
+      "pressed": {
+        "x": 48,
+        "y": 64,
+        "w": 36,
+        "h": 30
+      }
+    },
+    "btn_act": {
+      "normal": {
+        "x": 96,
+        "y": 64,
+        "w": 36,
+        "h": 30
+      },
+      "pressed": {
+        "x": 144,
+        "y": 64,
+        "w": 36,
+        "h": 30
+      }
+    }
+  }
+}

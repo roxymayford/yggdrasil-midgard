@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "hearth_bot",
+  "image": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "columns": 8,
+  "anchor": {
+    "x": 24,
+    "y": 46
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        180,
+        170,
+        180,
+        170,
+        180,
+        170,
+        180,
+        170
+      ],
+      "fps": 5.7,
+      "loop": true
+    },
+    "warming": {
+      "frames": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "durationsMs": [
+        110,
+        110,
+        110,
+        110,
+        110,
+        110,
+        110,
+        110
+      ],
+      "fps": 9.1,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

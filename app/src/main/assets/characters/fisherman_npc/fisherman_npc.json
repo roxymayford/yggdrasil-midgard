@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "fisherman_npc",
+  "image": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 52,
+  "columns": 4,
+  "anchor": {
+    "x": 24,
+    "y": 50
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        240,
+        240,
+        200,
+        240
+      ],
+      "fps": 4.3,
+      "loop": true
+    },
+    "greet": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        170,
+        170,
+        170,
+        170
+      ],
+      "fps": 5.9,
+      "loop": true
+    },
+    "offer_bait": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        190,
+        190,
+        190,
+        190
+      ],
+      "fps": 5.3,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

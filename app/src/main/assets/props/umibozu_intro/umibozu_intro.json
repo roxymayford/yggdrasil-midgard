@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "id": "umibozu_intro",
+  "image": "sheet.png",
+  "frameWidth": 320,
+  "frameHeight": 176,
+  "columns": 4,
+  "anchor": {
+    "x": 160,
+    "y": 158
+  },
+  "animations": {
+    "intro_bite": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "durationsMs": [
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135,
+        135
+      ],
+      "fps": 7.4,
+      "loop": false
+    }
+  },
+  "wearables": []
+}

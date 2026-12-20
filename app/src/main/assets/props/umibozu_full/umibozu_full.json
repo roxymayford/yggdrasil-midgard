@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "umibozu_full",
+  "image": "sheet.png",
+  "frameWidth": 288,
+  "frameHeight": 208,
+  "columns": 4,
+  "anchor": {
+    "x": 144,
+    "y": 196
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        175,
+        175,
+        175,
+        175
+      ],
+      "fps": 5.71,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

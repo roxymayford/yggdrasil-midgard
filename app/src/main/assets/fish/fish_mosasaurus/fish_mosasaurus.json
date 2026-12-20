@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "fish_mosasaurus",
+  "image": "sheet.png",
+  "frameWidth": 176,
+  "frameHeight": 64,
+  "columns": 4,
+  "anchor": {
+    "x": 88,
+    "y": 32
+  },
+  "animations": {
+    "swim": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        154,
+        154,
+        154,
+        154
+      ],
+      "fps": 6.5,
+      "loop": true
+    },
+    "bite": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.5,
+      "loop": true
+    },
+    "struggle": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        83,
+        83,
+        83,
+        83
+      ],
+      "fps": 12.0,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

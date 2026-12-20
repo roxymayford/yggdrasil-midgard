@@ -1,0 +1,34 @@
+# Android & Gradle build outputs
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Keystores & Secrets (NEVER COMMIT)
+*.jks
+*.keystore
+keystore.properties
+*.pem
+id_rsa*
+id_ed25519*
+.env
+.env.*
+
+# Art tooling & scratch previews (installed via scripts/setup_art_tools.sh)
+tools/pixelbolt/
+art/tmp/
+
+# Python bytecode caches
+__pycache__/
+*.pyc
+
+# Rust desktop build artifacts
+/desktop/target/
+
+

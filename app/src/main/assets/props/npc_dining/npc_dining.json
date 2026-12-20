@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "id": "npc_dining",
+  "image": "sheet.png",
+  "frameWidth": 160,
+  "frameHeight": 64,
+  "columns": 4,
+  "anchor": {
+    "x": 80,
+    "y": 60
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        340,
+        340,
+        340,
+        340
+      ],
+      "fps": 2.9,
+      "loop": true
+    },
+    "meal": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        220,
+        220,
+        220,
+        220
+      ],
+      "fps": 4.5,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

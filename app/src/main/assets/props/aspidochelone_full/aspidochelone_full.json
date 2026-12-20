@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "aspidochelone_full",
+  "image": "sheet.png",
+  "frameWidth": 160,
+  "frameHeight": 112,
+  "columns": 4,
+  "anchor": {
+    "x": 80,
+    "y": 104
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        180,
+        180,
+        180,
+        180
+      ],
+      "fps": 5.56,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

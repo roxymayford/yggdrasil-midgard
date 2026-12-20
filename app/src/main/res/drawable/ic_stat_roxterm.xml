@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Siluet monokrom pohon dunia Yggdrasil untuk ikon status bar notifikasi -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M9,2h6v1h-6zM7,3h10v2h-10zM5,5h14v1h-14zM4,6h16v1h-16zM5,7h14v1h-14zM3,8h18v1h-18zM2,9h20v1h-20zM3,10h18v1h-18zM5,11h14v1h-14zM8,12h8v1h-8zM9,13h6v2h-6zM9,15h2v2h-2zM13,15h2v2h-2zM8,17h3v1h-3zM13,17h3v1h-3zM6,18h12v1h-12zM4,19h5v1h-5zM11,19h2v2h-2zM15,19h5v1h-5zM3,20h4v1h-4zM17,20h4v1h-4z" />
+</vector>

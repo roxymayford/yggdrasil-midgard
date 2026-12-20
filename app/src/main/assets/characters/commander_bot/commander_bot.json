@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "commander_bot",
+  "image": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "columns": 8,
+  "anchor": {
+    "x": 24,
+    "y": 46
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1
+      ],
+      "durationsMs": [
+        320,
+        320
+      ],
+      "fps": 3.12,
+      "loop": true
+    },
+    "working": {
+      "frames": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        130,
+        130,
+        130,
+        130
+      ],
+      "fps": 7.69,
+      "loop": true
+    },
+    "waiting_input": {
+      "frames": [
+        6,
+        7
+      ],
+      "durationsMs": [
+        280,
+        280
+      ],
+      "fps": 3.57,
+      "loop": true
+    },
+    "error": {
+      "frames": [
+        8,
+        9,
+        10
+      ],
+      "durationsMs": [
+        110,
+        120,
+        110
+      ],
+      "fps": 8.82,
+      "loop": true
+    },
+    "disconnected": {
+      "frames": [
+        11
+      ],
+      "durationsMs": [
+        500
+      ],
+      "fps": 2.0,
+      "loop": false
+    }
+  },
+  "wearables": []
+}

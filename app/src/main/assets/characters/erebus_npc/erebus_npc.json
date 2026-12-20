@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "id": "erebus_npc",
+  "image": "sheet.png",
+  "frameWidth": 48,
+  "frameHeight": 48,
+  "columns": 8,
+  "anchor": {
+    "x": 24,
+    "y": 46
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "durationsMs": [
+        320,
+        320,
+        120,
+        320,
+        320,
+        110
+      ],
+      "fps": 4,
+      "loop": true
+    },
+    "greet": {
+      "frames": [
+        6,
+        7,
+        8,
+        9
+      ],
+      "durationsMs": [
+        140,
+        140,
+        150,
+        180
+      ],
+      "fps": 6,
+      "loop": true
+    },
+    "working": {
+      "frames": [
+        10,
+        11,
+        12,
+        13
+      ],
+      "durationsMs": [
+        160,
+        160,
+        160,
+        160
+      ],
+      "fps": 6,
+      "loop": true
+    },
+    "ready": {
+      "frames": [
+        14,
+        15,
+        16,
+        17
+      ],
+      "durationsMs": [
+        200,
+        200,
+        200,
+        220
+      ],
+      "fps": 5,
+      "loop": true
+    },
+    "alert": {
+      "frames": [
+        18,
+        19,
+        20,
+        21
+      ],
+      "durationsMs": [
+        110,
+        110,
+        110,
+        130
+      ],
+      "fps": 8,
+      "loop": true
+    },
+    "offline": {
+      "frames": [
+        22,
+        23
+      ],
+      "durationsMs": [
+        650,
+        650
+      ],
+      "fps": 2,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

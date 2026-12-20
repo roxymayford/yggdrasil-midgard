@@ -1,0 +1,191 @@
+{
+  "schemaVersion": 1,
+  "id": "wild_dragon",
+  "image": "body_sheet.png",
+  "frameWidth": 192,
+  "frameHeight": 72,
+  "columns": 8,
+  "anchor": {
+    "x": 68,
+    "y": 66
+  },
+  "animations": {
+    "idle": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        222,
+        222,
+        222,
+        222
+      ],
+      "fps": 4.5,
+      "loop": true
+    },
+    "walk": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        125,
+        125,
+        125,
+        125
+      ],
+      "fps": 8.0,
+      "loop": true
+    },
+    "jump": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        111,
+        111,
+        111,
+        111
+      ],
+      "fps": 9.0,
+      "loop": false
+    },
+    "run": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        95,
+        95,
+        95,
+        95
+      ],
+      "fps": 10.5,
+      "loop": true
+    },
+    "fly": {
+      "frames": [
+        12,
+        13,
+        14,
+        15
+      ],
+      "durationsMs": [
+        105,
+        105,
+        105,
+        105
+      ],
+      "fps": 9.5,
+      "loop": true
+    },
+    "special": {
+      "frames": [
+        16,
+        17,
+        18,
+        19
+      ],
+      "durationsMs": [
+        154,
+        154,
+        154,
+        154
+      ],
+      "fps": 6.5,
+      "loop": false
+    },
+    "sleep": {
+      "frames": [
+        20,
+        21,
+        22,
+        23
+      ],
+      "durationsMs": [
+        333,
+        333,
+        333,
+        333
+      ],
+      "fps": 3.0,
+      "loop": true
+    },
+    "eat": {
+      "frames": [
+        24,
+        25,
+        26,
+        27
+      ],
+      "durationsMs": [
+        182,
+        182,
+        182,
+        182
+      ],
+      "fps": 5.5,
+      "loop": true
+    },
+    "mischief": {
+      "frames": [
+        28,
+        29,
+        30,
+        31
+      ],
+      "durationsMs": [
+        111,
+        111,
+        111,
+        111
+      ],
+      "fps": 9.0,
+      "loop": true
+    },
+    "affection": {
+      "frames": [
+        32,
+        33,
+        34,
+        35
+      ],
+      "durationsMs": [
+        167,
+        167,
+        167,
+        167
+      ],
+      "fps": 6.0,
+      "loop": true
+    },
+    "build_snowman": {
+      "frames": [
+        36,
+        37,
+        38,
+        39
+      ],
+      "durationsMs": [
+        143,
+        143,
+        143,
+        143
+      ],
+      "fps": 7.0,
+      "loop": true
+    }
+  },
+  "wearables": []
+}

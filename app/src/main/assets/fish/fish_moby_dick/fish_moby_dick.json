@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "fish_moby_dick",
+  "image": "sheet.png",
+  "frameWidth": 224,
+  "frameHeight": 104,
+  "columns": 4,
+  "anchor": {
+    "x": 112,
+    "y": 52
+  },
+  "animations": {
+    "swim": {
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "durationsMs": [
+        182,
+        182,
+        182,
+        182
+      ],
+      "fps": 5.5,
+      "loop": true
+    },
+    "bite": {
+      "frames": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "durationsMs": [
+        118,
+        118,
+        118,
+        118
+      ],
+      "fps": 8.5,
+      "loop": true
+    },
+    "struggle": {
+      "frames": [
+        8,
+        9,
+        10,
+        11
+      ],
+      "durationsMs": [
+        91,
+        91,
+        91,
+        91
+      ],
+      "fps": 11.0,
+      "loop": true
+    }
+  },
+  "wearables": []
+}
