@@ -574,7 +574,7 @@ class HellBattlegroundController {
             heroAnimClip = when {
                 heroDashTimeSec > 0f && activeForm == HellHeroForm.HELL_KNIGHT -> "dash"
                 !playerGrounded && activeForm == HellHeroForm.HELL_KNIGHT -> if (playerVy < 0f) "jump" else "fall"
-                abs(playerVx) > 12f -> if (knightArmed) "run_armed" else "run"
+                abs(playerVx) > 12f -> "run"
                 else -> if (knightArmed) "idle_armed" else "idle"
             }
         }
@@ -588,7 +588,7 @@ class HellBattlegroundController {
         for (i in enemies.indices) {
             val enemy = enemies[i]
             val result = stepEnemy(enemy, dt, playerX, playerY, playerVx, currentSection.index)
-            if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.isAlive && enemy.bossAwakened) {
+            if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.isAlive) {
                 bossAliveNow = true
             }
             if (result.gold > 0) {

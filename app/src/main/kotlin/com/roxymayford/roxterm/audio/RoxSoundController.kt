@@ -210,8 +210,8 @@ class RoxSoundController(
 
     companion object {
         const val DEFAULT_VOLUME_PERCENT = 80
-        const val BOSS_BGM_NORMAL_RATIO = 0.42f
-        const val BOSS_BGM_DUCKED_RATIO = 0.18f
+        const val BOSS_BGM_NORMAL_RATIO = 1.00f
+        const val BOSS_BGM_DUCKED_RATIO = 0.65f
         private const val FOOTSTEP_PITCH_JITTER = 0.04f
         private const val DEFAULT_STEP_RANDOM_SEED = 707
     }

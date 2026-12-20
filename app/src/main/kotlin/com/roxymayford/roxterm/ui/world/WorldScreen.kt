@@ -2092,9 +2092,9 @@ fun WorldScreen(
                     onMoveRightChanged = { held ->
                         simulation.inputController.setActionHeld(GameAction.MOVE_RIGHT, held)
                     },
-                    onJumpPressed = {
-                        simulation.inputController.triggerEdge(GameAction.JUMP)
-                        onControlHaptic()
+                    onJumpHeldChanged = { held ->
+                        simulation.inputController.setActionHeld(GameAction.JUMP, held)
+                        if (held) onControlHaptic()
                     },
                     onAttackPressed = {
                         val isShadow = simulation.hellBattleController.activeForm == com.roxymayford.roxterm.ui.world.hell.HellHeroForm.NIGHTBORNE

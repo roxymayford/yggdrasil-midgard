@@ -70,7 +70,7 @@ fun HellBattlegroundHudOverlay(
     hellActors: LoadedHellActorsBundle?,
     onMoveLeftChanged: (Boolean) -> Unit,
     onMoveRightChanged: (Boolean) -> Unit,
-    onJumpPressed: () -> Unit,
+    onJumpHeldChanged: (Boolean) -> Unit,
     onAttackPressed: () -> Unit,
     onDashPressed: () -> Unit,
     onSkillPressed: () -> Unit,
@@ -313,8 +313,8 @@ fun HellBattlegroundHudOverlay(
                 onTap = onAttackPressed
             )
 
-            // Tombol JUMP tepat di sebelah kiri ATK
-            CircleActionButton(
+            // Tombol JUMP tepat di sebelah kiri ATK (mendukung tahan tombol agar lompatan penuh & tidak terpotong jumpCut!)
+            HoldCircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = (-104).dp, y = (-8).dp),
@@ -323,7 +323,7 @@ fun HellBattlegroundHudOverlay(
                 fillColor = Color(0xE0160E24),
                 iconKind = HellBtnIcon.UP,
                 label = "JUMP",
-                onTap = onJumpPressed
+                onHeldChanged = onJumpHeldChanged
             )
 
             // DASH (biru cyan) — dengan radial cooldown!
@@ -798,6 +798,56 @@ private fun HoldCircleMoveButton(
         Canvas(modifier = Modifier.size(size * 0.45f)) {
             drawMinimalIcon(iconKind, Color.White)
         }
+    }
+}
+
+@Composable
+private fun HoldCircleActionButton(
+    size: Dp,
+    ringColor: Color,
+    fillColor: Color,
+    iconKind: HellBtnIcon,
+    label: String,
+    onHeldChanged: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(fillColor)
+            .border(2.5.dp, ringColor, CircleShape)
+            .pointerInput(iconKind) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    onHeldChanged(true)
+                    try {
+                        waitForUpOrCancellation()
+                    } finally {
+                        onHeldChanged(false)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawMinimalIcon(
+                kind = iconKind,
+                color = Color.White,
+                centerOverride = Offset(this.size.width * 0.5f, this.size.height * 0.41f),
+                scale = this.size.minDimension * 0.22f
+            )
+        }
+        Text(
+            text = label,
+            fontFamily = RoxPixelDisplayFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 9.sp,
+            color = Color(0xFFF6F2FF),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 5.dp)
+        )
     }
 }
 

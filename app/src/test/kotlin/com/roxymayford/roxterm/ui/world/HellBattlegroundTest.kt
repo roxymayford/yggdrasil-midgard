@@ -303,9 +303,9 @@ class HellBattlegroundTest {
         assertTrue(ctrl.tryEnterBattleMode(hellX, world.spawnY, world))
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
 
-        // Baru masuk / baru menyerang -> memegang pedang saat lari (run_armed) & diam (idle_armed)!
+        // Baru masuk / baru menyerang -> lari memakai sprite run normal, diam memegang pedang (idle_armed)!
         ctrl.step(0.05f, world, hellX, world.spawnY, 80f, 0f, true, false)
-        assertEquals("run_armed", ctrl.heroAnimClip)
+        assertEquals("run", ctrl.heroAnimClip)
         ctrl.step(0.05f, world, hellX, world.spawnY, 0f, 0f, true, false)
         assertEquals("idle_armed", ctrl.heroAnimClip)
 

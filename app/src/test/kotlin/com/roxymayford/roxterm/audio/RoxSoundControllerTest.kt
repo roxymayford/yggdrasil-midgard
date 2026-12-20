@@ -202,12 +202,12 @@ class RoxSoundControllerTest {
         assertTrue(bgmStarted)
         assertEquals(RoxSoundController.BOSS_BGM_NORMAL_RATIO, bgmVolume, 0.001f)
 
-        // Saat Boss SAGA Roar berbunyi -> roar 1.0 penuh, BGM otomatis duck ke 0.18 agar tidak mengalahkan roar!
+        // Saat Boss SAGA Roar berbunyi -> roar 1.0 penuh, BGM otomatis duck ke BOSS_BGM_DUCKED_RATIO agar tetap lantang & epik!
         assertTrue(controller.play(SfxId.BOSS_SAGA_ROAR, gain = 1.45f))
         assertEquals(1.0f, player.calls.last().volume, 0.001f)
         assertEquals(RoxSoundController.BOSS_BGM_DUCKED_RATIO, bgmVolume, 0.001f)
 
-        // Setelah durasi ducking selesai -> BGM kembali ke level normal 0.42
+        // Setelah durasi ducking selesai -> BGM kembali ke level normal BOSS_BGM_NORMAL_RATIO
         nowMs += SfxId.BOSS_SAGA_ROAR.bossDuckDurationMs + 50L
         controller.syncBossFightMusicDucking()
         assertEquals(RoxSoundController.BOSS_BGM_NORMAL_RATIO, bgmVolume, 0.001f)
