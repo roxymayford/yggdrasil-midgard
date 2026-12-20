@@ -256,4 +256,48 @@ class HellBattlegroundTest {
         }
         assertTrue(sawJumpOrTelegraph, "Demon Lord boss must leap up onto elevated platforms to pursue camping players")
     }
+
+    @Test
+    fun `enemies walking off platform fall with gravity and never float in mid air`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON }
+        assertTrue(ctrl.tryEnterBattleMode(skel.x, world.spawnY, world))
+
+        // Paksa Skeleton berada di udara tanpa platform di bawahnya (simulasi terpental dari tepi platform)
+        skel.y = world.spawnY - 128f
+        skel.x = world.hellArcaneHallsRightX + 12f // celah kosong tanpa platform
+        repeat(40) {
+            ctrl.step(0.05f, world, skel.x, world.spawnY, 0f, 0f, true, false)
+        }
+        assertEquals(world.spawnY, skel.y, 1.5f, "Enemy off platform must fall smoothly to floor and never float")
+    }
+
+    @Test
+    fun `hell knight holds sword during combat and sheathes after 5_5s idle`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        val hellX = world.zoneBounds.hellEndWorldX - 180f
+        assertTrue(ctrl.tryEnterBattleMode(hellX, world.spawnY, world))
+        assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
+
+        // Baru masuk / baru menyerang -> memegang pedang saat lari (run_armed) & diam (idle_armed)!
+        ctrl.step(0.05f, world, hellX, world.spawnY, 80f, 0f, true, false)
+        assertEquals("run_armed", ctrl.heroAnimClip)
+        ctrl.step(0.05f, world, hellX, world.spawnY, 0f, 0f, true, false)
+        assertEquals("idle_armed", ctrl.heroAnimClip)
+
+        // Setelah diam ~6 detik (rentang 4-7 detik) tanpa menyerang -> sarungkan pedang balik ke idle biasa!
+        repeat(125) {
+            ctrl.step(0.05f, world, hellX, world.spawnY, 0f, 0f, true, false)
+        }
+        assertEquals("idle", ctrl.heroAnimClip, "Knight should sheathe sword back to unarmed idle after 4-7s idle")
+        ctrl.step(0.05f, world, hellX, world.spawnY, 80f, 0f, true, false)
+        assertEquals("run", ctrl.heroAnimClip, "Knight stays unarmed when running until next attack/skill")
+
+        // Begitu menyerang lagi -> langsung cabut pedang!
+        ctrl.triggerBasicAttack(hellX, world.spawnY, facingRight = true)
+        assertTrue(ctrl.knightWeaponArmedSec >= 5.0f)
+    }
 }

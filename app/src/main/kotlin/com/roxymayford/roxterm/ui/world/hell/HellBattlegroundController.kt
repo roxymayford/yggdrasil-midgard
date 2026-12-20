@@ -53,6 +53,9 @@ class HellBattlegroundController {
         private set
     var heroDashTimeSec: Float = 0f
         private set
+    /** Sisa waktu Hell Knight memegang pedang sebelum menyarungkannya saat diam 4–7 detik (`5.5s`). */
+    var knightWeaponArmedSec: Float = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+        private set
 
     // Cooldown seluruh aksi tempur & swap form
     var basicAtkCdSec: Float = 0f
@@ -201,6 +204,9 @@ class HellBattlegroundController {
         heroSp = heroSp.coerceAtMost(activeForm.maxSp)
         morphCdSec = MORPH_SWAP_COOLDOWN_SEC
         heroInvulnSec = maxOf(heroInvulnSec, 0.45f)
+        if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+        }
         triggerMorphBurst(playerX, playerY, toBattle = true)
         spawnFloatingText(
             text = "${activeForm.metaTag} FORM!",
@@ -221,6 +227,7 @@ class HellBattlegroundController {
         isPaused = false
         currentSection = resolveSectionAt(playerX)
         heroInvulnSec = 0.65f
+        knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
         triggerMorphBurst(playerX, playerY, toBattle = true)
         switchBannerRemainingSec = SWITCH_BANNER_DURATION_SEC
         isSwitchingToBattle = true
@@ -246,6 +253,9 @@ class HellBattlegroundController {
         basicAtkCdSec = activeForm.basicAtkCooldownSec
         heroActionLockSec = 0.24f
         heroAnimElapsedMs = 0L
+        if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+        }
         attackComboToggle = !attackComboToggle
         heroAnimClip = when (activeForm) {
             HellHeroForm.NIGHTBORNE -> "attack"
@@ -289,6 +299,9 @@ class HellBattlegroundController {
         if (!isBattleModeActive || isPaused || dashCdSec > 0f || heroHp <= 0f) return HellActionFeedback()
         dashCdSec = activeForm.dashCooldownSec
         val dir = if (facingRight) 1f else -1f
+        if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+        }
         heroDashTimeSec = if (activeForm == HellHeroForm.NIGHTBORNE) 0.18f else 0.22f
         heroDashVelocityX = dir * (if (activeForm == HellHeroForm.NIGHTBORNE) 540f else 430f)
         heroInvulnSec = maxOf(heroInvulnSec, if (activeForm == HellHeroForm.NIGHTBORNE) 0.36f else 0.28f)
@@ -329,6 +342,9 @@ class HellBattlegroundController {
         skillCdSec = activeForm.skillCooldownSec
         heroActionLockSec = 0.32f
         heroAnimElapsedMs = 0L
+        if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+        }
         val dir = if (facingRight) 1f else -1f
         val targetX = (playerX + dir * 70f).coerceIn(arenaLeftX + 20f, arenaRightX - 20f)
 
@@ -384,6 +400,9 @@ class HellBattlegroundController {
         heroActionLockSec = 0.44f
         heroInvulnSec = maxOf(heroInvulnSec, 0.55f)
         heroAnimElapsedMs = 0L
+        if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+        }
         val dir = if (facingRight) 1f else -1f
         val targetX = (playerX + dir * 84f).coerceIn(arenaLeftX + 24f, arenaRightX - 24f)
 
@@ -546,12 +565,17 @@ class HellBattlegroundController {
         heroSp = (heroSp + 6.5f * dt).coerceAtMost(activeForm.maxSp)
 
         heroAnimElapsedMs += (dt * 1_000f).toLong().coerceAtLeast(1L)
+        val isStandingIdle = playerGrounded && abs(playerVx) <= 12f && heroActionLockSec <= 0f && heroDashTimeSec <= 0f
+        if (activeForm == HellHeroForm.HELL_KNIGHT && isStandingIdle && knightWeaponArmedSec > 0f) {
+            knightWeaponArmedSec = (knightWeaponArmedSec - dt).coerceAtLeast(0f)
+        }
         if (heroActionLockSec <= 0f) {
+            val knightArmed = activeForm == HellHeroForm.HELL_KNIGHT && knightWeaponArmedSec > 0f
             heroAnimClip = when {
                 heroDashTimeSec > 0f && activeForm == HellHeroForm.HELL_KNIGHT -> "dash"
                 !playerGrounded && activeForm == HellHeroForm.HELL_KNIGHT -> if (playerVy < 0f) "jump" else "fall"
-                abs(playerVx) > 12f -> "run"
-                else -> "idle"
+                abs(playerVx) > 12f -> if (knightArmed) "run_armed" else "run"
+                else -> if (knightArmed) "idle_armed" else "idle"
             }
         }
 
@@ -978,11 +1002,14 @@ class HellBattlegroundController {
                     HellEnemyKind.DEMON_LORD -> 760f
                 }
                 if (!sameSection || dist > aggroRange) {
-                    // Tetap patroli santai di seksi masing-masing tanpa menyerbu pemain di seksi lain!
+                    // Tetap patroli santai di seksi masing-masing & berbalik di tepi platform (tidak pernah jalan ke udara!).
                     enemy.aiState = HellEnemyAiState.PATROL
+                    val currentPlat = findSupportingPlatform(enemy.x, enemy.y)
+                    val patrolMinX = if (currentPlat != null) maxOf(enemy.minZoneX, currentPlat.leftX + 14f) else enemy.minZoneX
+                    val patrolMaxX = if (currentPlat != null) minOf(enemy.maxZoneX, currentPlat.rightX - 14f) else enemy.maxZoneX
                     val stepX = enemy.patrolDir * (enemy.kind.moveSpeed * 0.42f) * dt
-                    enemy.x = (enemy.x + stepX).coerceIn(enemy.minZoneX, enemy.maxZoneX)
-                    if (abs(enemy.x - enemy.homeX) > 90f || enemy.x <= enemy.minZoneX + 4f || enemy.x >= enemy.maxZoneX - 4f) {
+                    enemy.x = (enemy.x + stepX).coerceIn(patrolMinX, patrolMaxX)
+                    if (abs(enemy.x - enemy.homeX) > 90f || enemy.x <= patrolMinX + 2f || enemy.x >= patrolMaxX - 2f) {
                         enemy.patrolDir *= -1f
                     }
                     enemy.facingRight = enemy.patrolDir > 0f
@@ -1000,6 +1027,14 @@ class HellBattlegroundController {
             }
 
             HellEnemyAiState.DEAD -> Unit
+        }
+
+        // Gravitasi nyata & cek pijakan platform: musuh yang keluar tepi platform langsung jatuh ke lantai (anti-terbang!).
+        if (enemy.aiState != HellEnemyAiState.JUMPING &&
+            enemy.aiState != HellEnemyAiState.BLINK &&
+            enemy.aiState != HellEnemyAiState.DEAD
+        ) {
+            applyEnemyGravityAndSupport(enemy, dt)
         }
 
         if (enemy.hp <= 0f) {
@@ -1513,6 +1548,50 @@ class HellBattlegroundController {
         for (i in activeVfx.indices) activeVfx[i].active = false
     }
 
+    private fun findSupportingPlatform(x: Float, y: Float): HellPlatformLedge? {
+        for (i in platforms.indices) {
+            val p = platforms[i]
+            if (x >= p.leftX + 4f && x <= p.rightX - 4f && abs(y - p.surfaceY) <= 4f) {
+                return p
+            }
+        }
+        return null
+    }
+
+    private fun applyEnemyGravityAndSupport(enemy: HellEnemyEntity, dt: Float) {
+        if (enemy.y >= floorY - 1f && enemy.vy >= 0f) {
+            enemy.y = floorY
+            enemy.vy = 0f
+            return
+        }
+        if (enemy.vy >= 0f && findSupportingPlatform(enemy.x, enemy.y) != null) {
+            val plat = findSupportingPlatform(enemy.x, enemy.y)
+            if (plat != null) {
+                enemy.y = plat.surfaceY
+                enemy.vy = 0f
+                return
+            }
+        }
+        // Tidak ada pijakan di bawah kaki -> jatuh alami dengan gravitasi hingga mendarat di platform bawah atau lantai!
+        val prevY = enemy.y
+        enemy.vy = (enemy.vy + ENEMY_GRAVITY_PX_PER_SEC2 * dt).coerceAtMost(ENEMY_MAX_FALL_SPEED)
+        enemy.y += enemy.vy * dt
+        for (i in platforms.indices) {
+            val p = platforms[i]
+            if (enemy.x >= p.leftX + 4f && enemy.x <= p.rightX - 4f &&
+                prevY <= p.surfaceY + 2f && enemy.y >= p.surfaceY
+            ) {
+                enemy.y = p.surfaceY
+                enemy.vy = 0f
+                return
+            }
+        }
+        if (enemy.y >= floorY) {
+            enemy.y = floorY
+            enemy.vy = 0f
+        }
+    }
+
     private fun findPlatformNearInSection(sectionIndex: Int, targetX: Float, targetY: Float): HellPlatformLedge? {
         var best: HellPlatformLedge? = null
         var bestScore = Float.MAX_VALUE
@@ -1560,6 +1639,9 @@ class HellBattlegroundController {
         const val MORPH_SWAP_COOLDOWN_SEC = 6.0f
         const val MORPH_ANIM_DURATION_SEC = 0.58f
         const val SWITCH_BANNER_DURATION_SEC = 0.85f
+        const val KNIGHT_ARMED_IDLE_SHEATHE_SEC = 5.5f
+        private const val ENEMY_GRAVITY_PX_PER_SEC2 = 760f
+        private const val ENEMY_MAX_FALL_SPEED = 480f
         private const val MAX_VFX_SLOTS = 36
         private const val MAX_FLOATING_TEXTS = 24
     }

@@ -98,6 +98,18 @@
           "frameCount": 10,
           "fps": 11.0,
           "loop": false
+        },
+        "idle_armed": {
+          "row": 9,
+          "frameCount": 10,
+          "fps": 10.0,
+          "loop": true
+        },
+        "run_armed": {
+          "row": 10,
+          "frameCount": 10,
+          "fps": 13.0,
+          "loop": true
         }
       }
     },

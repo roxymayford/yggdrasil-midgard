@@ -160,6 +160,86 @@ def build_pvfx_pack() -> None:
     print(f"Packed {len(effects)} PVFX strips into {OUT_PVFX} ({total_kb:.1f} KiB)")
 
 
+def build_knight_armed_frames(base_frames: list[Image.Image], is_run: bool) -> list[Image.Image]:
+    """Composites Hero Knight's authentic steel greatsword (exact atk0 palette & 1px outline) into his hand."""
+    # Exact palette sampled from Hero Knight Colour1 _Attack.png frame 0
+    OUTLINE = (24, 20, 37, 255)
+    STEEL_HI = (232, 232, 224, 255)
+    STEEL_MID = (192, 194, 184, 255)
+    STEEL_SHD = (132, 138, 134, 255)
+    GOLD_HI = (214, 166, 78, 255)
+    GOLD_SHD = (140, 96, 44, 255)
+
+    def draw_greatsword(frame: Image.Image, grip_x: int, grip_y: int, angle_deg: float) -> Image.Image:
+        out = frame.copy()
+        sw = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+        px = sw.load()
+        import math
+        rad = math.radians(angle_deg)
+        ca, sa = math.cos(rad), math.sin(rad)
+        nx, ny = -sa, ca
+
+        # Inverse-mapped pixel-perfect rasterizer (ZERO interior holes / speckles!)
+        blade_mask: set[tuple[int, int]] = set()
+        for iy in range(max(0, grip_y - 32), min(sw.height, grip_y + 32)):
+            for ix in range(max(0, grip_x - 32), min(sw.width, grip_x + 32)):
+                dx = ix - grip_x
+                dy = iy - grip_y
+                u = dx * ca + dy * sa
+                v = dx * nx + dy * ny
+                col = None
+                if -3.2 <= u < 1.6 and abs(v) <= 0.85:
+                    col = GOLD_HI if u < -1.8 else GOLD_SHD
+                elif 1.6 <= u < 3.4 and abs(v) <= 3.1:
+                    col = GOLD_HI if v <= 0.2 else GOLD_SHD
+                elif 3.4 <= u <= 25.5:
+                    taper = 2.1 if u < 20.5 else max(0.35, 2.1 * (1.0 - (u - 20.5) / 5.5))
+                    if abs(v) <= taper:
+                        if v < -0.55:
+                            col = STEEL_HI
+                        elif v <= 0.55:
+                            col = STEEL_MID
+                        else:
+                            col = STEEL_SHD
+                if col is not None:
+                    px[ix, iy] = col
+                    blade_mask.add((ix, iy))
+
+        # Crisp 1px outer silhouette around exact filled pixels
+        for ix, iy in list(blade_mask):
+            for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nxp, nyp = ix + ox, iy + oy
+                if (nxp, nyp) not in blade_mask and 0 <= nxp < sw.width and 0 <= nyp < sw.height:
+                    px[nxp, nyp] = OUTLINE
+
+        res = Image.new("RGBA", frame.size, (0, 0, 0, 0))
+        res.alpha_composite(sw)
+        res.alpha_composite(out)
+        # Re-stamp crossguard + grip in front of hand for crisp hold readability
+        for iy in range(max(0, grip_y - 6), min(sw.height, grip_y + 6)):
+            for ix in range(max(0, grip_x - 6), min(sw.width, grip_x + 6)):
+                if (ix, iy) in blade_mask:
+                    dx = ix - grip_x
+                    dy = iy - grip_y
+                    u = dx * ca + dy * sa
+                    if -2.8 <= u <= 3.3:
+                        res.putpixel((ix, iy), px[ix, iy])
+        return res
+
+    armed: list[Image.Image] = []
+    for idx, fr in enumerate(base_frames):
+        if is_run:
+            # Battle sprint carry: broad sword angled cleanly back & slightly upward from trailing hand!
+            bob = -1 if idx in (1, 2, 6, 7) else 0
+            sway = -1 if idx in (0, 1, 2, 3, 4) else 1
+            armed.append(draw_greatsword(fr, grip_x=48 + sway, grip_y=63 + bob, angle_deg=194.0))
+        else:
+            # Combat ready idle: broad sword held firmly forward-right & angled slightly down-forward!
+            bob = 1 if idx in (4, 5, 6, 7) else 0
+            armed.append(draw_greatsword(fr, grip_x=61, grip_y=62 + bob, angle_deg=24.0))
+    return armed
+
+
 def build_actors_pack() -> None:
     OUT_ACTORS.mkdir(parents=True, exist_ok=True)
     actors: dict[str, dict] = {}
@@ -178,13 +258,17 @@ def build_actors_pack() -> None:
         fw=80, fh=80, foot_y=64, align_bottom=False,
     )
 
-    # 2. Hell Knight (Hero Knight Colour1/Outline, 120x80 native)
+    # 2. Hell Knight (Hero Knight Colour1/Outline, 120x80 native + idle_armed & run_armed!)
     kn_dir = SCRATCH / "char2" / "Colour1" / "Outline" / "120x80_PNGSheets"
+    kn_idle = slice_row(kn_dir / "_Idle.png", 120, 80, 10)
+    kn_run = slice_row(kn_dir / "_Run.png", 120, 80, 10)
+    kn_idle_armed = build_knight_armed_frames(kn_idle, is_run=False)
+    kn_run_armed = build_knight_armed_frames(kn_run, is_run=True)
     actors["hell_knight"] = pack_uniform_grid(
         "hell_knight",
         [
-            ("idle", slice_row(kn_dir / "_Idle.png", 120, 80, 10), 10.0, True),
-            ("run", slice_row(kn_dir / "_Run.png", 120, 80, 10), 13.0, True),
+            ("idle", kn_idle, 10.0, True),
+            ("run", kn_run, 13.0, True),
             ("jump", slice_row(kn_dir / "_Jump.png", 120, 80, 3), 10.0, False),
             ("fall", slice_row(kn_dir / "_Fall.png", 120, 80, 3), 10.0, True),
             ("dash", slice_row(kn_dir / "_Dash.png", 120, 80, 2), 12.0, True),
@@ -192,6 +276,8 @@ def build_actors_pack() -> None:
             ("combo", slice_row(kn_dir / "_AttackCombo2hit.png", 120, 80, 10), 15.0, False),
             ("hurt", slice_row(kn_dir / "_Hit.png", 120, 80, 1), 8.0, False),
             ("death", slice_row(kn_dir / "_Death.png", 120, 80, 10), 11.0, False),
+            ("idle_armed", kn_idle_armed, 10.0, True),
+            ("run_armed", kn_run_armed, 13.0, True),
         ],
         fw=120, fh=80, foot_y=80, align_bottom=False,
     )

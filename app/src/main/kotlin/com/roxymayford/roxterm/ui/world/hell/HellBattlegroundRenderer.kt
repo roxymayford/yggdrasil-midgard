@@ -283,12 +283,13 @@ object HellBattlegroundRenderer {
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL, HellEnemyAiState.JUMPING -> "walk"
             else -> "idle"
         }
-        HellEnemyKind.EVIL_WIZARD -> when (enemy.aiState) {
-            HellEnemyAiState.DEAD -> "death"
-            HellEnemyAiState.HURT -> "hurt"
-            HellEnemyAiState.JUMPING -> if (enemy.stateTimerSec < enemy.leapDurationSec * 0.5f) "jump" else "fall"
-            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "attack2" else "attack1"
-            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "run"
+        HellEnemyKind.EVIL_WIZARD -> when {
+            enemy.aiState == HellEnemyAiState.DEAD -> "death"
+            enemy.aiState == HellEnemyAiState.HURT -> "hurt"
+            enemy.vy > 20f -> "fall"
+            enemy.aiState == HellEnemyAiState.JUMPING -> if (enemy.stateTimerSec < enemy.leapDurationSec * 0.5f) "jump" else "fall"
+            enemy.aiState == HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "attack2" else "attack1"
+            enemy.aiState == HellEnemyAiState.CHASE || enemy.aiState == HellEnemyAiState.PATROL -> "run"
             else -> "idle"
         }
         HellEnemyKind.DEMON_LORD -> when (enemy.aiState) {
