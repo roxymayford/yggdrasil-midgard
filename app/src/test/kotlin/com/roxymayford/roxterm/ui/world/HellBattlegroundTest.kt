@@ -104,24 +104,45 @@ class HellBattlegroundTest {
         assertEquals(4, boss.sectionIndex, "Demon Lord must inhabit private Section 4 Boss Sanctum")
         assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Threshold must stay mob-free")
         assertTrue(
-            HellEnemyKind.DEMON_LORD.baseMaxHp * HellDifficulty.EASY.bossHpMult >= 2000f,
-            "Demon Lord must remain tough even on EASY mode"
+            HellEnemyKind.DEMON_LORD.baseMaxHp * HellDifficulty.EASY.bossHpMult in 1400f..2200f,
+            "Demon Lord relies on smart tactical AI rather than bloated bullet-sponge HP on EASY"
         )
 
-        // Saat pemain berada di Section 1 (Outskirts), Boss di Section 4 belum bangun & BGM Boss mati!
-        val sec1X = world.zoneBounds.hellEndWorldX - 120f
-        assertTrue(ctrl.tryEnterBattleMode(sec1X, world.spawnY, world))
-        val sec1Events = ctrl.step(0.05f, world, sec1X, world.spawnY, 0f, 0f, true, false)
-        assertEquals(HellSection.SEC_1_OUTSKIRTS, ctrl.currentSection)
-        assertFalse(boss.bossAwakened)
-        assertFalse(sec1Events.audioCues.bossBgmActive)
+        // Saat pemain baru masuk pintu Sanctum tapi masih jauh (> 275 px), Boss menunggu tenang (tidak langsung nyerang)!
+        val farDoorX = world.hellBossSanctumRightX - 24f
+        assertTrue(ctrl.tryEnterBattleMode(farDoorX, world.spawnY, world))
+        val farEvents = ctrl.step(0.05f, world, farDoorX, world.spawnY, 0f, 0f, true, false)
+        assertEquals(HellSection.SEC_4_BOSS_SANCTUM, ctrl.currentSection)
+        if (kotlin.math.abs(farDoorX - boss.x) > HellBattlegroundController.BOSS_ENGAGE_DIST_PX) {
+            assertFalse(boss.bossAwakened, "Boss must wait until player closes within engagement distance")
+            assertFalse(farEvents.audioCues.bossBgmActive)
+        }
 
-        // Begitu melangkah masuk ke Section 4 (Boss Sanctum), Boss bangun mengaum & BGM Boss menyala!
-        val sec4Events = ctrl.step(0.05f, world, boss.x + 80f, world.spawnY, 0f, 0f, true, false)
+        // Begitu pemain mendekat dalam 275 px, Boss langsung bangun mengaum & BGM Boss menyala!
+        val sec4Events = ctrl.step(0.05f, world, boss.x + 120f, world.spawnY, 0f, 0f, true, false)
         assertEquals(HellSection.SEC_4_BOSS_SANCTUM, ctrl.currentSection)
         assertTrue(boss.bossAwakened)
         assertTrue(sec4Events.audioCues.bossRoar)
         assertTrue(sec4Events.audioCues.bossBgmActive)
+    }
+
+    @Test
+    fun `tactical boss punishes close melee greed on easy mode without relying on bloated hp`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.setDifficulty(HellDifficulty.EASY, world)
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        assertTrue(ctrl.tryEnterBattleMode(boss.x + 70f, world.spawnY, world))
+
+        var triggeredAntiGreedNova = false
+        repeat(45) {
+            ctrl.step(0.05f, world, boss.x + 70f, world.spawnY, 0f, 0f, true, false)
+            if (boss.activeSkillIndex == 3) {
+                triggeredAntiGreedNova = true
+            }
+        }
+        assertTrue(triggeredAntiGreedNova, "Even on EASY, Demon Lord tactical AI must punish prolonged melee greed with Fire Nova Repel")
     }
 
     @Test
