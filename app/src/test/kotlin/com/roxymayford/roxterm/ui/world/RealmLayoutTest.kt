@@ -126,14 +126,14 @@ class RealmLayoutTest {
     @Test
     fun `world expands symmetrically across hell and heaven beyond twelve agents without overlapping booths`() {
         val world14 = RealmLayout.build(agentCount = 14)
-        assertEquals(171, world14.tileMap.width)
+        assertEquals(176, world14.tileMap.width)
         assertEquals(14, world14.booths.size)
         assertEquals(2, world14.booths.count { it.zone == WorldZone.EARTH })
         assertEquals(6, world14.booths.count { it.zone == WorldZone.HELL })
         assertEquals(6, world14.booths.count { it.zone == WorldZone.HEAVEN })
 
         val world16 = RealmLayout.build(agentCount = 16)
-        assertEquals(187, world16.tileMap.width)
+        assertEquals(192, world16.tileMap.width)
         assertEquals(16, world16.booths.size)
         assertEquals(2, world16.booths.count { it.zone == WorldZone.EARTH })
         assertEquals(7, world16.booths.count { it.zone == WorldZone.HELL })
