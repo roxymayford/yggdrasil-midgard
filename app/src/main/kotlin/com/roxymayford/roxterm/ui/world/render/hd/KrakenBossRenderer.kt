@@ -213,14 +213,14 @@ object KrakenBossRenderer {
         val srcOffset = IntOffset(col * activeAtlas.atlas.frameWidth, row * activeAtlas.atlas.frameHeight)
         val srcSize = IntSize(activeAtlas.atlas.frameWidth, activeAtlas.atlas.frameHeight)
 
-        // Saat emergence 0 -> 1, tubuh raksasa naik dari bawah permukaan air danau!
+        // Saat emergence 0 -> 1, tubuh & mata raksasa menjulang jelas di atas permukaan air danau!
         val anchorRatioY = activeAtlas.atlas.anchor.y.toFloat() / activeAtlas.atlas.frameHeight.toFloat()
-        val submergedDropPx = (1f - emergence) * (dstH * 0.88f)
+        val submergedDropPx = (1f - emergence) * (dstH * 0.50f)
         val dstLeft = (screenCenterX - dstW * 0.5f).roundToInt()
         val dstTop = (surfaceScreenY - dstH * anchorRatioY + submergedDropPx).roundToInt()
 
-        // Potong di sedikit bawah garis permukaan air agar tampak benar-benar keluar dari dalam danau.
-        val clipBottom = (surfaceScreenY + 14f * worldScale).coerceAtMost(drawScope.size.height)
+        // Potong tipis di garis permukaan air agar pangkal tampak terendam tanpa menenggelamkan mata/wajah.
+        val clipBottom = (surfaceScreenY + 6f * worldScale).coerceAtMost(drawScope.size.height)
         drawScope.clipRect(
             left = 0f,
             top = 0f,
@@ -314,25 +314,25 @@ object KrakenBossRenderer {
             else -> suckerFill
         }
 
-        // 1. Sulur/Ekor Dermaga & Tanah Kanan Dekat (menerobos tepi kanan -> dermaga -> rumput kanan!)
+        // 1. Sulur kanan-dalam (melengkung gagah dari permukaan air, tetap di dalam tepi danau tanpa menginjak dermaga!).
         val t1Prog = ((emergence - 0.12f) / 0.45f).coerceIn(0f, 1f)
         if (t1Prog > 0.02f) {
             val wave = sin((tSec * 3.8f * thrashMult).toDouble()).toFloat()
             val curl = cos((tSec * 4.6f * thrashMult).toDouble()).toFloat()
             drawArticulatedTentacle(
                 drawScope = drawScope,
-                p0x = rightBank - 24f,
+                p0x = rightBank - 46f,
                 p0y = surfaceY + 1f,
-                p1x = rightBank - 4f + wave * 4f,
-                p1y = surfaceY - 26f * t1Prog + curl * 4f,
-                p2x = rightBank + 28f * t1Prog + curl * 4f,
-                p2y = surfaceY - 12f * t1Prog + wave * 3f,
-                p3x = rightBank + 62f * t1Prog + wave * 3f,
-                p3y = surfaceY - 1f - abs(curl) * 3f * t1Prog,
-                baseRadiusWorld = 9.5f,
+                p1x = rightBank - 36f + wave * 4f,
+                p1y = surfaceY - 38f * t1Prog + curl * 4f,
+                p2x = rightBank - 20f + curl * 4f,
+                p2y = surfaceY - 56f * t1Prog + wave * 3f,
+                p3x = rightBank - 10f + wave * 4f,
+                p3y = surfaceY - 22f * t1Prog - abs(curl) * 4f * t1Prog,
+                baseRadiusWorld = 9.0f,
                 tipRadiusWorld = 2.4f,
                 suckerSide = 1f,
-                touchesGround = t1Prog > 0.72f,
+                touchesGround = false,
                 surfaceWorldY = surfaceY,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
@@ -346,25 +346,25 @@ object KrakenBossRenderer {
             )
         }
 
-        // 2. Sulur/Ekor Tanah Kiri (menerobos tepi kiri danau -> melengkung keluar mencengkeram tanah rumput kiri!)
+        // 2. Sulur kiri-dalam (melengkung keluar dari air di sisi kiri dalam tepi danau, bebas buih di atas rumput!).
         val t2Prog = ((emergence - 0.22f) / 0.46f).coerceIn(0f, 1f)
         if (t2Prog > 0.02f) {
             val wave = sin((tSec * 3.4f * thrashMult + 1.4f).toDouble()).toFloat()
             val curl = cos((tSec * 4.2f * thrashMult + 0.8f).toDouble()).toFloat()
             drawArticulatedTentacle(
                 drawScope = drawScope,
-                p0x = leftBank + 22f,
+                p0x = leftBank + 46f,
                 p0y = surfaceY + 1f,
-                p1x = leftBank + 4f + wave * 4f,
-                p1y = surfaceY - 38f * t2Prog - curl * 5f,
-                p2x = leftBank - 26f * t2Prog - curl * 4f,
-                p2y = surfaceY - 18f * t2Prog + wave * 3f,
-                p3x = leftBank - 56f * t2Prog + wave * 3f,
-                p3y = surfaceY - 1f - abs(wave) * 3f * t2Prog,
-                baseRadiusWorld = 9.5f,
+                p1x = leftBank + 36f + wave * 4f,
+                p1y = surfaceY - 44f * t2Prog - curl * 5f,
+                p2x = leftBank + 20f - curl * 4f,
+                p2y = surfaceY - 62f * t2Prog + wave * 3f,
+                p3x = leftBank + 10f + wave * 4f,
+                p3y = surfaceY - 24f * t2Prog - abs(wave) * 4f * t2Prog,
+                baseRadiusWorld = 9.0f,
                 tipRadiusWorld = 2.4f,
                 suckerSide = -1f,
-                touchesGround = t2Prog > 0.72f,
+                touchesGround = false,
                 surfaceWorldY = surfaceY,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
@@ -378,25 +378,25 @@ object KrakenBossRenderer {
             )
         }
 
-        // 3. Sulur/Ekor Jauh Tanah Kanan (melengkung tinggi melewati atas Devil -> menghujam ke tanah rumput jauh kanan!)
+        // 3. Sulur lengkung tinggi kanan (di atas permukaan air danau, tidak merayap ke bawah kaki pemain!).
         val t3Prog = ((emergence - 0.40f) / 0.45f).coerceIn(0f, 1f)
         if (t3Prog > 0.02f) {
             val wave = sin((tSec * 3.1f * thrashMult + 2.5f).toDouble()).toFloat()
             val curl = cos((tSec * 3.9f * thrashMult + 1.9f).toDouble()).toFloat()
             drawArticulatedTentacle(
                 drawScope = drawScope,
-                p0x = rightBank - 48f,
+                p0x = rightBank - 92f,
                 p0y = surfaceY + 1f,
-                p1x = rightBank + 4f + wave * 6f,
-                p1y = surfaceY - 96f * t3Prog + curl * 6f,
-                p2x = rightBank + 74f * t3Prog + curl * 5f,
-                p2y = surfaceY - 68f * t3Prog + wave * 5f,
-                p3x = rightBank + 104f * t3Prog + wave * 4f,
-                p3y = surfaceY - 2f - abs(curl) * 4f * t3Prog,
-                baseRadiusWorld = 8.8f,
+                p1x = rightBank - 72f + wave * 6f,
+                p1y = surfaceY - 76f * t3Prog + curl * 6f,
+                p2x = rightBank - 40f + curl * 5f,
+                p2y = surfaceY - 102f * t3Prog + wave * 5f,
+                p3x = rightBank - 24f + wave * 6f,
+                p3y = surfaceY - 64f * t3Prog - abs(curl) * 4f * t3Prog,
+                baseRadiusWorld = 8.4f,
                 tipRadiusWorld = 2.2f,
                 suckerSide = 1f,
-                touchesGround = t3Prog > 0.78f,
+                touchesGround = false,
                 surfaceWorldY = surfaceY,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,

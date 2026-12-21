@@ -6,6 +6,7 @@ import com.roxymayford.roxterm.ui.world.render.CelestialOrbitMath
 import com.roxymayford.roxterm.ui.world.render.CharacterAtlas
 import com.roxymayford.roxterm.ui.world.render.ParallaxBackgroundMath
 import com.roxymayford.roxterm.ui.world.render.TorchLightMath
+import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
 import com.roxymayford.roxterm.ui.world.tile.ZoneBounds
 import kotlin.math.cos
@@ -147,7 +148,7 @@ class ParallaxBackgroundMathTest {
         assertEquals(earthCenterX, CelestialOrbitMath.orbitWorldX(sunNoon, bounds), 1e-2f)
         assertEquals(CelestialOrbitMath.ZENITH_WORLD_Y, CelestialOrbitMath.orbitWorldY(sunNoon), 1e-2f)
         assertTrue(CelestialOrbitMath.ZENITH_WORLD_Y < CelestialOrbitMath.BG_WORLD_TOP_Y)
-        assertTrue(CelestialOrbitMath.HORIZON_WORLD_Y <= 480f)
+        assertTrue(CelestialOrbitMath.HORIZON_WORLD_Y <= RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE)
 
         val sunSunrise = CelestialOrbitMath.sunAngleRad(21_600f)
         assertTrue(CelestialOrbitMath.orbitWorldX(sunSunrise, bounds) < earthCenterX)

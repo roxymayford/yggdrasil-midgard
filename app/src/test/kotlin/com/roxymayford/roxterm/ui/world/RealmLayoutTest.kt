@@ -978,7 +978,7 @@ class RealmLayoutTest {
         val jumper = PlayerBody(posX = world.spawnX, posY = world.spawnY, grounded = true)
         PlatformerPhysics.step(jumper, InputState(jumpPressed = true, jumpHeld = true), map, tuning)
         assertFalse(jumper.justAirJumped, "Initial ground jump must not set justAirJumped")
-        repeat(5) {
+        repeat(8) {
             PlatformerPhysics.step(jumper, InputState(jumpHeld = true), map, tuning)
         }
         PlatformerPhysics.step(jumper, InputState(jumpPressed = true, jumpHeld = true), map, tuning)

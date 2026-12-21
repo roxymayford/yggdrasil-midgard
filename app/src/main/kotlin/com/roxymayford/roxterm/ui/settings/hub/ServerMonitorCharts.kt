@@ -1,5 +1,6 @@
 package com.roxymayford.roxterm.ui.settings.hub
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -29,7 +30,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -50,7 +53,9 @@ import com.roxymayford.roxterm.domain.model.ServerMetricFormatter
 import com.roxymayford.roxterm.domain.model.ServerMonitorSnapshot
 import com.roxymayford.roxterm.domain.model.ServerRamProcessEntry
 import com.roxymayford.roxterm.domain.model.ServerResourceMetrics
+import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -58,14 +63,17 @@ private val ChartCardBg = Color(0xFF14121B)
 private val ChartCardBorder = Color(0xFF2A2638)
 private val ChartGridLine = Color(0xFF262234)
 private val ChartViolet = Color(0xFF9C6BFF)
-private val ChartVioletAreaTop = Color(0x449C6BFF)
+private val ChartVioletPeak = Color(0x559C6BFF)
+private val ChartVioletAreaTop = Color(0x4A9C6BFF)
 private val ChartCyan = Color(0xFF22B8FF)
-private val ChartPeakGrey = Color(0xFF9CA3AF)
+private val ChartCyanAreaTop = Color(0x2E22B8FF)
 private val ChartTextPrimary = Color(0xFFF3F4F6)
 private val ChartTextMuted = Color(0xFF9CA3AF)
-private val ChartTooltipBg = Color(0xF21D192B)
-private val ChartTooltipBorder = Color(0xFF4B4268)
+private val ChartTooltipBg = Color(0xF51E1A2D)
+private val ChartTooltipBorder = Color(0xFF5D4E88)
 private val ChartHairline = Color(0xB3E2E8F0)
+private val ChartBarTrack = Color(0xFF221E2E)
+private val ChartSelectedRing = Color(0xFFD9C7FF)
 
 private val AgentEmeraldText = Color(0xFF34D399)
 private val AgentEmeraldBg = Color(0xFF0A2A20)
@@ -86,9 +94,354 @@ private const val AGENT_RAM_SOFT_LIMIT_MB = 20f
 private const val AGENT_RAM_HARD_LIMIT_MB = 28f
 
 /**
- * Kumpulan 5 kartu grafik pemantauan server bergaya gelap-ungu SemutSSH (`Pemakaian CPU`,
- * `Pemakaian memori`, `Load rata-rata (1 menit)`, `Pemakaian disk`, dan `Jaringan`) lengkap
- * dengan interaksi ketuk/seret untuk garis vertikal dan tooltip titik waktu.
+ * Ringkasan agregat rentang penuh metrik CPU (`Sekarang`, `Rata-rata`, dan `Puncak`).
+ */
+internal data class CpuRangeSummary(
+    val currentPct: Float,
+    val averagePct: Float,
+    val peakPct: Float
+)
+
+/**
+ * Satu batang agregat waktu untuk grafik batang ujung bulat CPU (periode kosong memiliki `hasData = false`).
+ */
+internal data class CpuBarBucket(
+    val startTs: Long,
+    val endTs: Long,
+    val label: String,
+    val fullRangeLabel: String,
+    val avgPct: Float,
+    val peakPct: Float,
+    val sampleCount: Int,
+    val hasData: Boolean
+)
+
+/**
+ * Ringkasan half-gauge Memori dengan `freeMb = (totalMb - usedMb).coerceAtLeast(0L)`.
+ */
+internal data class MemoryGaugeSummary(
+    val usedPct: Float,
+    val usedMb: Long,
+    val freeMb: Long,
+    val cachedBufMb: Long,
+    val totalMb: Long
+)
+
+/**
+ * Satu titik yang telah diproyeksikan berdasarkan **timestamp asli** (`xFrac` dalam `0f..1f`).
+ */
+internal data class TimestampChartSample(
+    val pointIndex: Int,
+    val point: ServerHistoryPoint,
+    val xFrac: Float,
+    val value: Float
+)
+
+/**
+ * Fungsi matematika murni untuk seluruh chart tab Server (bebas dependensi Android/Compose agar teruji di JVM).
+ */
+internal object ServerChartMath {
+
+    private const val DEFAULT_CPU_BUCKET_SEC = 900L
+    private const val MIN_GAP_THRESHOLD_SEC = 900.0
+    private const val GAP_INTERVAL_MULTIPLIER = 2.5
+
+    /**
+     * Menghitung ringkasan CPU rentang penuh: `currentPct` dari sampel terbaru (atau nilai live),
+     * sedangkan `averagePct` dan `peakPct` adalah agregat nyata dari seluruh [points].
+     */
+    fun computeCpuRangeSummary(
+        points: List<ServerHistoryPoint>,
+        fallbackCurrent: Float
+    ): CpuRangeSummary {
+        val safeFallback = sanitizePercent(fallbackCurrent)
+        if (points.isEmpty()) {
+            return CpuRangeSummary(
+                currentPct = safeFallback,
+                averagePct = safeFallback,
+                peakPct = safeFallback
+            )
+        }
+        var sumAvg = 0.0
+        var maxPeak = 0f
+        for (i in points.indices) {
+            val pt = points[i]
+            val avg = sanitizePercent(pt.cpuAvg)
+            val peak = sanitizePercent(pt.cpuPeak).coerceAtLeast(avg)
+            sumAvg += avg.toDouble()
+            if (peak > maxPeak) maxPeak = peak
+        }
+        val latest = sanitizePercent(points.last().cpuAvg)
+        val rangeAvg = (sumAvg / points.size.toDouble()).toFloat().coerceIn(0f, 100f)
+        return CpuRangeSummary(
+            currentPct = latest,
+            averagePct = rangeAvg,
+            peakPct = maxPeak.coerceIn(0f, 100f)
+        )
+    }
+
+    /**
+     * Mengelompokkan sampel CPU ke bucket **15 menit** (`900 dtk`).
+     * Bila tidak ada sampel pada sebuah periode, bucket tetap `hasData = false` (dibiarkan kosong, bukan `0%`).
+     */
+    fun computeCpuBuckets(
+        points: List<ServerHistoryPoint>,
+        preferredBucketSec: Long = DEFAULT_CPU_BUCKET_SEC,
+        maxBuckets: Int = 12
+    ): List<CpuBarBucket> {
+        if (points.isEmpty()) return emptyList()
+        val sorted = points.sortedBy { it.ts }
+        val validTs = sorted.all { it.ts > 0L }
+        if (!validTs || sorted.size == 1) {
+            return sorted.takeLast(maxBuckets).map { pt ->
+                val avg = sanitizePercent(pt.cpuAvg)
+                val peak = sanitizePercent(pt.cpuPeak).coerceAtLeast(avg)
+                val lbl = pt.label.ifBlank { pt.fullTime.ifBlank { "-" } }
+                CpuBarBucket(
+                    startTs = pt.ts,
+                    endTs = pt.ts,
+                    label = lbl,
+                    fullRangeLabel = pt.fullTime.ifBlank { lbl },
+                    avgPct = avg,
+                    peakPct = peak,
+                    sampleCount = 1,
+                    hasData = true
+                )
+            }
+        }
+
+        val minTs = sorted.first().ts
+        val maxTs = sorted.last().ts
+        val spanSec = (maxTs - minTs).coerceAtLeast(1L)
+        val stepSec = when {
+            spanSec <= preferredBucketSec * 2L -> {
+                val targetSlots = maxOf(2, minOf(maxBuckets, sorted.size))
+                maxOf(60L, ((spanSec + targetSlots - 1L) / targetSlots))
+            }
+            spanSec > preferredBucketSec * maxBuckets -> {
+                val minStep = (spanSec + maxBuckets - 1L) / maxBuckets
+                maxOf(preferredBucketSec, ((minStep + preferredBucketSec - 1L) / preferredBucketSec) * preferredBucketSec)
+            }
+            else -> preferredBucketSec
+        }
+
+        val startBucket = (minTs / stepSec) * stepSec
+        val endBucket = (maxTs / stepSec) * stepSec
+        val rawBucketCount = (((endBucket - startBucket) / stepSec).toInt() + 1).coerceIn(1, maxBuckets)
+        val firstBucketStart = endBucket - (rawBucketCount - 1L) * stepSec
+
+        val buckets = ArrayList<CpuBarBucket>(rawBucketCount)
+        for (idx in 0 until rawBucketCount) {
+            val bStart = firstBucketStart + idx * stepSec
+            val bEnd = bStart + stepSec
+            val isLast = idx == rawBucketCount - 1
+            var sumAvg = 0.0
+            var maxPeak = 0f
+            var count = 0
+            var firstLabel = ""
+            var firstFull = ""
+            for (p in sorted) {
+                val inBucket = if (isLast) p.ts in bStart..bEnd else p.ts >= bStart && p.ts < bEnd
+                if (inBucket) {
+                    if (count == 0) {
+                        firstLabel = p.label
+                        firstFull = p.fullTime
+                    }
+                    val a = sanitizePercent(p.cpuAvg)
+                    val pk = sanitizePercent(p.cpuPeak).coerceAtLeast(a)
+                    sumAvg += a.toDouble()
+                    if (pk > maxPeak) maxPeak = pk
+                    count += 1
+                }
+            }
+            val lbl = firstLabel.ifBlank { formatEpochShortLabel(bStart) }
+            val fullLbl = if (count > 0) {
+                "${formatEpochShortLabel(bStart)}–${formatEpochShortLabel(bEnd)}"
+            } else {
+                "${formatEpochShortLabel(bStart)}–${formatEpochShortLabel(bEnd)} (kosong)"
+            }
+            buckets.add(
+                CpuBarBucket(
+                    startTs = bStart,
+                    endTs = bEnd,
+                    label = lbl,
+                    fullRangeLabel = if (firstFull.isNotBlank() && count == 1) firstFull else fullLbl,
+                    avgPct = if (count > 0) (sumAvg / count.toDouble()).toFloat().coerceIn(0f, 100f) else 0f,
+                    peakPct = if (count > 0) maxPeak.coerceIn(0f, 100f) else 0f,
+                    sampleCount = count,
+                    hasData = count > 0
+                )
+            )
+        }
+        return buckets
+    }
+
+    /**
+     * Menghitung angka half-gauge Memori di mana `freeMb = (totalMb - usedMb).coerceAtLeast(0L)`.
+     */
+    fun computeMemorySummary(
+        res: ServerResourceMetrics,
+        history: List<ServerHistoryPoint>
+    ): MemoryGaugeSummary {
+        val total = res.memTotalMb.coerceAtLeast(0L)
+        val used = if (total > 0L) res.memUsedMb.coerceIn(0L, total) else res.memUsedMb.coerceAtLeast(0L)
+        val free = (total - used).coerceAtLeast(0L)
+        val cachedBuf = (res.memCachedMb + res.memBuffersMb).coerceAtLeast(0L)
+        val fallbackPct = if (total > 0L) (used.toFloat() * 100f / total.toFloat()) else 0f
+        val pct = sanitizePercent(history.lastOrNull()?.memPct ?: fallbackPct)
+        return MemoryGaugeSummary(
+            usedPct = pct,
+            usedMb = used,
+            freeMb = free,
+            cachedBufMb = cachedBuf,
+            totalMb = total
+        )
+    }
+
+    /**
+     * Memecah deret [points] menjadi segmen garis lurus terpisah berdasarkan **timestamp asli**,
+     * sehingga jeda data (`dt > max(medianInterval * 2.5, 900s)`) tampil sebagai jeda kosong nyata.
+     */
+    fun buildTimestampSegments(
+        points: List<ServerHistoryPoint>,
+        valueOf: (ServerHistoryPoint) -> Float
+    ): List<List<TimestampChartSample>> {
+        if (points.isEmpty()) return emptyList()
+        if (points.size == 1) {
+            val pt = points[0]
+            return listOf(listOf(TimestampChartSample(0, pt, 0.5f, sanitizeNonNegative(valueOf(pt)))))
+        }
+
+        val hasValidTimestamps = points.all { it.ts > 0L } && points.last().ts > points.first().ts
+        val minTs = if (hasValidTimestamps) points.first().ts else 0L
+        val spanTs = if (hasValidTimestamps) (points.last().ts - minTs).coerceAtLeast(1L) else (points.size - 1).toLong()
+
+        val gapThresholdSec = if (hasValidTimestamps) {
+            val deltas = ArrayList<Long>(points.size - 1)
+            for (i in 1 until points.size) {
+                val d = points[i].ts - points[i - 1].ts
+                if (d > 0L) deltas.add(d)
+            }
+            if (deltas.isEmpty()) {
+                MIN_GAP_THRESHOLD_SEC
+            } else {
+                deltas.sort()
+                val median = deltas[deltas.size / 2].toDouble()
+                maxOf(median * GAP_INTERVAL_MULTIPLIER, MIN_GAP_THRESHOLD_SEC)
+            }
+        } else {
+            Double.MAX_VALUE
+        }
+
+        val segments = ArrayList<List<TimestampChartSample>>()
+        var current = ArrayList<TimestampChartSample>()
+
+        for (i in points.indices) {
+            val pt = points[i]
+            val xFrac = if (hasValidTimestamps) {
+                ((pt.ts - minTs).toDouble() / spanTs.toDouble()).toFloat().coerceIn(0f, 1f)
+            } else {
+                (i.toFloat() / (points.size - 1).toFloat()).coerceIn(0f, 1f)
+            }
+            if (i > 0 && hasValidTimestamps) {
+                val dt = (pt.ts - points[i - 1].ts).toDouble()
+                if (dt > gapThresholdSec && current.isNotEmpty()) {
+                    segments.add(current)
+                    current = ArrayList()
+                }
+            }
+            current.add(TimestampChartSample(i, pt, xFrac, sanitizeNonNegative(valueOf(pt))))
+        }
+        if (current.isNotEmpty()) {
+            segments.add(current)
+        }
+        return segments
+    }
+
+    /**
+     * Mencari indeks sampel terdekat pada sumbu X berdasarkan posisi ketuk `touchFrac`.
+     */
+    fun findNearestSampleIndex(
+        segments: List<List<TimestampChartSample>>,
+        touchFrac: Float
+    ): Int? {
+        val target = touchFrac.coerceIn(0f, 1f)
+        var bestIdx: Int? = null
+        var bestDist = Float.MAX_VALUE
+        for (s in segments.indices) {
+            val seg = segments[s]
+            for (i in seg.indices) {
+                val sample = seg[i]
+                val d = abs(sample.xFrac - target)
+                if (d < bestDist) {
+                    bestDist = d
+                    bestIdx = sample.pointIndex
+                }
+            }
+        }
+        return bestIdx
+    }
+
+    /**
+     * Menghitung posisi tooltip `(x, y)` di dalam kanvas grafik agar **tidak pernah menutupi** titik/batang yang dipilih.
+     */
+    fun computeTooltipPlacement(
+        anchorX: Int,
+        anchorY: Int,
+        plotW: Int,
+        plotH: Int,
+        tipW: Int,
+        tipH: Int,
+        gapPx: Int = 10
+    ): Pair<Int, Int> {
+        val maxX = (plotW - tipW).coerceAtLeast(0)
+        val maxY = (plotH - tipH).coerceAtLeast(0)
+
+        // Coba tempatkan di kanan atau kiri titik agar titik yang dipilih selalu terlihat jelas.
+        val fitsRight = anchorX + gapPx + tipW <= plotW
+        val fitsLeft = anchorX - gapPx - tipW >= 0
+        val x = when {
+            anchorX <= plotW / 2 && fitsRight -> anchorX + gapPx
+            anchorX > plotW / 2 && fitsLeft -> anchorX - gapPx - tipW
+            fitsRight -> anchorX + gapPx
+            fitsLeft -> anchorX - gapPx - tipW
+            else -> (anchorX - tipW / 2).coerceIn(0, maxX)
+        }
+
+        // Bila tidak ada ruang kiri/kanan, geser vertikal ke atas atau bawah titik.
+        val horizontalClears = (x >= anchorX + gapPx) || (x + tipW <= anchorX - gapPx)
+        val y = if (horizontalClears) {
+            (anchorY - tipH / 2).coerceIn(0, maxY)
+        } else {
+            val aboveY = anchorY - tipH - gapPx
+            val belowY = anchorY + gapPx
+            when {
+                aboveY >= 0 -> aboveY
+                belowY <= maxY -> belowY
+                else -> 0
+            }
+        }
+        return x to y
+    }
+
+    private fun sanitizePercent(v: Float): Float = if (v.isFinite()) v.coerceIn(0f, 100f) else 0f
+
+    private fun sanitizeNonNegative(v: Float): Float = if (v.isFinite() && v > 0f) v else 0f
+
+    private fun formatEpochShortLabel(epochSec: Long): String {
+        val secInDay = ((epochSec % 86_400L) + 86_400L) % 86_400L
+        val hh = (secInDay / 3_600L).toInt()
+        val mm = ((secInDay % 3_600L) / 60L).toInt()
+        return String.format(Locale.US, "%02d:%02d", hh, mm)
+    }
+}
+
+/**
+ * Kumpulan kartu grafik pemantauan server bergaya gelap-ungu dengan tata letak `boardui.com`:
+ * 1. **CPU**: Rounded-top vertical bar chart per 15 menit (kosong = jeda, bukan 0%) + tile Rata-rata & Puncak rentang penuh.
+ * 2. **Memori**: Half gauge 180° dengan % terpakai di tengah + tile Terpakai/Kosong + area chart riwayat pendek.
+ * 3. **Load**: Area chart garis lurus berbasis timestamp + tile 1m, 5m, 15m.
+ * 4. **Disk & Jaringan**: Area chart garis lurus berbasis timestamp dengan jeda data & tooltip anti-tutup.
  */
 @Composable
 internal fun ServerMonitorChartsSection(
@@ -99,18 +452,18 @@ internal fun ServerMonitorChartsSection(
         Column(
             modifier = modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(ChartCardBg)
-                .border(1.dp, ChartCardBorder, RoundedCornerShape(8.dp))
+                .border(1.dp, ChartCardBorder, RoundedCornerShape(10.dp))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
                 text = "GRAFIK METRIK SERVER",
                 color = ChartTextPrimary,
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
+                fontSize = 13.sp
             )
             Text(
                 text = "Menunggu sampel pertama dari agen monitor server...",
@@ -132,91 +485,60 @@ internal fun ServerMonitorChartsSection(
     ) {
         ServerQuickStatusBar(resources = res)
 
-        // 1. Pemakaian CPU
-        val cpuAvg = latestPoint?.cpuAvg ?: res.cpuPercent
-        val cpuPeak = latestPoint?.cpuPeak ?: res.cpuPercent
-        SemutMetricChartCard(
-            title = "Pemakaian CPU",
-            subtitle = "${res.cpuCores} core · Load ${formatDecimals(res.load1, 2)}",
-            legendItems = listOf(
-                ChartLegendItem(
-                    label = "Rata-rata ${formatDecimals(cpuAvg, 1)}%",
-                    color = ChartViolet,
-                    isDashed = false
-                ),
-                ChartLegendItem(
-                    label = "Puncak ${formatDecimals(cpuPeak, 1)}%",
-                    color = ChartPeakGrey,
-                    isDashed = true
-                )
-            ),
-            points = history,
-            yMax = 100f,
-            yTickFormatter = { tick -> "${tick.roundToInt()}%" },
-            primaryValueOf = { it.cpuAvg },
-            secondaryValueOf = { it.cpuPeak },
-            secondaryColor = ChartPeakGrey,
-            secondaryDashed = true,
-            tooltipLinesOf = { pt ->
-                listOf(
-                    ChartTooltipLine("Rata-rata: ${formatDecimals(pt.cpuAvg, 1)}%", ChartViolet),
-                    ChartTooltipLine("Puncak: ${formatDecimals(pt.cpuPeak, 1)}%", ChartPeakGrey)
-                )
-            }
+        // 1. CPU: Rounded-top bar chart (15m buckets, empty = blank, full-range avg/peak tiles)
+        CpuRoundedBarChartCard(
+            cpuCores = res.cpuCores,
+            liveCpuPct = res.cpuPercent,
+            history = history
         )
 
-        // 2. Pemakaian memori
-        val fallbackMemPct = if (res.memTotalMb > 0L) {
-            (res.memUsedMb.toFloat() * 100f / res.memTotalMb.toFloat()).coerceIn(0f, 100f)
-        } else {
-            0f
-        }
-        val memPct = latestPoint?.memPct ?: fallbackMemPct
-        SemutMetricChartCard(
-            title = "Pemakaian memori",
-            subtitle = "${res.memUsedMb} / ${res.memTotalMb} MB terpakai",
-            legendItems = listOf(
-                ChartLegendItem(
-                    label = "Memori ${formatDecimals(memPct, 1)}%",
-                    color = ChartViolet,
-                    isDashed = false
-                )
-            ),
-            points = history,
-            yMax = 100f,
-            yTickFormatter = { tick -> "${tick.roundToInt()}%" },
-            primaryValueOf = { it.memPct },
-            tooltipLinesOf = { pt ->
-                listOf(
-                    ChartTooltipLine("Memori: ${formatDecimals(pt.memPct, 1)}%", ChartViolet)
-                )
-            }
+        // 2. Memori: Half gauge 180° + Terpakai/Kosong tiles + compact straight-line history area chart
+        MemoryGaugeAndHistoryCard(
+            resources = res,
+            history = history
         )
 
-        // 3. Load rata-rata (1 menit)
-        val currentLoad1 = latestPoint?.load1 ?: res.load1
+        // 3. Load: Straight-line area chart + 1m / 5m / 15m tiles below
         val maxLoadInHistory = history.maxOfOrNull { it.load1 } ?: 0f
         val loadYMax = computeNiceLoadCeiling(maxOf(maxLoadInHistory, res.load1))
-        SemutMetricChartCard(
-            title = "Load rata-rata (1 menit)",
-            subtitle = "5m: ${formatDecimals(res.load5, 2)} · 15m: ${formatDecimals(res.load15, 2)}",
-            legendItems = listOf(
-                ChartLegendItem(
-                    label = "Load ${formatDecimals(currentLoad1, 2)}",
-                    color = ChartViolet,
-                    isDashed = false
-                )
-            ),
+        TimestampAreaChartCard(
+            title = "Load rata-rata",
+            headerValue = formatDecimals(latestPoint?.load1 ?: res.load1, 2),
+            subtitle = "${res.cpuCores} core",
             points = history,
             yMax = loadYMax,
             yTickFormatter = { tick ->
                 if (loadYMax <= 2.5f) formatDecimals(tick, 2) else formatDecimals(tick, 1)
             },
             primaryValueOf = { it.load1 },
+            chartHeightDp = 128,
             tooltipLinesOf = { pt ->
-                listOf(
-                    ChartTooltipLine("Load 1m: ${formatDecimals(pt.load1, 2)}", ChartViolet)
-                )
+                listOf(ChartTooltipLine("Load 1m: ${formatDecimals(pt.load1, 2)}", ChartViolet))
+            },
+            footerContent = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MetricStatTile(
+                        dotColor = ChartViolet,
+                        label = "1m",
+                        value = formatDecimals(res.load1, 2),
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricStatTile(
+                        dotColor = ChartCyan,
+                        label = "5m",
+                        value = formatDecimals(res.load5, 2),
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricStatTile(
+                        dotColor = RamAvailableSlate,
+                        label = "15m",
+                        value = formatDecimals(res.load15, 2),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         )
 
@@ -227,24 +549,37 @@ internal fun ServerMonitorChartsSection(
             0f
         }
         val diskPct = latestPoint?.diskPct ?: fallbackDiskPct
-        SemutMetricChartCard(
+        val diskFreeGb = (res.diskTotalGb - res.diskUsedGb).coerceAtLeast(0f)
+        TimestampAreaChartCard(
             title = "Pemakaian disk",
-            subtitle = "/ · ${formatDecimals(res.diskUsedGb, 1)} / ${formatDecimals(res.diskTotalGb, 1)} GB",
-            legendItems = listOf(
-                ChartLegendItem(
-                    label = "Disk ${formatDecimals(diskPct, 1)}%",
-                    color = ChartViolet,
-                    isDashed = false
-                )
-            ),
+            headerValue = "${formatDecimals(diskPct, 1)}%",
+            subtitle = "Partisi /",
             points = history,
             yMax = 100f,
             yTickFormatter = { tick -> "${tick.roundToInt()}%" },
             primaryValueOf = { it.diskPct },
+            chartHeightDp = 116,
             tooltipLinesOf = { pt ->
-                listOf(
-                    ChartTooltipLine("Disk /: ${formatDecimals(pt.diskPct, 1)}%", ChartViolet)
-                )
+                listOf(ChartTooltipLine("Disk /: ${formatDecimals(pt.diskPct, 1)}%", ChartViolet))
+            },
+            footerContent = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MetricStatTile(
+                        dotColor = ChartViolet,
+                        label = "Terpakai",
+                        value = "${formatDecimals(res.diskUsedGb, 1)} GB",
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricStatTile(
+                        dotColor = RamAvailableSlate,
+                        label = "Kosong",
+                        value = "${formatDecimals(diskFreeGb, 1)} GB",
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         )
 
@@ -253,40 +588,981 @@ internal fun ServerMonitorChartsSection(
         val txBps = latestPoint?.netTxBps ?: res.netTxBps
         val maxNetHistory = history.maxOfOrNull { maxOf(it.netRxBps, it.netTxBps) } ?: 0f
         val netYMax = computeNiceBytesCeiling(maxOf(maxNetHistory, rxBps, txBps))
-        SemutMetricChartCard(
+        TimestampAreaChartCard(
             title = "Jaringan",
-            subtitle = "Non-loopback delta/dtk",
-            legendItems = listOf(
-                ChartLegendItem(
-                    label = "Masuk ${ServerMetricFormatter.formatRateBps(rxBps)}",
-                    color = ChartViolet,
-                    isDashed = false
-                ),
-                ChartLegendItem(
-                    label = "Keluar ${ServerMetricFormatter.formatRateBps(txBps)}",
-                    color = ChartCyan,
-                    isDashed = false
-                )
-            ),
+            headerValue = ServerMetricFormatter.formatRateBps(rxBps),
+            subtitle = "Delta/dtk",
             points = history,
             yMax = netYMax,
             yTickFormatter = { tick -> ServerMetricFormatter.formatAxisBytes(tick) },
             primaryValueOf = { it.netRxBps },
             secondaryValueOf = { it.netTxBps },
             secondaryColor = ChartCyan,
-            secondaryDashed = false,
+            chartHeightDp = 118,
             tooltipLinesOf = { pt ->
                 listOf(
-                    ChartTooltipLine(
-                        "Masuk: ${ServerMetricFormatter.formatRateBps(pt.netRxBps)}",
-                        ChartViolet
-                    ),
-                    ChartTooltipLine(
-                        "Keluar: ${ServerMetricFormatter.formatRateBps(pt.netTxBps)}",
-                        ChartCyan
+                    ChartTooltipLine("Masuk: ${ServerMetricFormatter.formatRateBps(pt.netRxBps)}", ChartViolet),
+                    ChartTooltipLine("Keluar: ${ServerMetricFormatter.formatRateBps(pt.netTxBps)}", ChartCyan)
+                )
+            },
+            footerContent = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    MetricStatTile(
+                        dotColor = ChartViolet,
+                        label = "Masuk",
+                        value = ServerMetricFormatter.formatRateBps(rxBps),
+                        modifier = Modifier.weight(1f)
                     )
+                    MetricStatTile(
+                        dotColor = ChartCyan,
+                        label = "Keluar",
+                        value = ServerMetricFormatter.formatRateBps(txBps),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun CpuRoundedBarChartCard(
+    cpuCores: Int,
+    liveCpuPct: Float,
+    history: List<ServerHistoryPoint>
+) {
+    val summary = remember(history, liveCpuPct) {
+        ServerChartMath.computeCpuRangeSummary(history, liveCpuPct)
+    }
+    val buckets = remember(history) {
+        ServerChartMath.computeCpuBuckets(history, preferredBucketSec = 900L, maxBuckets = 12)
+    }
+    var selectedBucketIdx by remember { mutableStateOf<Int?>(null) }
+    val activeIdx = selectedBucketIdx?.takeIf { idx ->
+        idx in buckets.indices && buckets[idx].hasData
+    }
+    val latestBuckets by rememberUpdatedState(buckets)
+    val latestActiveIdx by rememberUpdatedState(activeIdx)
+    val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f) }
+    val yLabels = remember { listOf("100%", "75%", "50%", "25%", "0%") }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ChartCardBg)
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Header: "Pemakaian CPU" + "Sekarang X%"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Pemakaian CPU",
+                    color = ChartTextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Sekarang ${formatDecimals(summary.currentPct, 1)}%",
+                    color = ChartTextPrimary,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            Text(
+                text = "$cpuCores core · 15m",
+                color = ChartTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(RamTrackBg)
+                    .border(1.dp, ChartCardBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        // Y-axis aligned with horizontal grid + Rounded-top bars
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(140.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AlignedYAxisLabels(
+                labels = yLabels,
+                verticalPadDp = 6f,
+                modifier = Modifier
+                    .width(34.dp)
+                    .fillMaxHeight()
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val list = latestBuckets
+                            if (list.isEmpty() || size.width <= 0) return@detectTapGestures
+                            val idx = ((offset.x / size.width.toFloat()) * list.size)
+                                .toInt()
+                                .coerceIn(0, list.lastIndex)
+                            selectedBucketIdx = when {
+                                !list[idx].hasData -> null
+                                latestActiveIdx == idx -> null
+                                else -> idx
+                            }
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                val list = latestBuckets
+                                if (list.isEmpty() || size.width <= 0) return@detectHorizontalDragGestures
+                                val idx = ((offset.x / size.width.toFloat()) * list.size)
+                                    .toInt()
+                                    .coerceIn(0, list.lastIndex)
+                                selectedBucketIdx = if (list[idx].hasData) idx else null
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                val list = latestBuckets
+                                if (list.isEmpty() || size.width <= 0) return@detectHorizontalDragGestures
+                                change.consume()
+                                val idx = ((change.position.x / size.width.toFloat()) * list.size)
+                                    .toInt()
+                                    .coerceIn(0, list.lastIndex)
+                                selectedBucketIdx = if (list[idx].hasData) idx else null
+                            }
+                        )
+                    }
+                    .drawWithCache {
+                        val vPad = 6.dp.toPx()
+                        val usableH = (size.height - vPad * 2f).coerceAtLeast(1f)
+                        val gridStroke = 1.dp.toPx()
+                        val selStroke = Stroke(width = 1.5.dp.toPx())
+
+                        onDrawBehind {
+                            for (g in 0 until GRID_LINE_COUNT) {
+                                val gy = vPad + (g.toFloat() / (GRID_LINE_COUNT - 1).toFloat()) * usableH
+                                drawLine(
+                                    color = ChartGridLine,
+                                    start = Offset(0f, gy),
+                                    end = Offset(size.width, gy),
+                                    strokeWidth = gridStroke,
+                                    pathEffect = gridDashEffect
+                                )
+                            }
+                            if (buckets.isEmpty()) return@onDrawBehind
+
+                            val n = buckets.size
+                            val slotW = size.width / n.toFloat()
+                            val barW = (slotW * 0.64f).coerceIn(5.dp.toPx(), 24.dp.toPx())
+                            val radius = CornerRadius(barW * 0.42f, barW * 0.42f)
+
+                            for (i in 0 until n) {
+                                val b = buckets[i]
+                                val bx = i * slotW + (slotW - barW) * 0.5f
+
+                                // Latar batang abu gelap = 100% kapasitas. Periode kosong tetap kosong (tanpa bar 0%).
+                                drawRoundRect(
+                                    color = ChartBarTrack,
+                                    topLeft = Offset(bx, vPad),
+                                    size = Size(barW, usableH),
+                                    cornerRadius = radius
+                                )
+                                if (!b.hasData) continue
+
+                                val peakFrac = (b.peakPct / 100f).coerceIn(0f, 1f)
+                                val avgFrac = (b.avgPct / 100f).coerceIn(0f, 1f)
+                                val peakH = (peakFrac * usableH).coerceAtLeast(if (b.peakPct > 0f) 3.dp.toPx() else 0f)
+                                val avgH = (avgFrac * usableH).coerceAtLeast(if (b.avgPct > 0f) 3.dp.toPx() else 0f)
+
+                                if (peakH > 0f) {
+                                    drawRoundRect(
+                                        color = ChartVioletPeak,
+                                        topLeft = Offset(bx, vPad + usableH - peakH),
+                                        size = Size(barW, peakH),
+                                        cornerRadius = radius
+                                    )
+                                }
+                                if (avgH > 0f) {
+                                    drawRoundRect(
+                                        color = ChartViolet,
+                                        topLeft = Offset(bx, vPad + usableH - avgH),
+                                        size = Size(barW, avgH),
+                                        cornerRadius = radius
+                                    )
+                                }
+                                if (activeIdx == i) {
+                                    drawRoundRect(
+                                        color = ChartSelectedRing,
+                                        topLeft = Offset(bx, vPad),
+                                        size = Size(barW, usableH),
+                                        cornerRadius = radius,
+                                        style = selStroke
+                                    )
+                                }
+                            }
+                        }
+                    }
+            ) {
+                if (buckets.isEmpty()) {
+                    Text(
+                        text = "Belum ada riwayat CPU",
+                        color = ChartTextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                } else if (activeIdx != null) {
+                    val b = buckets[activeIdx]
+                    val anchorXFrac = (activeIdx + 0.5f) / buckets.size.toFloat()
+                    val anchorYFrac = (1f - (b.peakPct / 100f).coerceIn(0.15f, 0.9f)).coerceIn(0.12f, 0.85f)
+                    ChartNonCoveringTooltipOverlay(
+                        anchorXFrac = anchorXFrac,
+                        anchorYFrac = anchorYFrac,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ChartTooltipBg)
+                                .border(1.dp, ChartTooltipBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = b.fullRangeLabel,
+                                color = ChartTextPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1
+                            )
+                            TooltipLineRow("Avg: ${formatDecimals(b.avgPct, 1)}%", ChartViolet)
+                            TooltipLineRow("Peak: ${formatDecimals(b.peakPct, 1)}%", ChartVioletPeak)
+                        }
+                    }
+                }
+            }
+        }
+
+        // X-axis labels aligned to bucket range
+        if (buckets.isNotEmpty()) {
+            val xLabels = remember(buckets) {
+                when {
+                    buckets.size == 1 -> listOf(buckets[0].label)
+                    buckets.size <= 3 -> buckets.map { it.label }
+                    else -> listOf(
+                        buckets.first().label,
+                        buckets[buckets.size / 2].label,
+                        buckets.last().label
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 40.dp),
+                horizontalArrangement = if (xLabels.size <= 1) Arrangement.Center else Arrangement.SpaceBetween
+            ) {
+                for (i in xLabels.indices) {
+                    Text(
+                        text = xLabels[i],
+                        color = ChartTextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Bottom tiles: true range-wide Rata-rata & Puncak
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MetricStatTile(
+                dotColor = ChartViolet,
+                label = "Rata-rata",
+                value = "${formatDecimals(summary.averagePct, 1)}%",
+                modifier = Modifier.weight(1f)
+            )
+            MetricStatTile(
+                dotColor = ChartVioletPeak,
+                label = "Puncak",
+                value = "${formatDecimals(summary.peakPct, 1)}%",
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MemoryGaugeAndHistoryCard(
+    resources: ServerResourceMetrics,
+    history: List<ServerHistoryPoint>
+) {
+    val mem = remember(resources, history) {
+        ServerChartMath.computeMemorySummary(resources, history)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ChartCardBg)
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Pemakaian memori",
+                color = ChartTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1
+            )
+            Text(
+                text = "Total ${mem.totalMb} MB",
+                color = ChartTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1
+            )
+        }
+
+        // 180° Speedometer-style half gauge with centered %
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(108.dp),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            val usedFrac = if (mem.totalMb > 0L) {
+                (mem.usedMb.toFloat() / mem.totalMb.toFloat()).coerceIn(0f, 1f)
+            } else {
+                (mem.usedPct / 100f).coerceIn(0f, 1f)
+            }
+            val cacheFrac = if (mem.totalMb > 0L) {
+                (mem.cachedBufMb.toFloat() / mem.totalMb.toFloat())
+                    .coerceIn(0f, (1f - usedFrac).coerceAtLeast(0f))
+            } else {
+                0f
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .width(206.dp)
+                    .height(104.dp)
+            ) {
+                val strokeW = 16.dp.toPx()
+                val arcSize = Size(size.width - strokeW, (size.width - strokeW))
+                val arcTopLeft = Offset(strokeW * 0.5f, strokeW * 0.5f)
+                val roundStroke = Stroke(width = strokeW, cap = StrokeCap.Round)
+
+                // Track 180°
+                drawArc(
+                    color = ChartBarTrack,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = roundStroke
+                )
+                // Cache+Buf cyan segment
+                if (cacheFrac > 0.01f) {
+                    val gap = if (usedFrac > 0.01f) 4f else 0f
+                    val startAngle = 180f + usedFrac * 180f + gap
+                    val sweep = (cacheFrac * 180f - gap).coerceAtLeast(1f)
+                    if (startAngle + sweep <= 360f) {
+                        drawArc(
+                            color = ChartCyan,
+                            startAngle = startAngle,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = arcTopLeft,
+                            size = arcSize,
+                            style = roundStroke
+                        )
+                    }
+                }
+                // Used violet segment
+                if (usedFrac > 0.005f) {
+                    drawArc(
+                        color = ChartViolet,
+                        startAngle = 180f,
+                        sweepAngle = (usedFrac * 180f).coerceAtLeast(2f),
+                        useCenter = false,
+                        topLeft = arcTopLeft,
+                        size = arcSize,
+                        style = roundStroke
+                    )
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(bottom = 8.dp)
+            ) {
+                Text(
+                    text = "${formatDecimals(mem.usedPct, 0)}%",
+                    color = ChartTextPrimary,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 24.sp,
+                    maxLines = 1
+                )
+                Text(
+                    text = "Terpakai",
+                    color = ChartTextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    maxLines = 1
+                )
+            }
+        }
+
+        // Tiles: Terpakai X MB & Kosong Y MB (Y = total - X)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            MetricStatTile(
+                dotColor = ChartViolet,
+                label = "Terpakai",
+                value = "${mem.usedMb} MB",
+                modifier = Modifier.weight(1f)
+            )
+            MetricStatTile(
+                dotColor = RamAvailableSlate,
+                label = "Kosong",
+                value = "${mem.freeMb} MB",
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Compact straight-line timestamp history area chart below
+        TimestampAreaPlot(
+            points = history,
+            yMax = 100f,
+            yTickFormatter = { tick -> "${tick.roundToInt()}%" },
+            primaryValueOf = { it.memPct },
+            chartHeightDp = 90,
+            tooltipLinesOf = { pt ->
+                listOf(ChartTooltipLine("Memori: ${formatDecimals(pt.memPct, 1)}%", ChartViolet))
+            }
+        )
+    }
+}
+
+@Composable
+private fun TimestampAreaChartCard(
+    title: String,
+    headerValue: String,
+    subtitle: String,
+    points: List<ServerHistoryPoint>,
+    yMax: Float,
+    yTickFormatter: (Float) -> String,
+    primaryValueOf: (ServerHistoryPoint) -> Float,
+    secondaryValueOf: ((ServerHistoryPoint) -> Float)? = null,
+    secondaryColor: Color = ChartCyan,
+    chartHeightDp: Int = 122,
+    tooltipLinesOf: (ServerHistoryPoint) -> List<ChartTooltipLine>,
+    footerContent: (@Composable () -> Unit)? = null
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ChartCardBg)
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(10.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = ChartTextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = headerValue,
+                    color = ChartTextPrimary,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Text(
+                text = subtitle,
+                color = ChartTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(RamTrackBg)
+                    .border(1.dp, ChartCardBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+            )
+        }
+
+        TimestampAreaPlot(
+            points = points,
+            yMax = yMax,
+            yTickFormatter = yTickFormatter,
+            primaryValueOf = primaryValueOf,
+            secondaryValueOf = secondaryValueOf,
+            secondaryColor = secondaryColor,
+            chartHeightDp = chartHeightDp,
+            tooltipLinesOf = tooltipLinesOf
+        )
+
+        if (footerContent != null) {
+            footerContent()
+        }
+    }
+}
+
+@Composable
+private fun TimestampAreaPlot(
+    points: List<ServerHistoryPoint>,
+    yMax: Float,
+    yTickFormatter: (Float) -> String,
+    primaryValueOf: (ServerHistoryPoint) -> Float,
+    secondaryValueOf: ((ServerHistoryPoint) -> Float)? = null,
+    secondaryColor: Color = ChartCyan,
+    chartHeightDp: Int,
+    tooltipLinesOf: (ServerHistoryPoint) -> List<ChartTooltipLine>
+) {
+    val primarySegments = remember(points, primaryValueOf) {
+        ServerChartMath.buildTimestampSegments(points, primaryValueOf)
+    }
+    val secondarySegments = remember(points, secondaryValueOf) {
+        if (secondaryValueOf != null) {
+            ServerChartMath.buildTimestampSegments(points, secondaryValueOf)
+        } else {
+            emptyList()
+        }
+    }
+    var selectedIdx by remember { mutableStateOf<Int?>(null) }
+    val activeSample = remember(primarySegments, selectedIdx) {
+        val target = selectedIdx ?: return@remember null
+        primarySegments.firstNotNullOfOrNull { seg -> seg.firstOrNull { it.pointIndex == target } }
+    }
+    val latestSegments by rememberUpdatedState(primarySegments)
+    val latestSelected by rememberUpdatedState(activeSample?.pointIndex)
+
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val secLinePath = remember { Path() }
+    val secFillPath = remember { Path() }
+    val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f) }
+
+    val safeYMax = yMax.coerceAtLeast(0.001f)
+    val yLabels = remember(safeYMax, yTickFormatter) {
+        List(GRID_LINE_COUNT) { idx ->
+            val ratio = (GRID_LINE_COUNT - 1 - idx).toFloat() / (GRID_LINE_COUNT - 1).toFloat()
+            yTickFormatter(safeYMax * ratio)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(chartHeightDp.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AlignedYAxisLabels(
+                labels = yLabels,
+                verticalPadDp = 6f,
+                modifier = Modifier
+                    .width(34.dp)
+                    .fillMaxHeight()
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            if (size.width <= 0) return@detectTapGestures
+                            val idx = ServerChartMath.findNearestSampleIndex(
+                                latestSegments,
+                                offset.x / size.width.toFloat()
+                            )
+                            selectedIdx = if (idx == latestSelected) null else idx
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { offset ->
+                                if (size.width <= 0) return@detectHorizontalDragGestures
+                                selectedIdx = ServerChartMath.findNearestSampleIndex(
+                                    latestSegments,
+                                    offset.x / size.width.toFloat()
+                                )
+                            },
+                            onHorizontalDrag = { change, _ ->
+                                if (size.width <= 0) return@detectHorizontalDragGestures
+                                change.consume()
+                                selectedIdx = ServerChartMath.findNearestSampleIndex(
+                                    latestSegments,
+                                    change.position.x / size.width.toFloat()
+                                )
+                            }
+                        )
+                    }
+                    .drawWithCache {
+                        val vPad = 6.dp.toPx()
+                        val usableH = (size.height - vPad * 2f).coerceAtLeast(1f)
+                        val plotBottom = vPad + usableH
+                        val primaryStroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Miter)
+                        val secStroke = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Miter)
+                        val gridStroke = 1.dp.toPx()
+                        val hairlineStroke = 1.dp.toPx()
+                        val dotRadius = 3.8.dp.toPx()
+                        val dotInner = 2.dp.toPx()
+                        val primaryFill = Brush.verticalGradient(
+                            colors = listOf(ChartVioletAreaTop, Color.Transparent),
+                            startY = vPad,
+                            endY = plotBottom
+                        )
+                        val secFill = Brush.verticalGradient(
+                            colors = listOf(ChartCyanAreaTop, Color.Transparent),
+                            startY = vPad,
+                            endY = plotBottom
+                        )
+
+                        onDrawBehind {
+                            for (g in 0 until GRID_LINE_COUNT) {
+                                val gy = vPad + (g.toFloat() / (GRID_LINE_COUNT - 1).toFloat()) * usableH
+                                drawLine(
+                                    color = ChartGridLine,
+                                    start = Offset(0f, gy),
+                                    end = Offset(size.width, gy),
+                                    strokeWidth = gridStroke,
+                                    pathEffect = gridDashEffect
+                                )
+                            }
+
+                            // Secondary series (straight lines with gaps!)
+                            for (s in secondarySegments.indices) {
+                                val seg = secondarySegments[s]
+                                if (seg.isEmpty()) continue
+                                if (seg.size == 1) {
+                                    val px = seg[0].xFrac * size.width
+                                    val py = valueToY(seg[0].value, safeYMax, vPad, usableH)
+                                    drawCircle(color = secondaryColor, radius = dotRadius * 0.8f, center = Offset(px, py))
+                                } else {
+                                    secLinePath.rewind()
+                                    secFillPath.rewind()
+                                    val x0 = seg[0].xFrac * size.width
+                                    val y0 = valueToY(seg[0].value, safeYMax, vPad, usableH)
+                                    secLinePath.moveTo(x0, y0)
+                                    secFillPath.moveTo(x0, plotBottom)
+                                    secFillPath.lineTo(x0, y0)
+                                    for (i in 1 until seg.size) {
+                                        val xi = seg[i].xFrac * size.width
+                                        val yi = valueToY(seg[i].value, safeYMax, vPad, usableH)
+                                        secLinePath.lineTo(xi, yi)
+                                        secFillPath.lineTo(xi, yi)
+                                    }
+                                    val xEnd = seg.last().xFrac * size.width
+                                    secFillPath.lineTo(xEnd, plotBottom)
+                                    secFillPath.close()
+                                    drawPath(path = secFillPath, brush = secFill)
+                                    drawPath(path = secLinePath, color = secondaryColor, style = secStroke)
+                                }
+                            }
+
+                            // Primary series (straight lines with gaps!)
+                            for (s in primarySegments.indices) {
+                                val seg = primarySegments[s]
+                                if (seg.isEmpty()) continue
+                                if (seg.size == 1) {
+                                    val px = seg[0].xFrac * size.width
+                                    val py = valueToY(seg[0].value, safeYMax, vPad, usableH)
+                                    drawCircle(color = ChartViolet, radius = dotRadius, center = Offset(px, py))
+                                } else {
+                                    linePath.rewind()
+                                    fillPath.rewind()
+                                    val x0 = seg[0].xFrac * size.width
+                                    val y0 = valueToY(seg[0].value, safeYMax, vPad, usableH)
+                                    linePath.moveTo(x0, y0)
+                                    fillPath.moveTo(x0, plotBottom)
+                                    fillPath.lineTo(x0, y0)
+                                    for (i in 1 until seg.size) {
+                                        val xi = seg[i].xFrac * size.width
+                                        val yi = valueToY(seg[i].value, safeYMax, vPad, usableH)
+                                        linePath.lineTo(xi, yi)
+                                        fillPath.lineTo(xi, yi)
+                                    }
+                                    val xEnd = seg.last().xFrac * size.width
+                                    fillPath.lineTo(xEnd, plotBottom)
+                                    fillPath.close()
+                                    drawPath(path = fillPath, brush = primaryFill)
+                                    drawPath(path = linePath, color = ChartViolet, style = primaryStroke)
+                                }
+                            }
+
+                            val sel = activeSample
+                            if (sel != null) {
+                                val sx = sel.xFrac * size.width
+                                val sy = valueToY(sel.value, safeYMax, vPad, usableH)
+                                drawLine(
+                                    color = ChartHairline,
+                                    start = Offset(sx, vPad),
+                                    end = Offset(sx, plotBottom),
+                                    strokeWidth = hairlineStroke
+                                )
+                                drawCircle(color = ChartCardBg, radius = dotRadius + 1.5f, center = Offset(sx, sy))
+                                drawCircle(color = ChartViolet, radius = dotRadius, center = Offset(sx, sy))
+                                drawCircle(color = ChartTextPrimary, radius = dotInner, center = Offset(sx, sy))
+                            }
+                        }
+                    }
+            ) {
+                if (points.isEmpty()) {
+                    Text(
+                        text = "Belum ada riwayat",
+                        color = ChartTextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                } else if (activeSample != null) {
+                    val lines = tooltipLinesOf(activeSample.point)
+                    val anchorYFrac = (1f - (activeSample.value / safeYMax).coerceIn(0f, 1f))
+                    ChartNonCoveringTooltipOverlay(
+                        anchorXFrac = activeSample.xFrac,
+                        anchorYFrac = anchorYFrac,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(ChartTooltipBg)
+                                .border(1.dp, ChartTooltipBorder, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = activeSample.point.fullTime.ifBlank {
+                                    activeSample.point.label.ifBlank { "-" }
+                                },
+                                color = ChartTextPrimary,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1
+                            )
+                            for (i in lines.indices) {
+                                TooltipLineRow(lines[i].text, lines[i].color)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (points.isNotEmpty()) {
+            val xLabels = remember(points) { buildTimeAxisLabels(points) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 40.dp),
+                horizontalArrangement = if (xLabels.size <= 1) Arrangement.Center else Arrangement.SpaceBetween
+            ) {
+                for (i in xLabels.indices) {
+                    Text(
+                        text = xLabels[i],
+                        color = ChartTextMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 9.sp,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Menjajarkan label sumbu Y tepat di tengah vertikal tiap garis grid horizontal.
+ */
+@Composable
+private fun AlignedYAxisLabels(
+    labels: List<String>,
+    verticalPadDp: Float,
+    modifier: Modifier = Modifier
+) {
+    Layout(
+        content = {
+            for (i in labels.indices) {
+                Text(
+                    text = labels[i],
+                    color = ChartTextMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    textAlign = TextAlign.End
+                )
+            }
+        },
+        modifier = modifier
+    ) { measurables, constraints ->
+        val padPx = (verticalPadDp * density).roundToInt()
+        val usableH = (constraints.maxHeight - padPx * 2).coerceAtLeast(1)
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(childConstraints) }
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            val n = placeables.size
+            if (n == 0) return@layout
+            for (i in 0 until n) {
+                val p = placeables[i]
+                val ratio = if (n == 1) 0.5f else i.toFloat() / (n - 1).toFloat()
+                val gy = padPx + (ratio * usableH).roundToInt()
+                val py = (gy - p.height / 2).coerceIn(0, (constraints.maxHeight - p.height).coerceAtLeast(0))
+                val px = (constraints.maxWidth - p.width).coerceAtLeast(0)
+                p.placeRelative(x = px, y = py)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartNonCoveringTooltipOverlay(
+    anchorXFrac: Float,
+    anchorYFrac: Float,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Layout(
+        content = content,
+        modifier = modifier
+    ) { measurables, constraints ->
+        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeable = measurables.firstOrNull()?.measure(childConstraints)
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            if (placeable != null) {
+                val ax = (constraints.maxWidth * anchorXFrac.coerceIn(0f, 1f)).roundToInt()
+                val ay = (constraints.maxHeight * anchorYFrac.coerceIn(0f, 1f)).roundToInt()
+                val (tx, ty) = ServerChartMath.computeTooltipPlacement(
+                    anchorX = ax,
+                    anchorY = ay,
+                    plotW = constraints.maxWidth,
+                    plotH = constraints.maxHeight,
+                    tipW = placeable.width,
+                    tipH = placeable.height,
+                    gapPx = (10f * density).roundToInt()
+                )
+                placeable.placeRelative(x = tx, y = ty)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TooltipLineRow(text: String, color: Color) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = text,
+            color = ChartTextPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun MetricStatTile(
+    dotColor: Color,
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(RamTrackBg)
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Text(
+                text = label,
+                color = ChartTextMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Text(
+            text = value,
+            color = ChartTextPrimary,
+            fontFamily = RoxPixelDisplayFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -307,7 +1583,7 @@ internal fun ServerRamTaskManagerCard(
     val totalMb = res.memTotalMb.coerceAtLeast(1L)
     val usedMb = res.memUsedMb.coerceIn(0L, totalMb)
     val cacheBufRawMb = (res.memCachedMb + res.memBuffersMb).coerceAtLeast(0L)
-    val availableMb = res.memAvailableMb.coerceIn(0L, totalMb)
+    val availableMb = (res.memTotalMb - res.memUsedMb).coerceAtLeast(0L)
 
     val usedWeight = usedMb.toFloat() / totalMb.toFloat()
     val remainingAfterUsed = (totalMb - usedMb).coerceAtLeast(0L)
@@ -320,9 +1596,9 @@ internal fun ServerRamTaskManagerCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(ChartCardBg)
-            .border(1.dp, ChartCardBorder, RoundedCornerShape(8.dp))
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(10.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
@@ -332,12 +1608,14 @@ internal fun ServerRamTaskManagerCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "TASK MANAGER · PEMAKAIAN RAM",
+                text = "TASK MANAGER · RAM",
                 color = ChartTextPrimary,
-                fontFamily = FontFamily.SansSerif,
+                fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 12.sp,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(modifier = Modifier.width(6.dp))
             AgentRamCapBadge(
@@ -346,15 +1624,14 @@ internal fun ServerRamTaskManagerCard(
             )
         }
 
-        // Stacked segmented RAM bar
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(12.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(RamTrackBg)
-                    .border(1.dp, ChartCardBorder, RoundedCornerShape(4.dp))
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(ChartBarTrack)
+                    .border(1.dp, ChartCardBorder, RoundedCornerShape(5.dp))
             ) {
                 if (usedWeight > 0.002f) {
                     Box(
@@ -384,38 +1661,27 @@ internal fun ServerRamTaskManagerCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                RamSegmentLegend(
-                    dotColor = ChartViolet,
-                    label = "Aplikasi ${usedMb}M",
-                    modifier = Modifier.weight(1f)
-                )
-                RamSegmentLegend(
-                    dotColor = ChartCyan,
-                    label = "Cache+Buf ${cacheBufRawMb}M",
-                    modifier = Modifier.weight(1f)
-                )
-                RamSegmentLegend(
-                    dotColor = RamAvailableSlate,
-                    label = "Tersedia ${availableMb}M",
-                    modifier = Modifier.weight(1f)
-                )
+                RamSegmentLegend(ChartViolet, "Pakai ${usedMb}M", Modifier.weight(1f))
+                RamSegmentLegend(ChartCyan, "Cache ${cacheBufRawMb}M", Modifier.weight(1f))
+                RamSegmentLegend(RamAvailableSlate, "Kosong ${availableMb}M", Modifier.weight(1f))
             }
 
             val swapText = if (res.swapTotalMb > 0L) {
                 val swapPct = ((res.swapUsedMb.toFloat() / res.swapTotalMb.toFloat()) * 100f)
                     .coerceIn(0f, 100f)
-                "Swap: ${res.swapUsedMb} / ${res.swapTotalMb} MB (${formatDecimals(swapPct, 0)}%) · " +
-                    "Total RAM: ${res.memTotalMb} MB"
+                "Swap: ${res.swapUsedMb}/${res.swapTotalMb} MB (${formatDecimals(swapPct, 0)}%) · Total ${res.memTotalMb} MB"
             } else {
-                "Swap: Tidak aktif (0 MB) · Total RAM: ${res.memTotalMb} MB"
+                "Swap: Off · Total ${res.memTotalMb} MB"
             }
             Text(
                 text = swapText,
                 color = ChartTextMuted,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
+                fontSize = 9.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -434,7 +1700,7 @@ internal fun ServerRamTaskManagerCard(
                 fontSize = 11.sp
             )
         } else {
-            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -444,14 +1710,14 @@ internal fun ServerRamTaskManagerCard(
                         color = ChartTextMuted,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp
+                        fontSize = 9.sp
                     )
                     Text(
-                        text = "RSS · % RAM",
+                        text = "RSS · %",
                         color = ChartTextMuted,
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 10.sp
+                        fontSize = 9.sp
                     )
                 }
 
@@ -483,7 +1749,7 @@ internal fun AgentRamCapBadge(
         else -> Triple(AgentEmeraldBg, AgentEmeraldBorder, AgentEmeraldText)
     }
     val label = if (showCapText) {
-        "Agen: ${formatDecimals(safeRam, 1)} MB / batas 28 MB"
+        "Agen ${formatDecimals(safeRam, 1)}/28 MB"
     } else {
         "RAM Agen: ${formatDecimals(safeRam, 1)} MB (< 28 MB)"
     }
@@ -493,14 +1759,14 @@ internal fun AgentRamCapBadge(
         color = textColor,
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Bold,
-        fontSize = 10.sp,
+        fontSize = 9.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(RoundedCornerShape(4.dp))
             .background(bgColor)
             .border(1.dp, borderColor, RoundedCornerShape(4.dp))
-            .padding(horizontal = 7.dp, vertical = 3.dp)
+            .padding(horizontal = 6.dp, vertical = 3.dp)
     )
 }
 
@@ -509,575 +1775,15 @@ private fun ServerQuickStatusBar(resources: ServerResourceMetrics) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(ChartCardBg)
-            .border(1.dp, ChartCardBorder, RoundedCornerShape(8.dp))
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        QuickStatTile(
-            label = "Uptime",
-            value = formatCompactUptime(resources.uptimeSec),
-            modifier = Modifier.weight(1f)
-        )
-        QuickStatTile(
-            label = "tmux",
-            value = "${resources.tmuxSessionCount} sesi",
-            modifier = Modifier.weight(1f)
-        )
-        QuickStatTile(
-            label = "SSH",
-            value = "${resources.sshClientCount} klien",
-            modifier = Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun QuickStatTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(RamTrackBg)
-            .border(1.dp, ChartCardBorder, RoundedCornerShape(5.dp))
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalArrangement = Arrangement.spacedBy(1.dp)
-    ) {
-        Text(
-            text = label,
-            color = ChartTextMuted,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 9.sp,
-            maxLines = 1
-        )
-        Text(
-            text = value,
-            color = ChartTextPrimary,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-private data class ChartLegendItem(
-    val label: String,
-    val color: Color,
-    val isDashed: Boolean
-)
-
-private data class ChartTooltipLine(
-    val text: String,
-    val color: Color
-)
-
-@Composable
-private fun SemutMetricChartCard(
-    title: String,
-    subtitle: String,
-    legendItems: List<ChartLegendItem>,
-    points: List<ServerHistoryPoint>,
-    yMax: Float,
-    yTickFormatter: (Float) -> String,
-    primaryValueOf: (ServerHistoryPoint) -> Float,
-    secondaryValueOf: ((ServerHistoryPoint) -> Float)? = null,
-    secondaryColor: Color = ChartCyan,
-    secondaryDashed: Boolean = false,
-    tooltipLinesOf: (ServerHistoryPoint) -> List<ChartTooltipLine>
-) {
-    var selectedIndex by remember { mutableStateOf<Int?>(null) }
-    val activeIndex = selectedIndex?.takeIf { points.isNotEmpty() }?.coerceIn(0, points.lastIndex)
-    val latestPoints by rememberUpdatedState(points)
-    val latestActiveIndex by rememberUpdatedState(activeIndex)
-
-    val primaryLinePath = remember { Path() }
-    val primaryFillPath = remember { Path() }
-    val secondaryLinePath = remember { Path() }
-    val gridDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
-    val peakDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 6f), 0f) }
-
-    val safeYMax = yMax.coerceAtLeast(0.001f)
-    val yTickLabels = remember(safeYMax, yTickFormatter) {
-        List(GRID_LINE_COUNT) { idx ->
-            val ratio = (GRID_LINE_COUNT - 1 - idx).toFloat() / (GRID_LINE_COUNT - 1).toFloat()
-            yTickFormatter(safeYMax * ratio)
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(ChartCardBg)
-            .border(1.dp, ChartCardBorder, RoundedCornerShape(8.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Header + Legend
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    color = ChartTextPrimary,
-                    fontFamily = FontFamily.SansSerif,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp
-                )
-                Text(
-                    text = subtitle,
-                    color = ChartTextMuted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                for (i in legendItems.indices) {
-                    val item = legendItems[i]
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (item.isDashed) {
-                            Text(
-                                text = "--",
-                                color = item.color,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(item.color)
-                            )
-                        }
-                        Text(
-                            text = item.label,
-                            color = ChartTextPrimary,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        // Y-axis + Plot Canvas + Interactive Tooltip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(142.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier
-                    .width(38.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 2.dp),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End
-            ) {
-                for (i in yTickLabels.indices) {
-                    Text(
-                        text = yTickLabels[i],
-                        color = ChartTextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                        textAlign = TextAlign.End
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            val pts = latestPoints
-                            if (pts.isEmpty() || size.width <= 0) return@detectTapGestures
-                            val idx = mapXToPointIndex(offset.x, size.width.toFloat(), pts.size)
-                            selectedIndex = if (latestActiveIndex == idx) null else idx
-                        }
-                    }
-                    .pointerInput(Unit) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { offset ->
-                                val pts = latestPoints
-                                if (pts.isEmpty() || size.width <= 0) return@detectHorizontalDragGestures
-                                selectedIndex = mapXToPointIndex(
-                                    offset.x,
-                                    size.width.toFloat(),
-                                    pts.size
-                                )
-                            },
-                            onHorizontalDrag = { change, _ ->
-                                val pts = latestPoints
-                                if (pts.isEmpty() || size.width <= 0) return@detectHorizontalDragGestures
-                                change.consume()
-                                selectedIndex = mapXToPointIndex(
-                                    change.position.x,
-                                    size.width.toFloat(),
-                                    pts.size
-                                )
-                            }
-                        )
-                    }
-                    .drawWithCache {
-                        val verticalPad = 4.dp.toPx()
-                        val usableHeight = (size.height - verticalPad * 2f).coerceAtLeast(1f)
-                        val plotBottom = verticalPad + usableHeight
-                        val primaryStrokePx = 2.dp.toPx()
-                        val secondaryStrokePx = 1.6.dp.toPx()
-                        val gridStrokePx = 1.dp.toPx()
-                        val hairlineStrokePx = 1.dp.toPx()
-                        val dotRadiusPx = 3.8.dp.toPx()
-                        val dotInnerPx = 2.dp.toPx()
-                        val primaryStroke = Stroke(
-                            width = primaryStrokePx,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round
-                        )
-                        val secondaryStroke = Stroke(
-                            width = secondaryStrokePx,
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                            pathEffect = if (secondaryDashed) peakDashEffect else null
-                        )
-                        val fillBrush = Brush.verticalGradient(
-                            colors = listOf(ChartVioletAreaTop, Color.Transparent),
-                            startY = verticalPad,
-                            endY = plotBottom
-                        )
-
-                        onDrawBehind {
-                            // 5 horizontal dashed grid lines
-                            for (g in 0 until GRID_LINE_COUNT) {
-                                val gy = verticalPad +
-                                    (g.toFloat() / (GRID_LINE_COUNT - 1).toFloat()) * usableHeight
-                                drawLine(
-                                    color = ChartGridLine,
-                                    start = Offset(0f, gy),
-                                    end = Offset(size.width, gy),
-                                    strokeWidth = gridStrokePx,
-                                    pathEffect = gridDashEffect
-                                )
-                            }
-
-                            if (points.isEmpty()) return@onDrawBehind
-
-                            val count = points.size
-                            primaryLinePath.rewind()
-                            primaryFillPath.rewind()
-                            secondaryLinePath.rewind()
-
-                            if (count == 1) {
-                                val pt = points[0]
-                                val py = valueToY(primaryValueOf(pt), safeYMax, verticalPad, usableHeight)
-                                val cx = size.width * 0.5f
-
-                                primaryFillPath.moveTo(0f, plotBottom)
-                                primaryFillPath.lineTo(0f, py)
-                                primaryFillPath.lineTo(size.width, py)
-                                primaryFillPath.lineTo(size.width, plotBottom)
-                                primaryFillPath.close()
-                                drawPath(path = primaryFillPath, brush = fillBrush)
-
-                                if (secondaryValueOf != null) {
-                                    val sy = valueToY(
-                                        secondaryValueOf(pt),
-                                        safeYMax,
-                                        verticalPad,
-                                        usableHeight
-                                    )
-                                    drawLine(
-                                        color = secondaryColor,
-                                        start = Offset(0f, sy),
-                                        end = Offset(size.width, sy),
-                                        strokeWidth = secondaryStrokePx,
-                                        pathEffect = if (secondaryDashed) peakDashEffect else null
-                                    )
-                                }
-
-                                drawLine(
-                                    color = ChartViolet,
-                                    start = Offset(0f, py),
-                                    end = Offset(size.width, py),
-                                    strokeWidth = primaryStrokePx
-                                )
-                                drawCircle(color = ChartViolet, radius = dotRadiusPx, center = Offset(cx, py))
-                            } else {
-                                val denom = (count - 1).toFloat()
-                                var prevX = 0f
-                                var prevPy = valueToY(
-                                    primaryValueOf(points[0]),
-                                    safeYMax,
-                                    verticalPad,
-                                    usableHeight
-                                )
-                                var prevSy = if (secondaryValueOf != null) {
-                                    valueToY(
-                                        secondaryValueOf(points[0]),
-                                        safeYMax,
-                                        verticalPad,
-                                        usableHeight
-                                    )
-                                } else {
-                                    0f
-                                }
-
-                                primaryLinePath.moveTo(0f, prevPy)
-                                primaryFillPath.moveTo(0f, plotBottom)
-                                primaryFillPath.lineTo(0f, prevPy)
-                                if (secondaryValueOf != null) {
-                                    secondaryLinePath.moveTo(0f, prevSy)
-                                }
-
-                                for (i in 1 until count) {
-                                    val pt = points[i]
-                                    val x = (i.toFloat() / denom) * size.width
-                                    val py = valueToY(
-                                        primaryValueOf(pt),
-                                        safeYMax,
-                                        verticalPad,
-                                        usableHeight
-                                    )
-                                    val midX = (prevX + x) * 0.5f
-
-                                    primaryLinePath.cubicTo(midX, prevPy, midX, py, x, py)
-                                    primaryFillPath.cubicTo(midX, prevPy, midX, py, x, py)
-
-                                    if (secondaryValueOf != null) {
-                                        val sy = valueToY(
-                                            secondaryValueOf(pt),
-                                            safeYMax,
-                                            verticalPad,
-                                            usableHeight
-                                        )
-                                        secondaryLinePath.cubicTo(midX, prevSy, midX, sy, x, sy)
-                                        prevSy = sy
-                                    }
-                                    prevX = x
-                                    prevPy = py
-                                }
-
-                                primaryFillPath.lineTo(size.width, plotBottom)
-                                primaryFillPath.close()
-
-                                drawPath(path = primaryFillPath, brush = fillBrush)
-
-                                if (secondaryValueOf != null) {
-                                    drawPath(
-                                        path = secondaryLinePath,
-                                        color = secondaryColor,
-                                        style = secondaryStroke
-                                    )
-                                }
-
-                                drawPath(
-                                    path = primaryLinePath,
-                                    color = ChartViolet,
-                                    style = primaryStroke
-                                )
-                            }
-
-                            val sel = activeIndex
-                            if (sel != null) {
-                                val selPoint = points[sel]
-                                val selX = if (count == 1) {
-                                    size.width * 0.5f
-                                } else {
-                                    (sel.toFloat() / (count - 1).toFloat()) * size.width
-                                }
-                                val selPy = valueToY(
-                                    primaryValueOf(selPoint),
-                                    safeYMax,
-                                    verticalPad,
-                                    usableHeight
-                                )
-
-                                drawLine(
-                                    color = ChartHairline,
-                                    start = Offset(selX, verticalPad),
-                                    end = Offset(selX, plotBottom),
-                                    strokeWidth = hairlineStrokePx
-                                )
-
-                                if (secondaryValueOf != null) {
-                                    val selSy = valueToY(
-                                        secondaryValueOf(selPoint),
-                                        safeYMax,
-                                        verticalPad,
-                                        usableHeight
-                                    )
-                                    drawCircle(
-                                        color = ChartCardBg,
-                                        radius = dotRadiusPx + 1f,
-                                        center = Offset(selX, selSy)
-                                    )
-                                    drawCircle(
-                                        color = secondaryColor,
-                                        radius = dotRadiusPx,
-                                        center = Offset(selX, selSy)
-                                    )
-                                }
-
-                                drawCircle(
-                                    color = ChartCardBg,
-                                    radius = dotRadiusPx + 1.5f,
-                                    center = Offset(selX, selPy)
-                                )
-                                drawCircle(
-                                    color = ChartViolet,
-                                    radius = dotRadiusPx,
-                                    center = Offset(selX, selPy)
-                                )
-                                drawCircle(
-                                    color = ChartTextPrimary,
-                                    radius = dotInnerPx,
-                                    center = Offset(selX, selPy)
-                                )
-                            }
-                        }
-                    }
-            ) {
-                if (points.isEmpty()) {
-                    Text(
-                        text = "Belum ada riwayat — tekan MUAT ULANG atau aktifkan Live 10 dtk",
-                        color = ChartTextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 10.sp,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(horizontal = 8.dp)
-                    )
-                } else if (activeIndex != null) {
-                    val selPoint = points[activeIndex]
-                    val anchorFraction = if (points.size == 1) {
-                        0.5f
-                    } else {
-                        activeIndex.toFloat() / (points.size - 1).toFloat()
-                    }
-                    val lines = tooltipLinesOf(selPoint)
-                    ChartFloatingTooltipOverlay(
-                        anchorFraction = anchorFraction,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(ChartTooltipBg)
-                                .border(1.dp, ChartTooltipBorder, RoundedCornerShape(6.dp))
-                                .padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = selPoint.fullTime.ifBlank { selPoint.label.ifBlank { "-" } },
-                                color = ChartTextPrimary,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 9.sp,
-                                maxLines = 1
-                            )
-                            for (i in lines.indices) {
-                                val line = lines[i]
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(line.color)
-                                    )
-                                    Text(
-                                        text = line.text,
-                                        color = ChartTextPrimary,
-                                        fontFamily = FontFamily.Monospace,
-                                        fontSize = 9.sp,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // X-axis time labels (HH:mm)
-        if (points.isNotEmpty()) {
-            val xLabels = remember(points) { buildTimeAxisLabels(points) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 44.dp),
-                horizontalArrangement = if (xLabels.size <= 1) {
-                    Arrangement.Center
-                } else {
-                    Arrangement.SpaceBetween
-                }
-            ) {
-                for (i in xLabels.indices) {
-                    Text(
-                        text = xLabels[i],
-                        color = ChartTextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChartFloatingTooltipOverlay(
-    anchorFraction: Float,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
-) {
-    Layout(
-        content = content,
-        modifier = modifier
-    ) { measurables, constraints ->
-        val childConstraints = constraints.copy(minWidth = 0, minHeight = 0)
-        val placeable = measurables.firstOrNull()?.measure(childConstraints)
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            if (placeable != null) {
-                val targetCenterX = (constraints.maxWidth * anchorFraction.coerceIn(0f, 1f)).roundToInt()
-                val maxX = (constraints.maxWidth - placeable.width).coerceAtLeast(0)
-                val x = (targetCenterX - placeable.width / 2).coerceIn(0, maxX)
-                placeable.placeRelative(x = x, y = 4)
-            }
-        }
+        MetricStatTile(ChartViolet, "Uptime", formatCompactUptime(resources.uptimeSec), Modifier.weight(1f))
+        MetricStatTile(ChartCyan, "tmux", "${resources.tmuxSessionCount} sesi", Modifier.weight(1f))
+        MetricStatTile(AgentEmeraldBorder, "SSH", "${resources.sshClientCount} klien", Modifier.weight(1f))
     }
 }
 
@@ -1089,12 +1795,12 @@ private fun RamSegmentLegend(
 ) {
     Row(
         modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(7.dp)
+                .size(6.dp)
                 .clip(CircleShape)
                 .background(dotColor)
         )
@@ -1102,7 +1808,7 @@ private fun RamSegmentLegend(
             text = label,
             color = ChartTextPrimary,
             fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
+            fontSize = 9.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -1116,16 +1822,15 @@ private fun RamProcessBreakdownRow(
 ) {
     val barFraction = (entry.rssMb / maxProcessRssMb.coerceAtLeast(1f)).coerceIn(0.03f, 1f)
     val cmdDisplay = entry.cmd.trim().ifBlank { entry.name.trim() }
-    val userTag = entry.user.trim()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(5.dp))
+            .clip(RoundedCornerShape(6.dp))
             .background(RamTrackBg)
-            .border(1.dp, ChartCardBorder, RoundedCornerShape(5.dp))
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .border(1.dp, ChartCardBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1134,41 +1839,32 @@ private fun RamProcessBreakdownRow(
         ) {
             Row(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = entry.pid.toString(),
                     color = ChartTextMuted,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp
+                    fontSize = 9.sp
                 )
                 Text(
                     text = entry.name.ifBlank { "-" },
                     color = ChartTextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
+                    fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (userTag.isNotEmpty()) {
-                    Text(
-                        text = userTag,
-                        color = ChartTextMuted,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 9.sp,
-                        maxLines = 1
-                    )
-                }
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "${formatDecimals(entry.rssMb, 1)} MB · ${formatDecimals(entry.memPct, 1)}%",
+                text = "${formatDecimals(entry.rssMb, 1)}M · ${formatDecimals(entry.memPct, 1)}%",
                 color = ChartViolet,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
+                fontSize = 10.sp,
                 maxLines = 1
             )
         }
@@ -1187,8 +1883,8 @@ private fun RamProcessBreakdownRow(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(3.dp))
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
                 .background(ChartCardBg)
         ) {
             Box(
@@ -1199,12 +1895,6 @@ private fun RamProcessBreakdownRow(
             )
         }
     }
-}
-
-private fun mapXToPointIndex(x: Float, width: Float, pointCount: Int): Int {
-    if (pointCount <= 1 || width <= 0f) return 0
-    val fraction = (x / width).coerceIn(0f, 1f)
-    return (fraction * (pointCount - 1)).roundToInt().coerceIn(0, pointCount - 1)
 }
 
 private fun valueToY(
@@ -1222,19 +1912,12 @@ private fun buildTimeAxisLabels(points: List<ServerHistoryPoint>): List<String> 
     if (points.size == 1) {
         return listOf(points[0].label.ifBlank { points[0].fullTime })
     }
-    if (points.size <= 4) {
-        return listOf(
-            points.first().label,
-            points[points.size / 2].label,
-            points.last().label
-        )
+    if (points.size <= 3) {
+        return listOf(points.first().label, points.last().label)
     }
-    val idx1 = points.lastIndex / 3
-    val idx2 = (points.lastIndex * 2) / 3
     return listOf(
         points.first().label,
-        points[idx1].label,
-        points[idx2].label,
+        points[points.size / 2].label,
         points.last().label
     )
 }

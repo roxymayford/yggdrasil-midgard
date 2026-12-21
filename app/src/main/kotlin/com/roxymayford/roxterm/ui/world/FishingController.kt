@@ -825,7 +825,7 @@ class FishingController(
             val baseInterval = (0.92f / fish.fightAgility.coerceAtLeast(0.45f)).coerceIn(0.26f, 1.10f)
             fightFishMoveTimerSec = baseInterval * (0.55f + nextUnitFloat() * 0.65f)
         }
-        val agilityBoost = if (isFishSurging) 1.62f else 1.0f
+        val agilityBoost = if (isFishSurging) 1.28f else 1.0f
         val rodControlDamping = 1f / (1f + (easeMult - 1f) * 0.15f)
         val maxFishStep = fish.fightAgility * 0.78f * agilityBoost * rodControlDamping * dtSec
         val diff = fightFishTarget - fightFishPos
@@ -852,18 +852,18 @@ class FishingController(
 
         // 4. Ketegangan senar (Steel anti-snap & Heavenly pemulihan cepat!).
         val baseTensionRiseRate = when (fish) {
-            FishSpecies.ASPIDOCHELONE -> 0.95f
-            FishSpecies.UMIBOZU -> 0.94f
-            FishSpecies.HYDRA -> 0.92f
-            FishSpecies.JORMUNGANDR -> 0.90f
-            FishSpecies.LEVIATHAN -> 0.88f
-            FishSpecies.KRAKEN -> 0.86f
+            FishSpecies.ASPIDOCHELONE -> 0.60f
+            FishSpecies.UMIBOZU -> 0.58f
+            FishSpecies.HYDRA -> 0.57f
+            FishSpecies.JORMUNGANDR -> 0.55f
+            FishSpecies.LEVIATHAN -> 0.53f
+            FishSpecies.KRAKEN -> 0.50f
             FishSpecies.MOBY_DICK,
-            FishSpecies.MEGALODON -> 0.82f
-            FishSpecies.MOSASAURUS -> 0.78f
-            FishSpecies.SHARK -> 0.74f
-            FishSpecies.TUNA -> 0.62f
-            else -> 0.52f
+            FishSpecies.MEGALODON -> 0.48f
+            FishSpecies.MOSASAURUS -> 0.46f
+            FishSpecies.SHARK -> 0.46f
+            FishSpecies.TUNA -> 0.42f
+            else -> 0.38f
         }
         val tensionRiseRate = baseTensionRiseRate * rod.surgeTensionMult
         if (isFishSurging && reelHeld) {
@@ -890,12 +890,12 @@ class FishingController(
         }
 
         // 5. Progres tangkapan diskalakan sesuai batas kemudahan +100%..+200% & pasif rod.
-        //    Khusus Boss MITOS & SAGA: skala epik (>= 1 menit walau pakai God Rod, makin sulit makin lama!).
+        //    Khusus Boss MITOS & SAGA: tetap menantang namun adil & terasa kuat saat memakai rod tingkat tinggi!
         val inZone = abs(fightFishPos - fightZonePos) <= half
         val monsterBonus = if (isSeaMonster(fish) || fish == FishSpecies.SHARK) rod.monsterReelBonusMult else 1f
         val isEpicBoss = fish.rarity.ordinal >= FishRarity.MYTHIC.ordinal
         val effectiveCatchRate = if (isEpicBoss) {
-            val bossRodSpeedScale = (1f + (easeMult - 1f) * 0.08f) * (1f + (monsterBonus - 1f) * 0.25f)
+            val bossRodSpeedScale = (1f + (easeMult - 1f) * 0.35f) * (1f + (monsterBonus - 1f) * 0.70f)
             fish.fightCatchRatePerSec * bossRodSpeedScale
         } else {
             fish.fightCatchRatePerSec * (1f + (easeMult - 1f) * 0.55f) * monsterBonus
@@ -1079,7 +1079,7 @@ class FishingController(
             }
             phase == FishingPhase.REELING && reelingFish?.isLakeBoss == true -> 1f
             phase == FishingPhase.FIGHTING && hookedFish?.isLakeBoss == true -> {
-                (0.24f + fightCatchProgress * 0.68f).coerceIn(0.24f, 0.94f)
+                (0.76f + fightCatchProgress * 0.24f).coerceIn(0.76f, 1.0f)
             }
             phase == FishingPhase.BITE && isLakeBossIntroPlaying -> 1f
             phase == FishingPhase.BITE && hookedFish?.isLakeBoss == true -> 0.18f

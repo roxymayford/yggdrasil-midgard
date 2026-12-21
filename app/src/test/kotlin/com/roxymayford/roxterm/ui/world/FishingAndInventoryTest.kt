@@ -390,7 +390,10 @@ class FishingAndInventoryTest {
         }
         assertTrue(sawKrakenEmergingInFight, "Kraken & tentakel harus mulai muncul saat pertarungan")
         assertEquals(FishSpecies.KRAKEN, caughtKraken)
-        assertTrue(krakenFightSec >= 60f, "Pertarungan Kraken (MITOS) wajib minimal >= 60 detik (aktual ${krakenFightSec}s)")
+        assertTrue(
+            krakenFightSec in 12f..45f,
+            "Pertarungan Kraken (MITOS) harus menantang namun adil 12..45 detik (aktual ${krakenFightSec}s)"
+        )
         assertTrue(krakenCtrl.isKrakenVisible, "Kraken sebesar danau harus tetap muncul dalam selebrasi tangkapan")
         assertEquals(FishSpecies.KRAKEN, krakenCtrl.activeLakeBoss)
         assertTrue(krakenCtrl.krakenShowcaseRemainingSec > 4.5f)

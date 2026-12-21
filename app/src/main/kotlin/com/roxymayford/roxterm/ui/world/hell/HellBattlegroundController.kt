@@ -2032,7 +2032,7 @@ class HellBattlegroundController {
                         else -> "fall"
                     }
                     knightTurnAroundSec > 0f -> "turn_around"
-                    abs(playerVx) > 12f -> if (knightCombatStanceSec > 0f) "run_armed" else "run"
+                    abs(playerVx) > 12f -> "run"
                     else -> if (knightWeaponArmedSec > 0f) "idle_armed" else "idle"
                 }
 

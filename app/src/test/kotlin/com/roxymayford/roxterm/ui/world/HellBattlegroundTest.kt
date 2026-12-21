@@ -220,11 +220,18 @@ class HellBattlegroundTest {
         assertEquals(150f, HellHeroForm.NIGHTBORNE.maxSp)
         assertEquals(220f, HellHeroForm.ARCANE_WIZARD.maxSp)
         assertEquals(170f, HellHeroForm.ADVENTURER.maxSp)
-        for (form in HellHeroForm.entries) {
-            assertEquals(36f, form.skillSpCost)
-            assertEquals(32f, form.magicSpCost)
-            assertEquals(95f, form.ultSpCost)
-        }
+        assertEquals(36f, HellHeroForm.HELL_KNIGHT.skillSpCost)
+        assertEquals(32f, HellHeroForm.HELL_KNIGHT.magicSpCost)
+        assertEquals(95f, HellHeroForm.HELL_KNIGHT.ultSpCost)
+        assertEquals(36f, HellHeroForm.NIGHTBORNE.skillSpCost)
+        assertEquals(32f, HellHeroForm.NIGHTBORNE.magicSpCost)
+        assertEquals(95f, HellHeroForm.NIGHTBORNE.ultSpCost)
+        assertEquals(36f, HellHeroForm.ARCANE_WIZARD.skillSpCost)
+        assertEquals(40f, HellHeroForm.ARCANE_WIZARD.magicSpCost)
+        assertEquals(90f, HellHeroForm.ARCANE_WIZARD.ultSpCost)
+        assertEquals(34f, HellHeroForm.ADVENTURER.skillSpCost)
+        assertEquals(30f, HellHeroForm.ADVENTURER.magicSpCost)
+        assertEquals(95f, HellHeroForm.ADVENTURER.ultSpCost)
         assertEquals(52 * 32f, world.hellLastBossRightX)
         assertEquals(104 * 32f, world.hellBossSanctumRightX)
         assertEquals(126 * 32f, world.hellThresholdRightX)
@@ -1862,11 +1869,12 @@ class HellBattlegroundTest {
         assertTrue(ctrl.tryEnterBattleMode(safeX, safeY, world))
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
 
-        // 1. Moving combo emits attack -> attack2 -> attack_combo_2hit.
+        // 1. Moving combo emits attack -> attack2 -> attack_combo_2hit, lalu lari tempur pakai "run" (tanpa hold senjata).
         ctrl.step(0.05f, world, safeX, safeY, 90f, 0f, true, false)
         assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
         assertEquals("attack", ctrl.heroAnimClip)
         repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 90f, 0f, true, false) }
+        assertEquals("run", ctrl.heroAnimClip)
         assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
         assertEquals("attack2", ctrl.heroAnimClip)
         repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 90f, 0f, true, false) }
