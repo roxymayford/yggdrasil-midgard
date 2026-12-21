@@ -128,6 +128,14 @@ internal data class MemoryGaugeSummary(
 )
 
 /**
+ * Satu baris teks & warna titik pada tooltip mengambang grafik metrik server.
+ */
+private data class ChartTooltipLine(
+    val text: String,
+    val color: Color
+)
+
+/**
  * Satu titik yang telah diproyeksikan berdasarkan **timestamp asli** (`xFrac` dalam `0f..1f`).
  */
 internal data class TimestampChartSample(
