@@ -197,20 +197,27 @@ object RealmLayout {
     const val SIDE_INNER_MARGIN_TILES = 5
     const val LAVA_PIT_WIDTH_TILES = 2
 
-    // Perluasan Stringstar Fields (128 tile total, 5 section):
-    // Reaper's Citadel (32) + Astral Sanctum (30) + Twilight Bridge (10)
-    // + Floating Canopy (28) + Starlit Meadow (28) = 128 tile.
-    const val HELL_LAST_BOSS_WIDTH_TILES = 32
-    const val HELL_BOSS_SANCTUM_WIDTH_TILES = 30
-    const val HELL_THRESHOLD_WIDTH_TILES = 10
-    const val HELL_ARCANE_HALLS_WIDTH_TILES = 28
-    const val HELL_OUTSKIRTS_WIDTH_TILES = 28
+    // Perluasan Stringstar Fields (154 tile total, 5 section):
+    // Reaper's Citadel (38) + Astral Sanctum (36) + Twilight Bridge (14)
+    // + Floating Canopy (34) + Starlit Meadow (32) = 154 tile.
+    const val HELL_LAST_BOSS_WIDTH_TILES = 38
+    const val HELL_BOSS_SANCTUM_WIDTH_TILES = 36
+    const val HELL_THRESHOLD_WIDTH_TILES = 14
+    const val HELL_ARCANE_HALLS_WIDTH_TILES = 34
+    const val HELL_OUTSKIRTS_WIDTH_TILES = 32
     const val HELL_BATTLEGROUND_EXTENSION_TILES =
         HELL_LAST_BOSS_WIDTH_TILES + HELL_BOSS_SANCTUM_WIDTH_TILES +
             HELL_THRESHOLD_WIDTH_TILES + HELL_ARCANE_HALLS_WIDTH_TILES
     const val HELL_TOTAL_WIDTH_TILES =
         HELL_LAST_BOSS_WIDTH_TILES + HELL_BOSS_SANCTUM_WIDTH_TILES +
             HELL_THRESHOLD_WIDTH_TILES + HELL_ARCANE_HALLS_WIDTH_TILES + HELL_OUTSKIRTS_WIDTH_TILES
+
+    // Landmark bersama zona Stringstar Fields untuk sinkronisasi geometri & renderer.
+    const val FLYING_OBELISK_TILE_X = 19
+    const val TWILIGHT_REED_START_TX = 76
+    const val TWILIGHT_REED_END_TX = 85
+    const val TWILIGHT_BRIDGE_START_TX = 75
+    const val TWILIGHT_BRIDGE_END_TX = 86
 
     private const val BASE_SIDE_BOOTHS = 10
     private const val BASE_CENTER_TILE_X =
@@ -314,8 +321,8 @@ object RealmLayout {
         builder.fillRect(heavenStartTileX, GROUND_SURFACE_ROW, widthTiles - 2, GROUND_SURFACE_ROW, TileType.CLOUD_TOP)
         builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
 
-        val torches = ArrayList<TorchAnchor>(boothCount + 16)
-        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(16)
+        val torches = ArrayList<TorchAnchor>(boothCount + 20)
+        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(18)
 
         fun fillSolidMossyTerrace(x0: Int, x1: Int, surfaceRow: Int) {
             builder.fillRect(x0, surfaceRow, x1, surfaceRow, TileType.OBSIDIAN_TOP)
@@ -364,47 +371,62 @@ object RealmLayout {
             )
         }
 
-        // ── SECTION 5 · REAPER'S CITADEL (tx 1..31) ──
-        fillSolidMossyTerrace(x0 = 1, x1 = 4, surfaceRow = GROUND_SURFACE_ROW - 1)
-        fillSolidMossyTerrace(x0 = 28, x1 = 31, surfaceRow = GROUND_SURFACE_ROW - 1)
-        addTerracottaLedge(sectionIndex = 5, x0 = 6, x1 = 10, row = 17, trimLeft = true, trimRight = true)
-        addTerracottaLedge(sectionIndex = 5, x0 = 22, x1 = 26, row = 17, trimLeft = true, trimRight = true)
-        addFloatingSkyIsland(sectionIndex = 5, x0 = 14, x1 = 18, topRow = 14)
-        builder.fillBgRect(30, 13, 31, LOWER_BOOTH_ROW, TileType.BG_WALL)
+        // ── SECTION 5 · REAPER'S CITADEL (tx 1..37) ──
+        fillSolidMossyTerrace(x0 = 1, x1 = 5, surfaceRow = GROUND_SURFACE_ROW - 1)
+        fillSolidMossyTerrace(x0 = 33, x1 = 37, surfaceRow = GROUND_SURFACE_ROW - 1)
+        addTerracottaLedge(sectionIndex = 5, x0 = 7, x1 = 12, row = 17, trimLeft = true, trimRight = true)
+        addTerracottaLedge(sectionIndex = 5, x0 = 26, x1 = 31, row = 17, trimLeft = true, trimRight = true)
+        addFloatingSkyIsland(sectionIndex = 5, x0 = 16, x1 = 22, topRow = 14)
+        builder.fillBgRect(36, 13, 37, LOWER_BOOTH_ROW, TileType.BG_WALL)
 
-        // ── SECTION 4 · ASTRAL SANCTUM (tx 32..61) ──
-        fillSolidMossyTerrace(x0 = 33, x1 = 36, surfaceRow = GROUND_SURFACE_ROW - 1)
-        fillSolidMossyTerrace(x0 = 57, x1 = 60, surfaceRow = GROUND_SURFACE_ROW - 1)
-        addTerracottaLedge(sectionIndex = 4, x0 = 37, x1 = 41, row = 17, trimLeft = true, trimRight = true)
-        addTerracottaLedge(sectionIndex = 4, x0 = 52, x1 = 56, row = 17, trimLeft = true, trimRight = true)
-        addFloatingSkyIsland(sectionIndex = 4, x0 = 44, x1 = 49, topRow = 14)
+        // ── SECTION 4 · ASTRAL SANCTUM (tx 38..73) ──
+        fillSolidMossyTerrace(x0 = 39, x1 = 43, surfaceRow = GROUND_SURFACE_ROW - 1)
+        fillSolidMossyTerrace(x0 = 68, x1 = 72, surfaceRow = GROUND_SURFACE_ROW - 1)
+        addTerracottaLedge(sectionIndex = 4, x0 = 44, x1 = 49, row = 17, trimLeft = true, trimRight = true)
+        addTerracottaLedge(sectionIndex = 4, x0 = 62, x1 = 67, row = 17, trimLeft = true, trimRight = true)
+        addFloatingSkyIsland(sectionIndex = 4, x0 = 52, x1 = 59, topRow = 14)
 
-        // ── SECTION 3 · TWILIGHT BRIDGE (tx 62..71, bebas mob!) ──
-        fillSolidMossyTerrace(x0 = 62, x1 = 62, surfaceRow = GROUND_SURFACE_ROW - 1)
-        fillSolidMossyTerrace(x0 = 71, x1 = 71, surfaceRow = GROUND_SURFACE_ROW - 1)
-        builder.fillRect(64, GROUND_SURFACE_ROW, 69, GROUND_SURFACE_ROW, TileType.LAVA)
-        builder.fillRect(63, LOWER_BOOTH_ROW, 70, LOWER_BOOTH_ROW, TileType.ONE_WAY_HELL)
-        builder.fillBgRect(62, 14, 63, LOWER_BOOTH_ROW, TileType.BG_WALL)
-        builder.fillBgRect(70, 14, 71, LOWER_BOOTH_ROW, TileType.BG_WALL)
+        // ── SECTION 3 · TWILIGHT BRIDGE (tx 74..87, bebas mob!) ──
+        fillSolidMossyTerrace(x0 = 74, x1 = 74, surfaceRow = GROUND_SURFACE_ROW - 1)
+        fillSolidMossyTerrace(x0 = 87, x1 = 87, surfaceRow = GROUND_SURFACE_ROW - 1)
+        builder.fillRect(
+            TWILIGHT_REED_START_TX,
+            GROUND_SURFACE_ROW,
+            TWILIGHT_REED_END_TX,
+            GROUND_SURFACE_ROW,
+            TileType.LAVA
+        )
+        builder.fillRect(
+            TWILIGHT_BRIDGE_START_TX,
+            LOWER_BOOTH_ROW,
+            TWILIGHT_BRIDGE_END_TX,
+            LOWER_BOOTH_ROW,
+            TileType.ONE_WAY_HELL
+        )
+        builder.fillBgRect(74, 14, 75, LOWER_BOOTH_ROW, TileType.BG_WALL)
+        builder.fillBgRect(86, 14, 87, LOWER_BOOTH_ROW, TileType.BG_WALL)
 
-        // ── SECTION 2 · FLOATING CANOPY (tx 72..99, Sky-Island Sanctuary) ──
-        fillSolidMossyTerrace(x0 = 82, x1 = 87, surfaceRow = GROUND_SURFACE_ROW - 1)
+        // ── SECTION 2 · FLOATING CANOPY (tx 88..121, 4 Sky-Islands!) ──
+        fillSolidMossyTerrace(x0 = 101, x1 = 108, surfaceRow = GROUND_SURFACE_ROW - 1)
         // 1. West Canopy Island + cantilever wings
-        addFloatingSkyIsland(sectionIndex = 2, x0 = 73, x1 = 77, topRow = 15)
-        addTerracottaLedge(sectionIndex = 2, x0 = 71, x1 = 72, row = 17)
-        addTerracottaLedge(sectionIndex = 2, x0 = 78, x1 = 80, row = 17, trimRight = true)
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 90, x1 = 94, topRow = 15)
+        addTerracottaLedge(sectionIndex = 2, x0 = 88, x1 = 89, row = 17)
+        addTerracottaLedge(sectionIndex = 2, x0 = 95, x1 = 97, row = 17, trimRight = true)
         // 2. High Starlight Spire Island + terracotta balcony
-        addFloatingSkyIsland(sectionIndex = 2, x0 = 82, x1 = 87, topRow = 12)
-        addTerracottaLedge(sectionIndex = 2, x0 = 88, x1 = 90, row = 14, trimRight = true)
-        // 3. East Canopy Island + cantilever wing
-        addFloatingSkyIsland(sectionIndex = 2, x0 = 92, x1 = 96, topRow = 15)
-        addTerracottaLedge(sectionIndex = 2, x0 = 97, x1 = 99, row = 17, trimRight = true)
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 100, x1 = 105, topRow = 12)
+        addTerracottaLedge(sectionIndex = 2, x0 = 106, x1 = 108, row = 14, trimRight = true)
+        // 3. Mid-East Hanging Isle + cantilever step
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 110, x1 = 113, topRow = 15)
+        addTerracottaLedge(sectionIndex = 2, x0 = 108, x1 = 109, row = 17)
+        // 4. East Canopy Island + cantilever wing
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 115, x1 = 119, topRow = 15)
+        addTerracottaLedge(sectionIndex = 2, x0 = 120, x1 = 121, row = 17, trimRight = true)
 
-        // ── SECTION 1 · STARLIT MEADOW (tx 100..127, berbatasan dengan Bumi) ──
-        fillSolidMossyTerrace(x0 = 106, x1 = 115, surfaceRow = GROUND_SURFACE_ROW - 1)
-        addFloatingSkyIsland(sectionIndex = 1, x0 = 107, x1 = 112, topRow = 14)
-        addTerracottaLedge(sectionIndex = 1, x0 = 113, x1 = 117, row = 16, trimRight = true)
-        addTerracottaLedge(sectionIndex = 1, x0 = 118, x1 = 121, row = 18, trimRight = true)
+        // ── SECTION 1 · STARLIT MEADOW (tx 122..153, berbatasan dengan Bumi) ──
+        fillSolidMossyTerrace(x0 = 128, x1 = 139, surfaceRow = GROUND_SURFACE_ROW - 1)
+        addFloatingSkyIsland(sectionIndex = 1, x0 = 130, x1 = 136, topRow = 14)
+        addTerracottaLedge(sectionIndex = 1, x0 = 137, x1 = 141, row = 16, trimRight = true)
+        addTerracottaLedge(sectionIndex = 1, x0 = 142, x1 = 146, row = 18, trimRight = true)
 
         // Lentera penyambut di gerbang masuk Surga.
         torches.add(
@@ -553,16 +575,16 @@ object RealmLayout {
         // Obor & anglo Stringstar ditempatkan sesudah TileMap terbentuk agar menempel persis di
         // permukaan hellGroundSurfaceYAt(...) atau permukaan jembatan terakota (tanpa terpendam/melayang).
         val hellGroundTorches = listOf(
-            4 to true,
-            16 to true,
-            28 to true,
-            36 to true,
-            47 to true,
-            57 to true,
-            75 to false,
-            86 to false,
-            94 to false,
-            109 to false,
+            5 to true,
+            FLYING_OBELISK_TILE_X to true,
+            34 to true,
+            42 to true,
+            55 to true,
+            69 to true,
+            92 to false,
+            104 to false,
+            117 to false,
+            133 to false,
             (lavaStartTileX - 1) to true
         )
         for ((tx, isBrazier) in hellGroundTorches) {
@@ -578,7 +600,7 @@ object RealmLayout {
             )
         }
         val bridgeSurfaceY = LOWER_BOOTH_ROW * TILE_SIZE.toFloat()
-        for (tx in listOf(64, 69)) {
+        for (tx in listOf(TWILIGHT_REED_START_TX, TWILIGHT_REED_END_TX)) {
             torches.add(
                 TorchAnchor(
                     x = tx * TILE_SIZE + 16f,

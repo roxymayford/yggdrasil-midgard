@@ -865,7 +865,7 @@ class AmbientAnimalNpc(
 
 /**
  * Pengelola seluruh hewan NPC 2.5D (`bat_bot`, `cat_bot`, `dog_bot`, `dragon_bot`, `wild_dragon`)
- * yang berkeliaran tenang di Bumi, Neraka, dan Surga, lalu berkumpul tidur di Sarang (23:00–06:00)
+ * yang berkeliaran tenang di Bumi dan Surga, lalu berkumpul tidur di Sarang (23:00–06:00)
  * dan sarapan bersama di Tempat Makan (06:00–06:30).
  */
 class AmbientAnimalNpcController {
@@ -1363,10 +1363,11 @@ class AmbientAnimalNpcController {
                 )
             )
 
-            // 5. Cyber-Bat #2 berpatroli di udara zona Neraka
-            val hellBatMin = tileCenterX(3)
-            val hellBatMax = tileCenterX((bounds.hellEndTileX - 4).coerceAtLeast(6))
-            val hellBatBaseY = groundY - 104f
+            // 5. Cyber-Bat #2 berpatroli di langit zona Surga
+            val tilePx = RealmLayout.TILE_SIZE.toFloat()
+            val heavenBatMin = (bounds.heavenStartTileX + 4) * tilePx
+            val heavenBatMax = ((world.tileMap.width - 5) * tilePx).coerceAtLeast(heavenBatMin + 160f)
+            val heavenBatBaseY = groundY - 104f
             out.add(
                 createNpc(
                     slotIndex = 4,
@@ -1375,10 +1376,10 @@ class AmbientAnimalNpcController {
                     spriteId = "bat_bot",
                     isFlying = true,
                     canSoar = false,
-                    homeX = (hellBatMin + hellBatMax) * 0.5f,
-                    baseY = hellBatBaseY,
-                    minX = hellBatMin,
-                    maxX = hellBatMax,
+                    homeX = (heavenBatMin + 180f).coerceIn(heavenBatMin, heavenBatMax),
+                    baseY = heavenBatBaseY,
+                    minX = heavenBatMin,
+                    maxX = heavenBatMax,
                     moveSpeedPxPerSec = 44f,
                     bobAmplitudePx = 16f,
                     bobFreqRadPerSec = 2.7f,
@@ -1392,9 +1393,9 @@ class AmbientAnimalNpcController {
                 )
             )
 
-            // 6. Cyber-Dragon #2 di Neraka (sebelah kiri kolam lava)
-            val hellDragonMin = tileCenterX(4)
-            val hellDragonMax = tileCenterX((world.lavaStartTileX - 2).coerceAtLeast(8))
+            // 6. Cyber-Dragon #2 di jalan awan zona Surga
+            val heavenDragonMin = (bounds.heavenStartTileX + 6) * tilePx
+            val heavenDragonMax = ((world.tileMap.width - 6) * tilePx).coerceAtLeast(heavenDragonMin + 200f)
             out.add(
                 createNpc(
                     slotIndex = 5,
@@ -1403,10 +1404,10 @@ class AmbientAnimalNpcController {
                     spriteId = "dragon_bot",
                     isFlying = false,
                     canSoar = true,
-                    homeX = hellDragonMin + (hellDragonMax - hellDragonMin) * 0.55f,
+                    homeX = (heavenDragonMin + 240f).coerceIn(heavenDragonMin, heavenDragonMax),
                     baseY = groundY,
-                    minX = hellDragonMin,
-                    maxX = hellDragonMax,
+                    minX = heavenDragonMin,
+                    maxX = heavenDragonMax,
                     moveSpeedPxPerSec = 31f,
                     bobAmplitudePx = 0f,
                     bobFreqRadPerSec = 0f,

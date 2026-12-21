@@ -57,7 +57,7 @@ enum class HellHeroForm(
         metaTag = "HOLY KNIGHT",
         accentColorArgb = 0xFFFF9244L,
         maxHp = 2400f,
-        maxSp = 240f,
+        maxSp = 160f,
         moveSpeedMult = 1.06f,
         damageReduction = 0.28f,
         critChance = 0.12f,
@@ -66,14 +66,14 @@ enum class HellHeroForm(
         basicAtkCooldownSec = 0.42f,
         dashCooldownSec = 3.0f,
         skillName = "LANCE",
-        skillSpCost = 30f,
+        skillSpCost = 36f,
         skillCooldownSec = 5.0f,
         magicName = "SANCTUARY",
-        magicSpCost = 25f,
+        magicSpCost = 32f,
         magicCooldownSec = 9.0f,
-        ultSpCost = 80f,
+        ultSpCost = 95f,
         ultCooldownSec = 18.0f,
-        drawScale = 1.48f
+        drawScale = 1.56f
     ),
 
     /** Meta Assassin / Shadow Burst: gerak lincah, Backstab +45%, Phantom Blink, Volley, & Hex. */
@@ -83,7 +83,7 @@ enum class HellHeroForm(
         metaTag = "SHADOW",
         accentColorArgb = 0xFFB676FFL,
         maxHp = 1650f,
-        maxSp = 240f,
+        maxSp = 150f,
         moveSpeedMult = 1.28f,
         damageReduction = 0.05f,
         critChance = 0.35f,
@@ -92,14 +92,14 @@ enum class HellHeroForm(
         basicAtkCooldownSec = 0.33f,
         dashCooldownSec = 2.0f,
         skillName = "VOLLEY",
-        skillSpCost = 30f,
+        skillSpCost = 36f,
         skillCooldownSec = 4.5f,
         magicName = "HEX",
-        magicSpCost = 25f,
+        magicSpCost = 32f,
         magicCooldownSec = 8.0f,
-        ultSpCost = 80f,
+        ultSpCost = 95f,
         ultCooldownSec = 16.0f,
-        drawScale = 1.56f
+        drawScale = 1.64f
     );
 
     /** Mengembalikan wujud tempur alternatif untuk tombol Swap Form (`SHADOW` <-> `KNIGHT`). */
@@ -240,7 +240,7 @@ enum class HellEnemyKind(
         moveSpeed = 74f,
         halfWidth = 14f,
         heightPx = 44f,
-        drawScale = 1.35f
+        drawScale = 1.44f
     ),
     FIRE_WORM(
         actorId = "fire_worm",
@@ -250,7 +250,7 @@ enum class HellEnemyKind(
         moveSpeed = 68f,
         halfWidth = 22f,
         heightPx = 46f,
-        drawScale = 1.25f
+        drawScale = 1.38f
     ),
     MIMIC(
         actorId = "mimic",
@@ -260,7 +260,7 @@ enum class HellEnemyKind(
         moveSpeed = 104f,
         halfWidth = 24f,
         heightPx = 56f,
-        drawScale = 1.28f
+        drawScale = 1.38f
     ),
     EVIL_WIZARD(
         actorId = "evil_wizard",
@@ -270,7 +270,7 @@ enum class HellEnemyKind(
         moveSpeed = 90f,
         halfWidth = 20f,
         heightPx = 64f,
-        drawScale = 1.28f
+        drawScale = 1.38f
     ),
     DEMON_LORD(
         actorId = "demon_lord",
@@ -280,7 +280,7 @@ enum class HellEnemyKind(
         moveSpeed = 86f,
         halfWidth = 48f,
         heightPx = 128f,
-        drawScale = 1.32f
+        drawScale = 1.44f
     ),
     UNDEAD_EXECUTIONER(
         actorId = "undead_executioner",
@@ -290,7 +290,7 @@ enum class HellEnemyKind(
         moveSpeed = 98f,
         halfWidth = 44f,
         heightPx = 118f,
-        drawScale = 1.85f
+        drawScale = 2.10f
     ),
     REAPER_WRAITH(
         actorId = "reaper_wraith",
@@ -300,7 +300,7 @@ enum class HellEnemyKind(
         moveSpeed = 112f,
         halfWidth = 14f,
         heightPx = 38f,
-        drawScale = 1.15f
+        drawScale = 1.24f
     )
 }
 
@@ -378,7 +378,13 @@ class HellEnemyEntity(
     var leapTargetY: Float = homeY,
     var leapDurationSec: Float = 0.72f,
     var hurtFlashSec: Float = 0f,
-    var patrolDir: Float = 1f
+    var patrolDir: Float = 1f,
+    var knockbackVx: Float = 0f,
+    var knockbackTimeSec: Float = 0f,
+    var buffEnrageSec: Float = 0f,
+    var buffFortifySec: Float = 0f,
+    var enrageTriggered: Boolean = false,
+    var fortifyCooldownSec: Float = 7.5f
 ) {
     val isAlive: Boolean get() = aiState != HellEnemyAiState.DEAD && hp > 0f
 }
@@ -408,7 +414,10 @@ class HellActiveVfx(
     var stunSec: Float = 0f,
     var spawnsOnExpireStripId: String = "",
     var spawnsOnExpireDamage: Float = 0f,
-    var spawnsOnExpireRadius: Float = 44f
+    var spawnsOnExpireRadius: Float = 44f,
+    var knockbackForceX: Float = 0f,
+    var knockbackForceY: Float = 0f,
+    var inflictHeroDebuffMask: Int = 0
 )
 
 /** Angka damage / heal / gold melayang ringan di arena Hell & dekat Pohon Yggdrasil. */
@@ -434,8 +443,8 @@ data class HellBattleHudSnapshot(
     val inBossSanctum: Boolean = false,
     val heroHp: Int = 2400,
     val heroMaxHp: Int = 2400,
-    val heroSp: Int = 240,
-    val heroMaxSp: Int = 240,
+    val heroSp: Int = 160,
+    val heroMaxSp: Int = 160,
     val dashCdRemainingSec: Float = 0f,
     val dashCdTotalSec: Float = 3.0f,
     val skillCdRemainingSec: Float = 0f,
@@ -466,7 +475,22 @@ data class HellBattleHudSnapshot(
     val aliveSkeletons: Int = 0,
     val aliveFireWorms: Int = 0,
     val aliveMimics: Int = 0,
-    val aliveWizards: Int = 0
+    val aliveWizards: Int = 0,
+    val isChargingAttack: Boolean = false,
+    val heroChargeRatio: Float = 0f,
+    val rpgComboCount: Int = 0,
+    val rpgComboBonusPercent: Int = 0,
+    val heroKnockbackActive: Boolean = false,
+    val heroEnergy: Int = 0,
+    val heroEnergyMax: Int = 100,
+    val isOverdriveActive: Boolean = false,
+    val heroOverdriveSec: Float = 0f,
+    val heroBuffAegisSec: Float = 0f,
+    val heroBuffHasteSec: Float = 0f,
+    val heroDebuffBurnSec: Float = 0f,
+    val heroDebuffPoisonSec: Float = 0f,
+    val heroDebuffCurseSec: Float = 0f,
+    val heroDebuffSlowSec: Float = 0f
 )
 
 /** Sinyal audio combat & boss per tick simulasi agar pertarungan terasa hidup dan menggelegar! */
@@ -477,7 +501,10 @@ data class HellCombatAudioCues(
     val bossDefeated: Boolean = false,
     val heroHurt: Boolean = false,
     val morphBurst: Boolean = false,
-    val bossBgmActive: Boolean = false
+    val bossBgmActive: Boolean = false,
+    val buffApplied: Boolean = false,
+    val debuffApplied: Boolean = false,
+    val energySurge: Boolean = false
 )
 
 /** Output satu tick simulasi Hell Battleground yang dikonsumsi `WorldScreen` / `WorldViewModel`. */
@@ -497,5 +524,7 @@ data class HellStepEvents(
 data class HellActionFeedback(
     val triggered: Boolean = false,
     val cameraTrauma: Float = 0f,
-    val landedCrit: Boolean = false
+    val landedCrit: Boolean = false,
+    val wasChargedAttack: Boolean = false,
+    val wasPerfectDodge: Boolean = false
 )

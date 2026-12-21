@@ -258,6 +258,18 @@ fun RoxTermNavHost(
             override fun onHellHeroHurt() {
                 deps.soundController.play(SfxId.HELL_HERO_HURT, gain = 1.20f)
             }
+
+            override fun onHellBuff() {
+                deps.soundController.play(SfxId.HELL_BUFF, gain = 1.20f)
+            }
+
+            override fun onHellDebuff() {
+                deps.soundController.play(SfxId.HELL_DEBUFF, gain = 1.20f)
+            }
+
+            override fun onHellEnergySurge() {
+                deps.soundController.play(SfxId.HELL_ENERGY_SURGE, gain = 1.35f)
+            }
         }
     }
 

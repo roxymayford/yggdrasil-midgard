@@ -7,6 +7,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import com.roxymayford.roxterm.ui.world.tile.HellArenaPlatform
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
 import kotlin.math.PI
@@ -22,10 +23,10 @@ import kotlin.math.sin
  */
 object StringstarBiomeRenderer {
 
-    private val TREE_BIG_TILE_XS = intArrayOf(2, 29, 34, 59, 84, 112)
-    private val TREE_SMALL_TILE_XS = intArrayOf(62, 71, 101, 123)
-    private val MOSS_ROCK_TILE_XS = intArrayOf(3, 30, 51, 61, 72, 87, 98, 104, 108, 117)
-    private val MOSS_BUSH_TILE_XS = intArrayOf(1, 27, 41, 58, 77, 93, 96, 102, 107, 120)
+    private val TREE_BIG_TILE_XS = intArrayOf(3, 34, 41, 70, 94, 104, 117, 133, 146)
+    private val TREE_SMALL_TILE_XS = intArrayOf(11, 27, 48, 63, 74, 87, 112, 124, 141)
+    private val MOSS_ROCK_TILE_XS = intArrayOf(4, 14, 24, 35, 40, 55, 71, 73, 88, 98, 106, 115, 126, 136, 144, 149)
+    private val MOSS_BUSH_TILE_XS = intArrayOf(2, 9, 29, 33, 43, 50, 60, 68, 91, 102, 108, 120, 123, 130, 138, 148)
 
     // Koordinat relatif (dari titik jangkar prop) ujung bintang gantung pada sprite `hanging_stars`, `tree_big`, `tree_small`.
     private val HANGING_STAR_TIP_DX = floatArrayOf(-41f, -25f, 7f, 32f)
@@ -52,22 +53,40 @@ object StringstarBiomeRenderer {
     private val MIST_MID_COLOR = Color(0xFF4F547C)
     private val MIST_WARM_COLOR = Color(0xFF8C6274)
 
-    private const val REED_VALLEY_START_TX = 64
-    private const val REED_VALLEY_END_TX = 70
-    private const val FLYING_OBELISK_TILE_X = 16
+    // Pra-alokasi warna rune obelisk, berkas cahaya senja, & kristal Twilight Bridge/Canopy.
+    private val OBELISK_RUNE_GLOW_COLOR = Color(0xFF147E96)
+    private val OBELISK_RUNE_OUTER_COLOR = Color(0xFF28D8E8)
+    private val OBELISK_RUNE_INNER_COLOR = Color(0xFF66F6FF)
+    private val OBELISK_MOTE_CORE_COLOR = Color(0xFF98FFFF)
+    private val SHAFT_WARM_GOLD_OUTER = Color(0xFFFFD88A)
+    private val SHAFT_WARM_GOLD_CORE = Color(0xFFFFECAF)
+    private val SHAFT_LAVENDER_OUTER = Color(0xFFB59CFF)
+    private val SHAFT_LAVENDER_CORE = Color(0xFFD9C8FF)
+    private val CRYSTAL_CYAN_HALO = Color(0xFF4CE8F4)
+    private val CRYSTAL_LAVENDER_BODY = Color(0xFFA888FF)
+    private val CRYSTAL_PEARL_CORE = Color(0xFFE8D8FF)
+
+    private const val REED_VALLEY_START_TX = RealmLayout.TWILIGHT_REED_START_TX
+    private const val REED_VALLEY_END_TX = RealmLayout.TWILIGHT_REED_END_TX + 1
+    private const val FLYING_OBELISK_TILE_X = RealmLayout.FLYING_OBELISK_TILE_X
+    private const val FLYING_OBELISK_SCALE = 1.22f
     private const val FLYING_OBELISK_WORLD_Y = 18f * RealmLayout.TILE_SIZE
     private const val FLYING_OBELISK_FPS = 8L
     private const val TWO_PI = (PI * 2.0).toFloat()
 
     /**
      * Menggambar seluruh prop biome Stringstar beserta efek atmosfer senja yang terlihat di viewport:
-     * - Monumen melayang (`flying_obelisk`) di tengah arena *Reaper's Citadel* (`tx 16`).
+     * - Monumen melayang (`flying_obelisk`) di tengah arena *Reaper's Citadel* (`tx 19`, skala `1.22f`)
+     *   beserta alas lingkaran rune cyan-teal dan partikel energi obelisk yang naik.
+     * - Berkas cahaya senja miring (*starlight shafts*) di atas Astral Sanctum (`tx 50..61`),
+     *   Twilight Bridge (`tx 75..86`), dan High Starlight Spire (`tx 100..106`).
      * - Pohon cahaya bintang koral (`tree_big`, `tree_small`) tegak tepat di atas permukaan tanah berundak `hellGroundSurfaceYAt(wx)`.
      * - Batu & semak berlumut memahkotai permukaan atas setiap pulau langit (`plat.isFloatingIsland`) serta padang rumput/bukit.
      * - Rangkaian bintang gantung (`hanging_stars`) di bawah pulau langit (`plat.surfaceY + thicknessTiles * 32f - 4f`)
-     *   dan jembatan terakota tipis (`plat.surfaceY + 10f`) dengan ayunan horizontal 1 px halus.
+     *   dan jembatan terakota tipis (`plat.surfaceY + 10f`) dengan ayunan horizontal 1 px halus,
+     *   serta aksen kristal mutiara senja pada pilar Twilight Bridge (`tx 75, 86`) & bawah pulau Floating Canopy.
      * - Halo bintang keemasan, 3 bintang jatuh senja, kelopak koral melayang, kunang-kunang cahaya bintang,
-     *   serta kabut lembah alang-alang *Twilight Bridge* (`tx 64..69`).
+     *   serta kabut lembah alang-alang *Twilight Bridge* (`tx 76..85`).
      */
     fun drawStringstarProps(
         drawScope: DrawScope,
@@ -87,11 +106,21 @@ object StringstarBiomeRenderer {
         val hellEndX = world.zoneBounds.hellEndWorldX
         val timeSec = if (reduceFlashing) 0f else elapsedMs * 0.001f
 
-        // 1. Tiga bintang jatuh senja lembut di langit berbintang Stringstar (tersembunyi saat reduceFlashing).
+        // 1. Tiga bintang jatuh senja & berkas cahaya starlight miring (tersembunyi saat reduceFlashing).
         if (!reduceFlashing) {
             drawTwilightShootingStars(
                 drawScope = drawScope,
                 hellEndWorldX = hellEndX,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                camRight = camRight,
+                camBottom = camBottom,
+                worldScale = worldScale,
+                timeSec = timeSec
+            )
+            drawTwilightStarlightShafts(
+                drawScope = drawScope,
+                tileSize = tileSize,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
                 camRight = camRight,
@@ -105,7 +134,21 @@ object StringstarBiomeRenderer {
 
         if (propsBundle != null) {
             // 1b. Monumen obelisk melayang di tengah arena Reaper's Citadel
-            // (`tx 16`, 13 frame horizontal 200x400 @ 8 fps).
+            // (`tx 19`, skala megah `1.22f`, 13 frame horizontal 200x400 @ 8 fps) + alas rune & motes energi.
+            val obeliskWorldX = FLYING_OBELISK_TILE_X * tileSize + 16f
+            val obeliskGroundY = world.hellGroundSurfaceYAt(obeliskWorldX)
+            drawObeliskRunePedestal(
+                drawScope = drawScope,
+                centerX = obeliskWorldX,
+                groundY = obeliskGroundY,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                camRight = camRight,
+                camBottom = camBottom,
+                worldScale = worldScale,
+                timeSec = timeSec,
+                reduceFlashing = reduceFlashing
+            )
             val flyingObelisk = propsBundle["flying_obelisk"]
             if (flyingObelisk != null) {
                 val frameCount = maxOf(1, flyingObelisk.bitmap.width / flyingObelisk.spec.width)
@@ -117,16 +160,29 @@ object StringstarBiomeRenderer {
                 drawPropAt(
                     drawScope = drawScope,
                     prop = flyingObelisk,
-                    worldX = FLYING_OBELISK_TILE_X * tileSize + 16f,
+                    worldX = obeliskWorldX,
                     worldY = FLYING_OBELISK_WORLD_Y,
                     cameraOriginX = cameraOriginX,
                     cameraOriginY = cameraOriginY,
                     camRight = camRight,
                     camBottom = camBottom,
                     worldScale = worldScale,
-                    frameIdx = frameIdx
+                    frameIdx = frameIdx,
+                    scale = FLYING_OBELISK_SCALE
                 )
             }
+            drawObeliskRisingMotes(
+                drawScope = drawScope,
+                centerX = obeliskWorldX,
+                groundY = obeliskGroundY,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                camRight = camRight,
+                camBottom = camBottom,
+                worldScale = worldScale,
+                timeSec = timeSec,
+                reduceFlashing = reduceFlashing
+            )
 
             // 2. Batu & semak berlumut di permukaan padang rumput & bukit berundak Stringstar.
             val mossBush = propsBundle["moss_bush"]
@@ -378,7 +434,21 @@ object StringstarBiomeRenderer {
             }
         }
 
-        // 6. Kabut senja tembus pandang di atas lembah alang-alang Twilight Bridge (`tx 64..69`).
+        // 6. Aksen kristal / mutiara lentera senja pada pilar Twilight Bridge (`tx 75, 86`) & bawah Floating Canopy.
+        drawTwilightCrystalAccents(
+            drawScope = drawScope,
+            platforms = platforms,
+            tileSize = tileSize,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            camRight = camRight,
+            camBottom = camBottom,
+            worldScale = worldScale,
+            timeSec = timeSec,
+            reduceFlashing = reduceFlashing
+        )
+
+        // 7. Kabut senja tembus pandang di atas lembah alang-alang Twilight Bridge (`tx 76..85`).
         drawReedValleyTwilightMist(
             drawScope = drawScope,
             tileSize = tileSize,
@@ -571,23 +641,23 @@ object StringstarBiomeRenderer {
         }
 
         val valleyW = valleyRight - valleyLeft
-        for (layer in 0 until 4) {
+        for (layer in 0 until 5) {
             val drift = if (reduceFlashing) {
                 0f
             } else {
-                sin((timeSec * (0.45f + layer * 0.12f) + layer * 1.7f).toDouble()).toFloat() * 7f
+                sin((timeSec * (0.45f + layer * 0.11f) + layer * 1.7f).toDouble()).toFloat() * 8f
             }
-            val wx = valleyLeft + valleyW * (0.14f + layer * 0.22f) + drift
+            val wx = valleyLeft + valleyW * (0.10f + layer * 0.20f) + drift
             val wy = valleySurfaceY - 18f + (layer % 2) * 7f
-            val w = (58f + (layer % 3) * 16f) * worldScale
+            val w = (64f + (layer % 3) * 18f) * worldScale
             val h = (14f + (layer % 2) * 4f) * worldScale
             val sx = (wx - cameraOriginX) * worldScale - w * 0.5f
             val sy = (wy - cameraOriginY) * worldScale - h * 0.5f
             val mistColor = when (layer) {
-                0 -> MIST_DEEP_COLOR.copy(alpha = 0.22f)
+                0, 4 -> MIST_DEEP_COLOR.copy(alpha = 0.22f)
                 1 -> MIST_MID_COLOR.copy(alpha = 0.18f)
-                2 -> MIST_WARM_COLOR.copy(alpha = 0.14f)
-                else -> MIST_MID_COLOR.copy(alpha = 0.16f)
+                2 -> MIST_WARM_COLOR.copy(alpha = 0.15f)
+                else -> MIST_MID_COLOR.copy(alpha = 0.17f)
             }
             drawScope.drawOval(
                 color = mistColor,
@@ -595,6 +665,327 @@ object StringstarBiomeRenderer {
                 size = Size(w, h)
             )
         }
+    }
+
+    private fun drawObeliskRunePedestal(
+        drawScope: DrawScope,
+        centerX: Float,
+        groundY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float,
+        reduceFlashing: Boolean
+    ) {
+        val margin = 90f
+        if (centerX + margin < cameraOriginX || centerX - margin > camRight ||
+            groundY + 32f < cameraOriginY || groundY - 40f > camBottom
+        ) {
+            return
+        }
+        val pulse = if (reduceFlashing) {
+            0.72f
+        } else {
+            0.58f + 0.42f * sin((timeSec * 2.1f).toDouble()).toFloat()
+        }
+        val cx = (centerX - cameraOriginX) * worldScale
+        val cy = (groundY - 4f - cameraOriginY) * worldScale
+
+        // Aura lantai teal melebar & cincin rune cyan-teal konsentris.
+        val auraW = (136f + 12f * pulse) * worldScale
+        val auraH = (24f + 3f * pulse) * worldScale
+        drawScope.drawOval(
+            color = OBELISK_RUNE_GLOW_COLOR.copy(alpha = 0.20f * pulse),
+            topLeft = Offset(cx - auraW * 0.5f, cy - auraH * 0.5f),
+            size = Size(auraW, auraH)
+        )
+        val outerRingW = 96f * worldScale
+        val outerRingH = 15f * worldScale
+        drawScope.drawOval(
+            color = OBELISK_RUNE_OUTER_COLOR.copy(alpha = 0.34f * pulse),
+            topLeft = Offset(cx - outerRingW * 0.5f, cy - outerRingH * 0.5f),
+            size = Size(outerRingW, outerRingH)
+        )
+        val innerRingW = 74f * worldScale
+        val innerRingH = 10f * worldScale
+        drawScope.drawOval(
+            color = OBELISK_RUNE_INNER_COLOR.copy(alpha = 0.46f * pulse),
+            topLeft = Offset(cx - innerRingW * 0.5f, cy - innerRingH * 0.5f),
+            size = Size(innerRingW, innerRingH)
+        )
+
+        // 8 titik rune berorbit sepanjang elips alas obelisk.
+        val pipSize = maxOf(2f, 2.5f * worldScale)
+        val orbitOffset = if (reduceFlashing) 0f else timeSec * 0.55f
+        for (k in 0 until 8) {
+            val angle = k * (TWO_PI / 8f) + orbitOffset
+            val rx = cos(angle.toDouble()).toFloat() * 44f * worldScale
+            val ry = sin(angle.toDouble()).toFloat() * 7.5f * worldScale
+            drawScope.drawRect(
+                color = OBELISK_MOTE_CORE_COLOR.copy(alpha = (0.45f + 0.45f * pulse)),
+                topLeft = Offset(cx + rx - pipSize * 0.5f, cy + ry - pipSize * 0.5f),
+                size = Size(pipSize, pipSize)
+            )
+        }
+    }
+
+    private fun drawObeliskRisingMotes(
+        drawScope: DrawScope,
+        centerX: Float,
+        groundY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float,
+        reduceFlashing: Boolean
+    ) {
+        val topY = FLYING_OBELISK_WORLD_Y - 340f * FLYING_OBELISK_SCALE
+        val spanY = (groundY - 10f - topY).coerceAtLeast(80f)
+        if (centerX + 70f < cameraOriginX || centerX - 70f > camRight ||
+            groundY + 12f < cameraOriginY || topY - 12f > camBottom
+        ) {
+            return
+        }
+        val corePx = maxOf(1.5f, 2.2f * worldScale)
+        for (m in 0 until 10) {
+            val seed = m * 1.63f + 0.4f
+            val progress = if (reduceFlashing) {
+                (0.10f + m * 0.09f) % 1f
+            } else {
+                (timeSec * (0.16f + (m % 3) * 0.03f) + m * 0.11f) % 1f
+            }
+            val wx = centerX + sin((progress * TWO_PI * 1.5f + seed).toDouble()).toFloat() * (22f + (m % 3) * 9f)
+            val wy = (groundY - 10f) - progress * spanY
+            if (wx + 8f < cameraOriginX || wx - 8f > camRight ||
+                wy + 8f < cameraOriginY || wy - 8f > camBottom
+            ) {
+                continue
+            }
+            val fade = when {
+                progress < 0.14f -> progress / 0.14f
+                progress > 0.78f -> ((1f - progress) / 0.22f).coerceAtLeast(0f)
+                else -> 1f
+            }
+            val sx = (wx - cameraOriginX) * worldScale
+            val sy = (wy - cameraOriginY) * worldScale
+            drawScope.drawCircle(
+                color = OBELISK_RUNE_OUTER_COLOR.copy(alpha = 0.28f * fade),
+                radius = 4.6f * worldScale,
+                center = Offset(sx, sy)
+            )
+            drawScope.drawRect(
+                color = OBELISK_MOTE_CORE_COLOR.copy(alpha = 0.88f * fade),
+                topLeft = Offset(sx - corePx * 0.5f, sy - corePx * 0.5f),
+                size = Size(corePx, corePx)
+            )
+        }
+    }
+
+    private fun drawTwilightStarlightShafts(
+        drawScope: DrawScope,
+        tileSize: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float
+    ) {
+        // Berkas cahaya senja miring di Sec 4 Sanctum (`tx 50..61`), Sec 3 Twilight Bridge (`tx 75..86`),
+        // dan Sec 2 High Spire (`tx 100..106`).
+        drawStarlightShaftPair(
+            drawScope = drawScope,
+            centerWorldX = 55.5f * tileSize,
+            bottomWorldY = 20f * tileSize,
+            spanHalfWidth = 5.5f * tileSize,
+            isWarmGold = true,
+            phase = 0.0f,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            camRight = camRight,
+            camBottom = camBottom,
+            worldScale = worldScale,
+            timeSec = timeSec
+        )
+        drawStarlightShaftPair(
+            drawScope = drawScope,
+            centerWorldX = 80.5f * tileSize,
+            bottomWorldY = 18.5f * tileSize,
+            spanHalfWidth = 5.0f * tileSize,
+            isWarmGold = false,
+            phase = 1.7f,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            camRight = camRight,
+            camBottom = camBottom,
+            worldScale = worldScale,
+            timeSec = timeSec
+        )
+        drawStarlightShaftPair(
+            drawScope = drawScope,
+            centerWorldX = 103.0f * tileSize,
+            bottomWorldY = 19f * tileSize,
+            spanHalfWidth = 3.0f * tileSize,
+            isWarmGold = true,
+            phase = 3.1f,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            camRight = camRight,
+            camBottom = camBottom,
+            worldScale = worldScale,
+            timeSec = timeSec
+        )
+    }
+
+    private fun drawStarlightShaftPair(
+        drawScope: DrawScope,
+        centerWorldX: Float,
+        bottomWorldY: Float,
+        spanHalfWidth: Float,
+        isWarmGold: Boolean,
+        phase: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float
+    ) {
+        val topWorldY = 24f
+        if (centerWorldX + spanHalfWidth + 96f < cameraOriginX ||
+            centerWorldX - spanHalfWidth - 96f > camRight ||
+            bottomWorldY < cameraOriginY || topWorldY > camBottom
+        ) {
+            return
+        }
+        val outerColor = if (isWarmGold) SHAFT_WARM_GOLD_OUTER else SHAFT_LAVENDER_OUTER
+        val coreColor = if (isWarmGold) SHAFT_WARM_GOLD_CORE else SHAFT_LAVENDER_CORE
+        for (b in 0 until 2) {
+            val offsetFrac = if (b == 0) -0.36f else 0.34f
+            val shimmer = 0.72f + 0.28f * sin((timeSec * 0.9f + phase + b * 1.9f).toDouble()).toFloat()
+            val botX = centerWorldX + spanHalfWidth * offsetFrac
+            val topX = botX - 88f
+            val start = Offset(
+                (topX - cameraOriginX) * worldScale,
+                (topWorldY - cameraOriginY) * worldScale
+            )
+            val end = Offset(
+                (botX - cameraOriginX) * worldScale,
+                (bottomWorldY - cameraOriginY) * worldScale
+            )
+            drawScope.drawLine(
+                color = outerColor.copy(alpha = 0.055f * shimmer),
+                start = start,
+                end = end,
+                strokeWidth = (56f + b * 14f) * worldScale
+            )
+            drawScope.drawLine(
+                color = coreColor.copy(alpha = 0.045f * shimmer),
+                start = start,
+                end = end,
+                strokeWidth = (22f + b * 6f) * worldScale
+            )
+        }
+    }
+
+    private fun drawTwilightCrystalAccents(
+        drawScope: DrawScope,
+        platforms: List<HellArenaPlatform>,
+        tileSize: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float,
+        reduceFlashing: Boolean
+    ) {
+        // Pilar Twilight Bridge (`tx 75` & `tx 86`, baris 15 & 17).
+        val westPillarX = RealmLayout.TWILIGHT_BRIDGE_START_TX * tileSize + 24f
+        val eastPillarX = RealmLayout.TWILIGHT_BRIDGE_END_TX * tileSize + 8f
+        val upperLanternY = 15.2f * tileSize
+        val lowerLanternY = 17.1f * tileSize
+        drawCrystalPearl(
+            drawScope, westPillarX, upperLanternY, 0.3f,
+            cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
+        )
+        drawCrystalPearl(
+            drawScope, westPillarX, lowerLanternY, 1.4f,
+            cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
+        )
+        drawCrystalPearl(
+            drawScope, eastPillarX, upperLanternY, 2.2f,
+            cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
+        )
+        drawCrystalPearl(
+            drawScope, eastPillarX, lowerLanternY, 3.1f,
+            cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
+        )
+
+        // Aksen kristal mutiara di sisi bawah pulau langit Floating Canopy (Section 2).
+        for (i in platforms.indices) {
+            val plat = platforms[i]
+            if (plat.sectionIndex != 2 || !plat.isFloatingIsland) continue
+            val undersideY = plat.surfaceY + plat.thicknessTiles * tileSize - 1f
+            drawCrystalPearl(
+                drawScope, plat.leftX + 14f, undersideY, i * 1.1f + 0.5f,
+                cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
+            )
+            drawCrystalPearl(
+                drawScope, plat.rightX - 14f, undersideY, i * 1.1f + 2.1f,
+                cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
+            )
+        }
+    }
+
+    private fun drawCrystalPearl(
+        drawScope: DrawScope,
+        wx: Float,
+        wy: Float,
+        phase: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float,
+        reduceFlashing: Boolean
+    ) {
+        val margin = 16f
+        if (wx + margin < cameraOriginX || wx - margin > camRight ||
+            wy + margin < cameraOriginY || wy - margin > camBottom
+        ) {
+            return
+        }
+        val pulse = if (reduceFlashing) {
+            0.75f
+        } else {
+            0.60f + 0.40f * sin((timeSec * 2.3f + phase).toDouble()).toFloat()
+        }
+        val cx = (wx - cameraOriginX) * worldScale
+        val cy = (wy - cameraOriginY) * worldScale
+        drawScope.drawCircle(
+            color = CRYSTAL_CYAN_HALO.copy(alpha = 0.22f * pulse),
+            radius = (8.5f + 1.5f * pulse) * worldScale,
+            center = Offset(cx, cy)
+        )
+        val bodyW = 5f * worldScale
+        val bodyH = 7f * worldScale
+        drawScope.drawRect(
+            color = CRYSTAL_LAVENDER_BODY.copy(alpha = 0.85f),
+            topLeft = Offset(cx - bodyW * 0.5f, cy - bodyH * 0.5f),
+            size = Size(bodyW, bodyH)
+        )
+        val corePx = 3f * worldScale
+        drawScope.drawRect(
+            color = CRYSTAL_PEARL_CORE.copy(alpha = 0.95f * pulse),
+            topLeft = Offset(cx - corePx * 0.5f, cy - corePx * 0.5f),
+            size = Size(corePx, corePx)
+        )
     }
 
     private fun drawCoralBlossomPetals(
@@ -780,12 +1171,13 @@ object StringstarBiomeRenderer {
         camRight: Float,
         camBottom: Float,
         worldScale: Float,
-        frameIdx: Int = 0
+        frameIdx: Int = 0,
+        scale: Float = 1f
     ) {
-        val leftWorld = worldX - prop.spec.anchorX
-        val topWorld = worldY - prop.spec.anchorY
-        val rightWorld = leftWorld + prop.spec.width
-        val bottomWorld = topWorld + prop.spec.height
+        val leftWorld = worldX - prop.spec.anchorX * scale
+        val topWorld = worldY - prop.spec.anchorY * scale
+        val rightWorld = leftWorld + prop.spec.width * scale
+        val bottomWorld = topWorld + prop.spec.height * scale
 
         if (rightWorld < cameraOriginX || leftWorld > camRight ||
             bottomWorld < cameraOriginY || topWorld > camBottom
@@ -795,8 +1187,8 @@ object StringstarBiomeRenderer {
 
         val dstX = ((leftWorld - cameraOriginX) * worldScale).roundToInt()
         val dstY = ((topWorld - cameraOriginY) * worldScale).roundToInt()
-        val dstW = (prop.spec.width * worldScale).roundToInt().coerceAtLeast(1)
-        val dstH = (prop.spec.height * worldScale).roundToInt().coerceAtLeast(1)
+        val dstW = (prop.spec.width * scale * worldScale).roundToInt().coerceAtLeast(1)
+        val dstH = (prop.spec.height * scale * worldScale).roundToInt().coerceAtLeast(1)
         val maxSrcX = (prop.bitmap.width - prop.spec.width).coerceAtLeast(0)
         val srcX = (frameIdx * prop.spec.width).coerceIn(0, maxSrcX)
 

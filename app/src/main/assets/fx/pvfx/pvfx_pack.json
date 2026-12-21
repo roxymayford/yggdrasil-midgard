@@ -295,6 +295,48 @@
       "frameHeight": 50,
       "frameCount": 7,
       "fps": 16.0
+    },
+    "status_buff_aura": {
+      "image": "status_buff_aura.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "frameCount": 8,
+      "fps": 14.0
+    },
+    "status_overdrive_surge": {
+      "image": "status_overdrive_surge.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 8,
+      "fps": 16.0
+    },
+    "status_monster_enrage": {
+      "image": "status_monster_enrage.png",
+      "frameWidth": 56,
+      "frameHeight": 56,
+      "frameCount": 8,
+      "fps": 15.0
+    },
+    "status_debuff_poison": {
+      "image": "status_debuff_poison.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "frameCount": 8,
+      "fps": 14.0
+    },
+    "status_debuff_curse": {
+      "image": "status_debuff_curse.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "frameCount": 8,
+      "fps": 14.0
+    },
+    "status_debuff_burn_break": {
+      "image": "status_debuff_burn_break.png",
+      "frameWidth": 48,
+      "frameHeight": 48,
+      "frameCount": 8,
+      "fps": 15.0
     }
   }
 }

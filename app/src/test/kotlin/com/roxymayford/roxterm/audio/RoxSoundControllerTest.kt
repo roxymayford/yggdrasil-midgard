@@ -147,8 +147,12 @@ class RoxSoundControllerTest {
     @Test
     fun `all SfxId entries have unique resources and valid bounds`() {
         val resIds = SfxId.entries.map { it.resId }.toSet()
-        assertEquals(37, SfxId.entries.size)
+        assertEquals(40, SfxId.entries.size)
         assertEquals(SfxId.entries.size, resIds.size)
+        assertTrue(SfxId.HELL_BUFF in SfxId.entries)
+        assertTrue(SfxId.HELL_DEBUFF in SfxId.entries)
+        assertTrue(SfxId.HELL_ENERGY_SURGE in SfxId.entries)
+        assertEquals(700L, SfxId.HELL_ENERGY_SURGE.bossDuckDurationMs)
         for (sfx in SfxId.entries) {
             assertTrue(sfx.baseVolume in 0.01f..1.0f, "Invalid baseVolume on ${sfx.name}")
             assertTrue(sfx.cooldownMs >= 0L, "Negative cooldown on ${sfx.name}")

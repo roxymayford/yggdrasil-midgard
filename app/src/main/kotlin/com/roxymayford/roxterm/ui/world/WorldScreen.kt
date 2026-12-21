@@ -102,6 +102,7 @@ import com.roxymayford.roxterm.ui.world.hell.HellBattleHudSnapshot
 import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundController
 import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundHudOverlay
 import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundRenderer
+import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
 import com.roxymayford.roxterm.ui.world.hell.HellOverworldStatusOverlay
 import com.roxymayford.roxterm.ui.world.hell.HellStepEvents
 import com.roxymayford.roxterm.ui.world.hell.HellSwitchModeTransitionOverlay
@@ -208,6 +209,12 @@ interface WorldSfxSink {
 
     fun onHellHeroHurt() = Unit
 
+    fun onHellBuff() = Unit
+
+    fun onHellDebuff() = Unit
+
+    fun onHellEnergySurge() = Unit
+
     companion object {
         val None: WorldSfxSink = object : WorldSfxSink {
             override fun onJump() = Unit
@@ -258,6 +265,7 @@ class WorldSimulationState {
     var lastReportedButlerY = RealmLayout.DEFAULT_SPAWN_Y
     val inputController = PlatformerInputController()
     val tuning = PlatformerTuning()
+    private val chargingTuning = tuning.copy(runSpeed = tuning.runSpeed * 0.45f)
     val frameTick = mutableLongStateOf(0L)
     val isPlayerGrabbedState = mutableStateOf(false)
     val isFishSurgingState = mutableStateOf(false)
@@ -548,6 +556,15 @@ class WorldSimulationState {
         var jumpPressedInFrame = false
         var actionPressedInFrame = false
         while (accumulatorSec >= PlatformerPhysics.FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
+            if (hellBattleController.isBattleModeActive &&
+                !hellBattleController.isPaused &&
+                hellBattleController.isHitStopActive
+            ) {
+                // Jeda integrasi pemain saat freeze 40–65ms; hellBattleController.step() tetap berjalan.
+                accumulatorSec -= PlatformerPhysics.FIXED_DT
+                steps++
+                continue
+            }
             val tickInput = inputController.consumePhysicsTickInput()
             jumpPressedInFrame = jumpPressedInFrame || tickInput.jumpPressed
             actionPressedInFrame = actionPressedInFrame || tickInput.actionPressed
@@ -558,25 +575,49 @@ class WorldSimulationState {
                     0f
                 }
                 val prevPlayerX = playerBody.posX
+                val isHellBattleActive = hellBattleController.isBattleModeActive && !hellBattleController.isPaused
+                val isHeroKnockbackActive =
+                    isHellBattleActive &&
+                        hellBattleController.heroKnockbackTimeSec > 0f &&
+                        hellBattleController.heroDashTimeSec <= 0f
+                val isHeroChargingWalk =
+                    isHellBattleActive &&
+                        hellBattleController.isChargingAttack &&
+                        hellBattleController.heroDashTimeSec <= 0f &&
+                        !isHeroKnockbackActive
+                val stepInput = if (isHeroKnockbackActive) {
+                    playerBody.vx = 0f
+                    if (tickInput.left || tickInput.right) tickInput.copy(left = false, right = false) else tickInput
+                } else {
+                    tickInput
+                }
                 PlatformerPhysics.step(
                     body = playerBody,
-                    input = tickInput,
+                    input = stepInput,
                     tileMap = world.tileMap,
-                    tuning = tuning,
+                    tuning = if (isHeroChargingWalk) chargingTuning else tuning,
                     dt = PlatformerPhysics.FIXED_DT,
                     isWaterFrozen = isLakeFrozen,
                     snowDragFactor = snowDrag
                 )
-                // Terapkan bonus kecepatan Shadow/Knight & dash burst selama Battle Mode aktif di Neraka!
-                if (hellBattleController.isBattleModeActive && !hellBattleController.isPaused) {
+                // Terapkan bonus kecepatan Shadow/Knight, knockback terpental, & dash burst di Neraka!
+                if (isHellBattleActive) {
+                    hellBattleController.applyHeroKnockbackToBody(playerBody, PlatformerPhysics.FIXED_DT)
                     if (hellBattleController.heroDashTimeSec > 0f) {
                         playerBody.vx = hellBattleController.heroDashVelocityX
                         playerBody.posX = (playerBody.posX + playerBody.vx * PlatformerPhysics.FIXED_DT)
                             .coerceIn(RealmLayout.TILE_SIZE * 2f, world.zoneBounds.hellEndWorldX + 48f)
+                    } else if (hellBattleController.heroKnockbackTimeSec > 0f) {
+                        // Kecepatan terpental diterapkan oleh applyHeroKnockbackToBody; jangan ditimpa.
+                    } else if (hellBattleController.isChargingAttack) {
+                        // Sikap charge memakai 0.45f dari chargingTuning tanpa tambahan moveSpeedMult.
                     } else if (abs(playerBody.vx) > 4f) {
-                        val extraSpeed = (hellBattleController.activeForm.moveSpeedMult - 1f).coerceAtLeast(0f)
-                        if (extraSpeed > 0.01f) {
-                            playerBody.posX += playerBody.vx * extraSpeed * PlatformerPhysics.FIXED_DT
+                        val speedMult = hellBattleController.heroMoveSpeedMultiplier
+                        val speedDelta = speedMult - 1f
+                        if (abs(speedDelta) > 0.01f) {
+                            playerBody.posX = (
+                                playerBody.posX + playerBody.vx * speedDelta * PlatformerPhysics.FIXED_DT
+                                ).coerceIn(RealmLayout.TILE_SIZE * 2f, world.zoneBounds.hellEndWorldX + 48f)
                         }
                     }
                     val blinkX = hellBattleController.consumePendingHeroTeleportX()
@@ -1331,6 +1372,9 @@ class WorldSimulationState {
         if (hellCues.bossDefeated) sfxSink.onBossCatch(isSaga = true)
         if (hellCues.heroHurt) sfxSink.onHellHeroHurt()
         if (hellCues.morphBurst) sfxSink.onHellMorph()
+        if (hellCues.buffApplied) sfxSink.onHellBuff()
+        if (hellCues.debuffApplied) sfxSink.onHellDebuff()
+        if (hellCues.energySurge) sfxSink.onHellEnergySurge()
         if (hellEvents.cameraTrauma > 0f) {
             addTrauma(hellEvents.cameraTrauma, reduceCameraShake)
         }
@@ -1351,7 +1395,8 @@ class WorldSimulationState {
             hellEvents.heroDiedNow ||
             hellEvents.goldAwarded > 0 ||
             hellEvents.yggdrasilHealedFullNow
-        if (urgentHellSync || hellHudSyncAccumMs >= 65f) {
+        val syncIntervalMs = if (hellBattleController.isChargingAttack) 32f else 65f
+        if (urgentHellSync || hellHudSyncAccumMs >= syncIntervalMs) {
             hellHudSyncAccumMs = 0f
             val nextSnap = hellBattleController.buildHudSnapshot()
             if (hellHudState.value != nextSnap) {
@@ -2116,7 +2161,7 @@ fun WorldScreen(
                         if (held) onControlHaptic()
                     },
                     onAttackPressed = {
-                        val isShadow = simulation.hellBattleController.activeForm == com.roxymayford.roxterm.ui.world.hell.HellHeroForm.NIGHTBORNE
+                        val isShadow = simulation.hellBattleController.activeForm == HellHeroForm.NIGHTBORNE
                         val res = simulation.hellBattleController.triggerBasicAttack(
                             playerX = simulation.playerBody.posX,
                             playerY = simulation.playerBody.posY,
@@ -2130,6 +2175,27 @@ fun WorldScreen(
                             onControlHaptic()
                         }
                     },
+                    onAttackHeldChanged = { held ->
+                        val isShadow = simulation.hellBattleController.activeForm == HellHeroForm.NIGHTBORNE
+                        val res = simulation.hellBattleController.setAttackHeld(
+                            held = held,
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellAttack(isShadow = isShadow)
+                            if (res.wasChargedAttack) {
+                                simulation.sfxSink.onHellCritHit()
+                                simulation.sfxSink.onHellSkill(isShadow = isShadow)
+                            } else if (res.landedCrit) {
+                                simulation.sfxSink.onHellCritHit()
+                            }
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            onControlHaptic()
+                        }
+                        simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                    },
                     onDashPressed = {
                         val res = simulation.hellBattleController.triggerDash(
                             playerX = simulation.playerBody.posX,
@@ -2138,14 +2204,19 @@ fun WorldScreen(
                         )
                         if (res.triggered) {
                             simulation.sfxSink.onHellDash()
-                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.wasPerfectDodge) {
+                                simulation.sfxSink.onHellCritHit()
+                                simulation.sfxSink.onHellMagicSpell()
+                            } else if (res.landedCrit) {
+                                simulation.sfxSink.onHellCritHit()
+                            }
                             if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
                             simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
                             onControlHaptic()
                         }
                     },
                     onSkillPressed = {
-                        val isShadow = simulation.hellBattleController.activeForm == com.roxymayford.roxterm.ui.world.hell.HellHeroForm.NIGHTBORNE
+                        val isShadow = simulation.hellBattleController.activeForm == HellHeroForm.NIGHTBORNE
                         val res = simulation.hellBattleController.triggerSkill(
                             playerX = simulation.playerBody.posX,
                             playerY = simulation.playerBody.posY,
@@ -2223,6 +2294,20 @@ fun WorldScreen(
                         simulation.hellBattleController.exitBattleMode(exitX, exitY)
                         simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
                         onPlayerPositionChanged(exitX, exitY)
+                    },
+                    onEnergySurgePressed = {
+                        val res = simulation.hellBattleController.triggerEnergyOverdrive(
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellEnergySurge()
+                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )

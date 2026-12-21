@@ -1,6 +1,7 @@
 package com.roxymayford.roxterm.ui.world
 
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
+import com.roxymayford.roxterm.ui.world.tile.WorldZone
 import kotlin.math.abs
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -21,9 +22,17 @@ class AmbientAnimalNpcControllerTest {
         val lavaRightX = (world.lavaStartTileX + world.lavaWidthTiles) * RealmLayout.TILE_SIZE.toFloat()
         val lakeLeftX = world.lakeLeftWorldX
         val lakeRightX = world.lakeRightWorldX
+        val hellEndX = world.zoneBounds.hellEndWorldX
         for (npc in controller.npcs) {
             assertTrue(npc.minX < npc.maxX)
             assertTrue(npc.x in npc.minX..npc.maxX)
+            assertTrue(npc.minX >= hellEndX, "Animal ${npc.spriteId} minX (${npc.minX}) must be outside HELL ($hellEndX)")
+            assertTrue(npc.maxX >= hellEndX, "Animal ${npc.spriteId} maxX (${npc.maxX}) must be outside HELL ($hellEndX)")
+            assertTrue(npc.x >= hellEndX, "Animal ${npc.spriteId} initial x (${npc.x}) must be outside HELL ($hellEndX)")
+            assertTrue(
+                world.zoneBounds.zoneAtWorldX(npc.x) != WorldZone.HELL,
+                "Zero ambient animal NPCs may spawn inside WorldZone.HELL"
+            )
             if (!npc.isFlying) {
                 assertEquals(world.spawnY, npc.baseY, 0.01f)
                 val overlapsLava = npc.maxX >= lavaLeftX && npc.minX <= lavaRightX
@@ -57,6 +66,10 @@ class AmbientAnimalNpcControllerTest {
             controller.update(world, dtSec = 0.016f, elapsedMs = elapsedMs)
             for (npc in controller.npcs) {
                 assertTrue(npc.x in npc.minX..npc.maxX, "Animal ${npc.spriteId} escaped bounds")
+                assertTrue(
+                    npc.x >= world.zoneBounds.hellEndWorldX,
+                    "Animal ${npc.spriteId} patrolled into WorldZone.HELL (x=${npc.x})"
+                )
             }
         }
         val movedCount = controller.npcs.indices.count { i ->

@@ -17,6 +17,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -47,7 +48,18 @@ class HellBattlegroundTest {
         assertTrue(pvfxManifest.isFile, "pvfx_pack.json must exist")
         val pvfxJson = Json.parseToJsonElement(pvfxManifest.readText()).jsonObject
         val effects = pvfxJson["effects"]?.jsonObject ?: error("effects missing")
-        assertEquals(42, effects.size, "Expected 42 PVFX strips (Jormungandr + Leviathan + Hell + Stringstar + Wizard3)")
+        assertEquals(48, effects.size, "Expected 48 PVFX strips (including 6 status_* strips)")
+        val requiredStatusStrips = listOf(
+            "status_buff_aura",
+            "status_overdrive_surge",
+            "status_monster_enrage",
+            "status_debuff_poison",
+            "status_debuff_curse",
+            "status_debuff_burn_break"
+        )
+        for (statusId in requiredStatusStrips) {
+            assertTrue(effects.containsKey(statusId), "Missing status PVFX strip: $statusId")
+        }
         for ((id, elem) in effects) {
             val obj = elem.jsonObject
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
@@ -99,7 +111,7 @@ class HellBattlegroundTest {
             assertTrue(File(propsDir, img).isFile, "Missing Stringstar prop PNG for $reqProp: $img")
         }
 
-        // Pastikan seluruh 11 SFX combat, magic, & boss Hell tersedia di res/raw/
+        // Pastikan seluruh 14 SFX combat, magic, status, & boss Hell tersedia di res/raw/
         val rawDir = File(root, "app/src/main/res/raw")
         val requiredSfx = listOf(
             "sfx_hell_sword_slash.wav",
@@ -112,9 +124,12 @@ class HellBattlegroundTest {
             "sfx_hell_morph.wav",
             "sfx_hell_boss_slam.wav",
             "sfx_hell_hero_hurt.wav",
-            "sfx_hell_magic_spell.wav"
+            "sfx_hell_magic_spell.wav",
+            "sfx_hell_buff.wav",
+            "sfx_hell_debuff.wav",
+            "sfx_hell_energy_surge.wav"
         )
-        assertEquals(11, requiredSfx.size)
+        assertEquals(14, requiredSfx.size)
         for (wav in requiredSfx) {
             assertTrue(File(rawDir, wav).isFile, "Missing Hell combat SFX: $wav")
         }
@@ -128,6 +143,17 @@ class HellBattlegroundTest {
 
         assertTrue(HellHeroForm.HELL_KNIGHT.drawScale >= 1.4f, "Hell Knight must be heroic scale (not tiny)")
         assertTrue(HellHeroForm.NIGHTBORNE.drawScale >= 1.4f, "NightBorne must be heroic scale (not tiny)")
+        assertEquals(160f, HellHeroForm.HELL_KNIGHT.maxSp)
+        assertEquals(150f, HellHeroForm.NIGHTBORNE.maxSp)
+        for (form in HellHeroForm.entries) {
+            assertEquals(36f, form.skillSpCost)
+            assertEquals(32f, form.magicSpCost)
+            assertEquals(95f, form.ultSpCost)
+        }
+        assertEquals(38 * 32f, world.hellLastBossRightX)
+        assertEquals(74 * 32f, world.hellBossSanctumRightX)
+        assertEquals(88 * 32f, world.hellThresholdRightX)
+        assertEquals(122 * 32f, world.hellArcaneHallsRightX)
         assertTrue(HellHeroForm.HELL_KNIGHT.maxHp >= 1600f, "Hero Knight must have thick HP")
         assertTrue(HellHeroForm.NIGHTBORNE.maxHp >= 1600f, "Hero NightBorne must have thick HP")
         assertTrue(HellEnemyKind.SKELETON.baseMaxHp >= 600f, "Skeleton must have thick HP")
@@ -141,16 +167,16 @@ class HellBattlegroundTest {
             "Wizard spawn chance should scale with difficulty"
         )
 
-        // Demon Lord di Section 4 (tx 32..61), Undead Executioner di Section 5 (tx 1..31), Section 3 bebas mob!
+        // Demon Lord di Section 4 (tx 38..73), Undead Executioner di Section 5 (tx 1..37), Section 3 bebas mob!
         val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
         val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
         assertEquals(4, boss.sectionIndex, "Demon Lord must inhabit Section 4 Boss Sanctum")
         assertTrue(
             boss.homeX in world.hellLastBossRightX..world.hellBossSanctumRightX,
-            "Demon Lord must spawn within tx 32..61"
+            "Demon Lord must spawn within Section 4 bounds"
         )
         assertEquals(5, exec.sectionIndex, "Undead Executioner must inhabit Section 5 Reaper's Citadel")
-        assertTrue(exec.homeX < world.hellLastBossRightX, "Undead Executioner must spawn within tx 1..31")
+        assertTrue(exec.homeX < world.hellLastBossRightX, "Undead Executioner must spawn within Section 5 bounds")
         assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Threshold must stay mob-free")
 
         // Saat pemain baru masuk pintu Sanctum tapi masih jauh (> 275 px), Boss menunggu tenang (tidak langsung nyerang)!
@@ -228,6 +254,7 @@ class HellBattlegroundTest {
             )
             assertTrue(wizards.size in 1..3, "Wizards (${wizards.size}) must be 1..3 on $diff")
             val sec2Islands = world.hellBattlePlatforms.filter { it.sectionIndex == 2 && it.isFloatingIsland }
+            assertEquals(4, sec2Islands.size, "Section 2 Floating Canopy must have 4 Sky-Islands")
             assertTrue(
                 wizards.all { wiz ->
                     wiz.sectionIndex == 2 && sec2Islands.any { island ->
@@ -274,7 +301,7 @@ class HellBattlegroundTest {
         assertFalse(ctrl.isBattleModeActive)
         assertFalse(initEvents.enteredBattleModeNow)
         assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
-        assertEquals(16, ctrl.platforms.size)
+        assertEquals(18, ctrl.platforms.size)
 
         val patrollingMobs = ctrl.enemies.filter {
             it.kind != HellEnemyKind.DEMON_LORD &&
@@ -352,10 +379,10 @@ class HellBattlegroundTest {
         assertTrue(ctrl.heroGuaranteedCrit)
         assertTrue(ctrl.dashCdSec >= 1.9f)
 
-        // Skill VOLLEY mengurangi 30 SP dan memicu cooldown 4.5s
+        // Skill VOLLEY mengurangi 36 SP dan memicu cooldown 4.5s
         val spBefore = ctrl.heroSp
         ctrl.triggerSkill(hellX, floorY, facingRight = true)
-        assertEquals(spBefore - 30f, ctrl.heroSp, 0.5f)
+        assertEquals(spBefore - HellHeroForm.NIGHTBORNE.skillSpCost, ctrl.heroSp, 0.5f)
         assertTrue(ctrl.skillCdSec >= 4.4f)
     }
 
@@ -611,7 +638,7 @@ class HellBattlegroundTest {
         val volleyBolts = ctrl.activeVfx.count { it.active && it.stripId == "dark_vfx_01_bolt" }
         assertEquals(3, volleyBolts, "NightBorne VOLLEY must spawn 3 dark_vfx_01_bolt projectiles")
 
-        // HEX harus mengunci target hidup terdekat, memberi slow + poison, & memulihkan +20 SP!
+        // HEX harus mengunci target hidup terdekat, memberi slow + poison, & memulihkan +8 SP!
         val hexCastX = target.x - 16f
         val spBeforeHex = ctrl.heroSp
         val hexRes = ctrl.triggerMagicSpell(hexCastX, target.y, facingRight = true)
@@ -619,10 +646,10 @@ class HellBattlegroundTest {
         assertTrue(target.slowRemainingSec > 0f, "NightBorne HEX must apply slowRemainingSec > 0f")
         assertTrue(target.poisonRemainingSec > 0f, "NightBorne HEX must apply poisonRemainingSec > 0f")
         assertEquals(
-            spBeforeHex - HellHeroForm.NIGHTBORNE.magicSpCost + 20f,
+            spBeforeHex - HellHeroForm.NIGHTBORNE.magicSpCost + 8f,
             ctrl.heroSp,
             1.0f,
-            "NightBorne HEX must spend 25 SP and restore +20 SP on hit"
+            "NightBorne HEX must spend 32 SP and restore +8 SP on hit"
         )
     }
 
@@ -690,5 +717,497 @@ class HellBattlegroundTest {
         }
         assertTrue(sawTransform, "Mimic must transition through TRANSFORM state")
         assertTrue(sawChase, "Mimic must enter CHASE combat state after transforming")
+    }
+
+    @Test
+    fun `empty range coerceIn crash regression passes across every hellBattlePlatform including narrow wings`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        assertEquals(18, world.hellBattlePlatforms.size)
+
+        val worm = ctrl.enemies.first { it.kind == HellEnemyKind.FIRE_WORM }
+        val wizard = ctrl.enemies.first { it.kind == HellEnemyKind.EVIL_WIZARD }
+
+        fun sectionBoundsFor(secIdx: Int): Pair<Float, Float> = when (secIdx) {
+            5 -> RealmLayout.TILE_SIZE * 1.5f to world.hellLastBossRightX - 16f
+            4 -> world.hellLastBossRightX + 16f to world.hellBossSanctumRightX - 16f
+            3 -> world.hellBossSanctumRightX + 16f to world.hellThresholdRightX - 16f
+            2 -> world.hellThresholdRightX + 12f to world.hellArcaneHallsRightX - 12f
+            else -> world.hellArcaneHallsRightX + 16f to (world.lavaStartTileX - 1) * RealmLayout.TILE_SIZE.toFloat() - 32f
+        }
+
+        for (plat in world.hellBattlePlatforms) {
+            val (secMin, secMax) = sectionBoundsFor(plat.sectionIndex)
+            val platMid = (plat.leftX + plat.rightX) * 0.5f
+
+            for (mob in listOf(worm, wizard)) {
+                mob.hp = mob.maxHp
+                mob.stunRemainingSec = 0f
+                mob.knockbackTimeSec = 0f
+                mob.x = platMid
+                mob.y = plat.surfaceY
+                mob.homeX = platMid
+                mob.homeY = plat.surfaceY
+                mob.vy = 0f
+
+                // 1. PATROL (dari Bumi, di luar battle mode)
+                mob.aiState = HellEnemyAiState.PATROL
+                mob.isProvoked = false
+                repeat(4) {
+                    ctrl.step(0.03f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
+                    assertTrue(mob.x.isFinite() && mob.y.isFinite())
+                }
+
+                // 2. CHASE pada jarak dekat (<75f), sedang (~95f), dan jauh (>250f) di dalam seksi platform
+                assertTrue(ctrl.tryEnterBattleMode(platMid, plat.surfaceY, world))
+                val farCandidate = if (platMid + 260f <= secMax) platMid + 260f else (platMid - 260f).coerceAtLeast(secMin)
+                val probeXs = floatArrayOf(
+                    (platMid + 24f).coerceIn(secMin, secMax),
+                    (platMid + 95f).coerceIn(secMin, secMax),
+                    farCandidate
+                )
+                for (px in probeXs) {
+                    mob.hp = mob.maxHp
+                    mob.x = platMid
+                    mob.y = plat.surfaceY
+                    mob.isProvoked = true
+                    mob.aiState = HellEnemyAiState.CHASE
+                    mob.leapCooldownSec = 0f
+                    mob.attackCooldownSec = 5f
+                    repeat(5) {
+                        ctrl.step(0.03f, world, px, plat.surfaceY, 0f, 0f, true, false)
+                        assertTrue(mob.x.isFinite() && mob.y.isFinite())
+                        assertTrue(mob.x in mob.minZoneX..mob.maxZoneX)
+                    }
+                }
+
+                // 3. BLINK recovery di atas platform sempit
+                mob.hp = mob.maxHp
+                mob.aiState = HellEnemyAiState.BLINK
+                mob.stateTimerSec = 0.01f
+                mob.leapTargetX = platMid
+                mob.leapTargetY = plat.surfaceY
+                ctrl.step(0.03f, world, platMid + 48f, plat.surfaceY, 0f, 0f, true, false)
+                assertTrue(mob.x.isFinite() && mob.y.isFinite())
+                ctrl.exitBattleMode(world.spawnX, world.spawnY)
+            }
+        }
+    }
+
+    @Test
+    fun `hero and enemy knockback physics launch body cleanly while knight guard and boss resist`() {
+        val world = RealmLayout.build()
+
+        // 1. Hero tanpa shield/super-armor terkena Demon Lord cleave -> terpental & memicu applyHeroKnockbackToBody
+        val unshieldedCtrl = HellBattlegroundController()
+        unshieldedCtrl.selectForm(HellHeroForm.NIGHTBORNE)
+        unshieldedCtrl.ensureArenaInitialized(world, forceReset = true)
+        val boss = unshieldedCtrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val heroX = boss.x - 64f
+        val heroY = boss.y
+        assertTrue(unshieldedCtrl.tryEnterBattleMode(heroX, heroY, world))
+        boss.bossAwakened = true
+        boss.facingRight = false
+        boss.aiState = HellEnemyAiState.ATTACK
+        boss.activeSkillIndex = 0
+        boss.hasDealtAttackHit = false
+        boss.stateTimerSec = 0.44f
+        // Turunkan invuln awal pasca-masuk battle mode di zona aman Sec 3 sebelum boss memukul
+        repeat(15) {
+            unshieldedCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+        }
+        boss.bossAwakened = true
+        boss.facingRight = false
+        boss.aiState = HellEnemyAiState.ATTACK
+        boss.activeSkillIndex = 0
+        boss.hasDealtAttackHit = false
+        boss.stateTimerSec = 0.44f
+        unshieldedCtrl.step(0.03f, world, heroX, heroY, 0f, 0f, true, false)
+
+        assertTrue(unshieldedCtrl.heroKnockbackTimeSec > 0f, "Heavy boss hit must knock unshielded hero back")
+        assertTrue(unshieldedCtrl.heroKnockbackVx < -200f, "Hero must be knocked left away from boss")
+        val body = PlayerBody(posX = heroX, posY = heroY, grounded = true)
+        unshieldedCtrl.applyHeroKnockbackToBody(body, 1f / 60f)
+        assertTrue(body.posX < heroX, "applyHeroKnockbackToBody must push body.posX backward")
+        assertTrue(body.vy < 0f, "Unshielded knockback must launch hero slightly upward (vy < 0)")
+        assertFalse(body.grounded, "Airborne knockback must set grounded = false")
+
+        // 2. Knight dengan Shield/Super-Armor SANCTUARY menahan 85% knockback
+        val guardCtrl = HellBattlegroundController()
+        guardCtrl.selectForm(HellHeroForm.HELL_KNIGHT)
+        guardCtrl.ensureArenaInitialized(world, forceReset = true)
+        val guardBoss = guardCtrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val gHeroX = guardBoss.x - 64f
+        val gHeroY = guardBoss.y
+        assertTrue(guardCtrl.tryEnterBattleMode(gHeroX, gHeroY, world))
+        repeat(15) {
+            guardCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+        }
+        assertTrue(guardCtrl.triggerMagicSpell(gHeroX, gHeroY, facingRight = true).triggered)
+        assertTrue(guardCtrl.heroShieldHp > 0f && guardCtrl.heroSuperArmorSec > 0f)
+        guardBoss.bossAwakened = true
+        guardBoss.facingRight = false
+        guardBoss.aiState = HellEnemyAiState.ATTACK
+        guardBoss.activeSkillIndex = 0
+        guardBoss.hasDealtAttackHit = false
+        guardBoss.stateTimerSec = 0.44f
+        guardCtrl.step(0.03f, world, gHeroX, gHeroY, 0f, 0f, true, false)
+        assertTrue(abs(guardCtrl.heroKnockbackVx) < 75f, "Knight Guard must resist 85% of knockback force")
+        val guardBody = PlayerBody(posX = gHeroX, posY = gHeroY, grounded = true)
+        guardCtrl.applyHeroKnockbackToBody(guardBody, 1f / 60f)
+        assertEquals(0f, guardBody.vy, 0.01f, "Guarded knockback must not pop hero into the air")
+
+        // 3. Charged Attack / Shield Bash mendorong mob biasa jauh, sedangkan Boss menahan 65%
+        val atkCtrl = HellBattlegroundController()
+        atkCtrl.selectForm(HellHeroForm.HELL_KNIGHT)
+        atkCtrl.ensureArenaInitialized(world, forceReset = true)
+        val skel = atkCtrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        val skelBeforeX = skel.x
+        assertTrue(atkCtrl.tryEnterBattleMode(skel.x - 42f, skel.y, world))
+        val bashRes = atkCtrl.triggerDash(skel.x - 42f, skel.y, facingRight = true)
+        assertTrue(bashRes.triggered)
+        assertTrue(skel.knockbackTimeSec > 0f, "Shield Bash must knock Skeleton back")
+        assertTrue(skel.knockbackVx > 250f, "Skeleton knockback velocity must be full force")
+        assertTrue(skel.vy < 0f, "Shield Bash must launch Skeleton upward")
+        atkCtrl.step(0.05f, world, skelBeforeX - 42f, skel.y, 0f, 0f, true, false)
+        assertTrue(skel.x > skelBeforeX, "Knocked back Skeleton must move backward")
+
+        val atkBoss = atkCtrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        atkBoss.hp = atkBoss.maxHp
+        atkCtrl.setAttackHeld(true, atkBoss.x - 60f, atkBoss.y, facingRight = true)
+        repeat(12) {
+            atkCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+        }
+        val chargedBossRes = atkCtrl.setAttackHeld(false, atkBoss.x - 60f, atkBoss.y, facingRight = true)
+        assertTrue(chargedBossRes.wasChargedAttack)
+        assertTrue(atkBoss.knockbackTimeSec in 0.01f..0.16f, "Boss knockback duration must be capped at 0.16s")
+        assertTrue(atkBoss.knockbackVx in 100f..170f, "Boss must resist 65% of 460f knockback (${atkBoss.knockbackVx})")
+    }
+
+    @Test
+    fun `hold to charge attack distinguishes quick tap from holy breaker and eclipse pierce`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        skel.maxHp = 5000f
+        skel.hp = 5000f
+        val heroX = skel.x - 56f
+        val heroY = skel.y
+        assertTrue(ctrl.tryEnterBattleMode(heroX, heroY, world))
+
+        // 1. Tahan singkat (< 0.45s) -> Basic Attack normal
+        ctrl.setAttackHeld(true, heroX, heroY, facingRight = true)
+        repeat(4) {
+            ctrl.step(0.05f, world, heroX, heroY, 0f, 0f, true, false)
+        }
+        assertTrue(ctrl.isChargingAttack)
+        assertTrue(ctrl.heroChargeSec < HellBattlegroundController.CHARGE_THRESHOLD_SEC)
+        val quickTap = ctrl.setAttackHeld(false, heroX, heroY, facingRight = true)
+        assertTrue(quickTap.triggered)
+        assertFalse(quickTap.wasChargedAttack, "Holding < 0.45s must fire normal basic attack")
+
+        // 2. Tahan >= 0.45s sebagai HELL_KNIGHT -> HOLY BREAKER (Armor Break + Stun + Knockback + Hit-Stop)
+        repeat(10) { ctrl.step(0.05f, world, heroX, heroY, 0f, 0f, true, false) }
+        ctrl.setAttackHeld(true, heroX, heroY, facingRight = true)
+        repeat(11) {
+            ctrl.step(0.05f, world, heroX, heroY, 0f, 0f, true, false)
+        }
+        assertTrue(ctrl.heroChargeSec >= HellBattlegroundController.CHARGE_THRESHOLD_SEC)
+        val holyBreaker = ctrl.setAttackHeld(false, heroX, heroY, facingRight = true)
+        assertTrue(holyBreaker.triggered)
+        assertTrue(holyBreaker.wasChargedAttack, "Holding >= 0.45s must trigger HOLY BREAKER")
+        assertTrue(ctrl.isHitStopActive, "HOLY BREAKER must trigger hit-stop")
+        assertTrue(skel.armorShredRemainingSec > 0f, "HOLY BREAKER must apply Armor Break")
+        assertTrue(skel.stunRemainingSec > 0f, "HOLY BREAKER must stun target")
+        assertTrue(skel.knockbackTimeSec > 0f, "HOLY BREAKER must knock target back")
+
+        // 3. Tahan >= 0.45s sebagai NIGHTBORNE -> ECLIPSE PIERCE (lunge + guaranteed crit + poison + knockback)
+        repeat(4) { ctrl.step(0.05f, world, heroX, heroY, 0f, 0f, true, false) }
+        assertTrue(ctrl.requestSwapForm(heroX, heroY))
+        assertEquals(HellHeroForm.NIGHTBORNE, ctrl.activeForm)
+        skel.knockbackTimeSec = 0f
+        skel.poisonRemainingSec = 0f
+        ctrl.setAttackHeld(true, skel.x - 56f, skel.y, facingRight = true)
+        repeat(11) {
+            ctrl.step(0.05f, world, skel.x - 56f, skel.y, 0f, 0f, true, false)
+        }
+        val eclipsePierce = ctrl.setAttackHeld(false, skel.x - 56f, skel.y, facingRight = true)
+        assertTrue(eclipsePierce.triggered)
+        assertTrue(eclipsePierce.wasChargedAttack, "Holding >= 0.45s as NightBorne must trigger ECLIPSE PIERCE")
+        assertTrue(eclipsePierce.landedCrit, "ECLIPSE PIERCE must deal guaranteed crit")
+        val lungeX = ctrl.consumePendingHeroTeleportX()
+        assertNotNull(lungeX, "ECLIPSE PIERCE must schedule forward lunge")
+        assertTrue((lungeX ?: 0f) > skel.x - 56f)
+        assertTrue(skel.poisonRemainingSec > 0f, "ECLIPSE PIERCE must apply Poison")
+        assertTrue(skel.knockbackTimeSec > 0f, "ECLIPSE PIERCE must apply Knockback")
+    }
+
+    @Test
+    fun `hit stop rpg combo counter and perfect dodge scale combat rewards cleanly`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.selectForm(HellHeroForm.NIGHTBORNE)
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val heroX = boss.x - 42f
+        val heroY = boss.y
+        assertTrue(ctrl.tryEnterBattleMode(heroX, heroY, world))
+
+        // 1. Combo counter naik setiap pukulan dan hit-stop aktif saat crit
+        boss.attackCooldownSec = 10f
+        boss.specialCooldownSec = 10f
+        boss.leapCooldownSec = 10f
+        assertEquals(0, ctrl.rpgComboCount)
+        assertEquals(0, ctrl.rpgComboBonusPercent)
+        ctrl.triggerDash(heroX, heroY, facingRight = true) // sets heroGuaranteedCrit = true
+        ctrl.consumePendingHeroTeleportX()
+        ctrl.consumePendingHeroBlinkFacing()
+        val critHit = ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
+        assertTrue(critHit.triggered && critHit.landedCrit)
+        assertTrue(ctrl.isHitStopActive, "Landing crit must activate hit-stop freeze")
+        assertEquals(1, ctrl.rpgComboCount)
+        assertEquals(2, ctrl.rpgComboBonusPercent)
+
+        repeat(10) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
+        repeat(10) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
+        assertEquals(3, ctrl.rpgComboCount)
+        assertEquals(6, ctrl.rpgComboBonusPercent)
+
+        // 2. Perfect Dodge saat musuh berada di state TELEGRAPH/ATTACK dalam radius 120f
+        repeat(50) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        assertTrue(ctrl.triggerSkill(boss.x - 40f, boss.y, facingRight = true).triggered) // kurangi SP agar +16 SP terlihat
+        val spBeforeDodge = ctrl.heroSp
+        boss.aiState = HellEnemyAiState.ATTACK
+        boss.stateTimerSec = 0.5f
+        val dodgeRes = ctrl.triggerDash(boss.x - 60f, boss.y, facingRight = false)
+        assertTrue(dodgeRes.triggered)
+        assertTrue(dodgeRes.wasPerfectDodge, "Dashing near active enemy attack must trigger Perfect Dodge")
+        assertTrue(ctrl.heroGuaranteedCrit, "Perfect Dodge must grant Guaranteed Crit")
+        assertTrue(ctrl.heroBuffHasteSec > 0f, "Perfect Dodge must grant Haste buff")
+        assertEquals(spBeforeDodge + 16f, ctrl.heroSp, 0.5f, "Perfect Dodge must restore +16 SP")
+    }
+
+    @Test
+    fun `passive battle sp regen is nerfed to 1_8 per sec and halved under curse debuff`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.selectForm(HellHeroForm.HELL_KNIGHT)
+        val safeBridgeX = world.hellThresholdRightX - 160f
+        val safeBridgeY = 18f * 32f
+        assertTrue(ctrl.tryEnterBattleMode(safeBridgeX, safeBridgeY, world))
+
+        assertTrue(ctrl.triggerSkill(safeBridgeX, safeBridgeY, facingRight = true).triggered)
+        val spAfterSkill = ctrl.heroSp
+        repeat(20) {
+            ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false)
+        }
+        val normalGain = ctrl.heroSp - spAfterSkill
+        assertTrue(normalGain in 1.5f..2.2f, "1.0s passive battle SP regen must be ~1.8f (<= 2.2f), got $normalGain")
+
+        // Terapkan CURSE dari hit Reaper Wraith di Section 5 -> regen pasif terpotong separuh (<= 1.1f/s)
+        val wraith = ctrl.enemies.first { it.kind == HellEnemyKind.REAPER_WRAITH }
+        val sec5X = wraith.homeX
+        val sec5Y = world.hellGroundSurfaceYAt(sec5X)
+        wraith.hp = wraith.maxHp
+        wraith.x = sec5X
+        wraith.y = sec5Y
+        wraith.aiState = HellEnemyAiState.ATTACK
+        wraith.hasDealtAttackHit = false
+        wraith.stateTimerSec = 0.25f
+        repeat(15) { ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false) } // clear invuln
+        wraith.aiState = HellEnemyAiState.ATTACK
+        wraith.hasDealtAttackHit = false
+        wraith.stateTimerSec = 0.25f
+        ctrl.step(0.05f, world, sec5X, sec5Y, 0f, 0f, true, false)
+        assertTrue(ctrl.heroDebuffCurseSec > 0f, "Reaper Wraith attack must inflict CURSE debuff")
+
+        // Pindah ke Sec 3 aman supaya tidak terkena hit lagi selama 1 detik pengukuran SP
+        val spCurseStart = ctrl.heroSp
+        repeat(20) {
+            ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false)
+        }
+        val cursedGain = ctrl.heroSp - spCurseStart
+        assertTrue(cursedGain in 0.7f..1.1f, "Cursed 1.0s passive SP regen must be halved (<= 1.1f), got $cursedGain")
+    }
+
+    @Test
+    fun `kill charged soul energy triggers overdrive cleansing debuffs healing hero and boosting damage`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.selectForm(HellHeroForm.HELL_KNIGHT)
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val sec1Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        assertTrue(ctrl.tryEnterBattleMode(sec1Skel.x, sec1Skel.y, world))
+
+        // Bunuh cukup banyak mob via Burn DoT inside step() agar Soul Energy mencapai 100f dan emit energySurge!
+        val targetsToKill = ctrl.enemies.filter {
+            it.isAlive && !it.isDisguisedChest && it.kind != HellEnemyKind.DEMON_LORD && it.kind != HellEnemyKind.UNDEAD_EXECUTIONER
+        }
+        var sawEnergySurgeCue = false
+        for (mob in targetsToKill) {
+            mob.hp = 10f
+            mob.burnRemainingSec = 2.0f
+            mob.burnTickAccumSec = 0.74f
+            val ev = ctrl.step(0.05f, world, mob.x, mob.y, 0f, 0f, true, false)
+            if (ev.audioCues.energySurge) sawEnergySurgeCue = true
+            if (ctrl.isEnergyFull) break
+        }
+        // Tambahkan kill boss jika masih belum 100
+        if (!ctrl.isEnergyFull) {
+            boss.hp = 10f
+            boss.burnRemainingSec = 2.0f
+            boss.burnTickAccumSec = 0.74f
+            val ev = ctrl.step(0.05f, world, boss.x, boss.y, 0f, 0f, true, false)
+            if (ev.audioCues.energySurge) sawEnergySurgeCue = true
+        }
+        assertTrue(ctrl.isEnergyFull, "Defeating enemies must fill heroEnergy to 100f (got ${ctrl.heroEnergy})")
+        assertEquals(100f, ctrl.heroEnergy, 0.01f)
+        assertTrue(sawEnergySurgeCue, "Reaching 100% Soul Energy must emit audioCues.energySurge")
+
+        // Beri luka, kurangi SP, dan timpakan debuff CURSE ke Hero
+        ctrl.applyDirectHeroDamageForTest(800f)
+        assertTrue(ctrl.triggerSkill(boss.x, boss.y, facingRight = true).triggered)
+        val wraith = ctrl.enemies.first { it.kind == HellEnemyKind.REAPER_WRAITH }
+        wraith.hp = wraith.maxHp
+        wraith.x = boss.x
+        wraith.y = boss.y
+        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        wraith.aiState = HellEnemyAiState.ATTACK
+        wraith.hasDealtAttackHit = false
+        wraith.stateTimerSec = 0.25f
+        ctrl.step(0.05f, world, boss.x, boss.y, 0f, 0f, true, false)
+        assertTrue(ctrl.heroDebuffCurseSec > 0f)
+
+        val hpBeforeOverdrive = ctrl.heroHp
+        val spBeforeOverdrive = ctrl.heroSp
+        val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
+        exec.hp = exec.maxHp
+        val overdriveRes = ctrl.triggerEnergyOverdrive(exec.x - 40f, exec.y, facingRight = true)
+        assertTrue(overdriveRes.triggered, "triggerEnergyOverdrive must activate when heroEnergy == 100")
+        assertTrue(ctrl.heroOverdriveSec > 0f)
+        assertEquals(0f, ctrl.heroDebuffBurnSec)
+        assertEquals(0f, ctrl.heroDebuffPoisonSec)
+        assertEquals(0f, ctrl.heroDebuffCurseSec)
+        assertEquals(0f, ctrl.heroDebuffSlowSec)
+        assertTrue(ctrl.heroHp > hpBeforeOverdrive, "SOUL OVERDRIVE must heal +15% HP")
+        assertTrue(ctrl.heroSp > spBeforeOverdrive, "SOUL OVERDRIVE must restore +35 SP")
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "status_overdrive_surge" })
+
+        // Bandingkan damage serangan dasar guaranteed crit sebagai NightBorne saat Overdrive vs tanpa Overdrive
+        val safeBridgeX = world.hellThresholdRightX - 160f
+        val safeBridgeY = 18f * 32f
+        val baseCtrl = HellBattlegroundController()
+        baseCtrl.selectForm(HellHeroForm.NIGHTBORNE)
+        baseCtrl.ensureArenaInitialized(world, forceReset = true)
+        val baseExec = baseCtrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
+        baseCtrl.tryEnterBattleMode(safeBridgeX, safeBridgeY, world)
+        assertTrue(baseCtrl.triggerDash(safeBridgeX, safeBridgeY, facingRight = true).triggered) // sets heroGuaranteedCrit
+        val beforeBaseHp = baseExec.hp
+        baseCtrl.triggerBasicAttack(baseExec.x - 40f, baseExec.y, facingRight = true)
+        val baseDmg = beforeBaseHp - baseExec.hp
+
+        // Tukar ke NightBorne atau gunakan guaranteed crit saat Overdrive (+30% ATK)
+        repeat(130) { ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false) }
+        ctrl.requestSwapForm(safeBridgeX, safeBridgeY)
+        assertTrue(ctrl.heroOverdriveSec > 0f)
+        assertTrue(ctrl.triggerDash(safeBridgeX, safeBridgeY, facingRight = true).triggered) // sets heroGuaranteedCrit
+        exec.hp = exec.maxHp
+        val beforeOdHp = exec.hp
+        ctrl.triggerBasicAttack(exec.x - 40f, exec.y, facingRight = true)
+        val odDmg = beforeOdHp - exec.hp
+        assertTrue(odDmg > baseDmg * 1.15f, "SOUL OVERDRIVE must boost attack damage (od=$odDmg vs base=$baseDmg)")
+    }
+
+    @Test
+    fun `hero and monster buffs and debuffs apply slow enrage fortify and armor break shatter`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.selectForm(HellHeroForm.NIGHTBORNE)
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+
+        // 1. Monster menimpakan BURN/POISON/CURSE/SLOW -> debuffApplied = true & SLOW menurunkan heroMoveSpeedMultiplier
+        val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val heroX = boss.x - 56f
+        val heroY = boss.y
+        assertTrue(ctrl.tryEnterBattleMode(heroX, heroY, world))
+        repeat(15) { ctrl.step(0.05f, world, heroX, heroY, 0f, 0f, true, false) }
+
+        val normalSpeedMult = ctrl.heroMoveSpeedMultiplier
+        boss.bossAwakened = true
+        boss.facingRight = false
+        boss.aiState = HellEnemyAiState.ATTACK
+        boss.activeSkillIndex = 0
+        boss.hasDealtAttackHit = false
+        boss.stateTimerSec = 0.44f
+        val debuffEv = ctrl.step(0.03f, world, heroX, heroY, 0f, 0f, true, false)
+        assertTrue(debuffEv.audioCues.debuffApplied, "Boss burn+slow hit must emit audioCues.debuffApplied")
+        assertTrue(ctrl.heroDebuffBurnSec > 0f, "Demon Lord cleave must inflict BURN")
+        assertTrue(ctrl.heroDebuffSlowSec > 0f, "Demon Lord cleave must inflict SLOW")
+        assertTrue(
+            ctrl.heroMoveSpeedMultiplier < normalSpeedMult,
+            "SLOW debuff must drop heroMoveSpeedMultiplier (${ctrl.heroMoveSpeedMultiplier} < $normalSpeedMult)"
+        )
+
+        // Mimic -> POISON, Reaper Wraith -> CURSE
+        val mimic = ctrl.enemies.first { it.kind == HellEnemyKind.MIMIC && it.sectionIndex == 1 }
+        mimic.isDisguisedChest = false
+        mimic.isProvoked = true
+        mimic.facingRight = true
+        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        mimic.aiState = HellEnemyAiState.ATTACK
+        mimic.activeSkillIndex = 0
+        mimic.hasDealtAttackHit = false
+        mimic.stateTimerSec = 0.44f
+        val poisonEv = ctrl.step(0.03f, world, mimic.x + 24f, mimic.y, 0f, 0f, true, false)
+        assertTrue(poisonEv.audioCues.debuffApplied)
+        assertTrue(ctrl.heroDebuffPoisonSec > 0f, "Mimic attack must inflict POISON")
+
+        val wraith = ctrl.enemies.first { it.kind == HellEnemyKind.REAPER_WRAITH }
+        wraith.hp = wraith.maxHp
+        wraith.x = mimic.x
+        wraith.y = mimic.y
+        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        wraith.aiState = HellEnemyAiState.ATTACK
+        wraith.hasDealtAttackHit = false
+        wraith.stateTimerSec = 0.25f
+        val curseEv = ctrl.step(0.03f, world, wraith.x, wraith.y, 0f, 0f, true, false)
+        assertTrue(curseEv.audioCues.debuffApplied)
+        assertTrue(ctrl.heroDebuffCurseSec > 0f, "Reaper Wraith attack must inflict CURSE")
+
+        // 2. Monster HP < 45% memicu ENRAGED (`buffEnrageSec > 0f`, `buffApplied = true`)
+        val skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        skel.hp = skel.maxHp * 0.40f
+        skel.enrageTriggered = false
+        val enrageEv = ctrl.step(0.03f, world, skel.x - 40f, skel.y, 0f, 0f, true, false)
+        assertTrue(skel.buffEnrageSec > 0f, "Low-HP monster (<45%) must trigger ENRAGED buff")
+        assertTrue(enrageEv.audioCues.buffApplied, "Monster ENRAGED must emit audioCues.buffApplied")
+
+        // 3. Evil Wizard FORTIFY aktif saat engaged, lalu hancur oleh ARMOR BREAK (`HOLY BREAKER` / `ECLIPSE PIERCE`)
+        val wizard = ctrl.enemies.first { it.kind == HellEnemyKind.EVIL_WIZARD }
+        wizard.hp = wizard.maxHp
+        wizard.aiState = HellEnemyAiState.CHASE
+        wizard.isProvoked = true
+        wizard.fortifyCooldownSec = 0f
+        wizard.buffFortifySec = 0f
+        wizard.armorShredRemainingSec = 0f
+        val sec2ProbeX = (wizard.x + 160f).coerceIn(world.hellThresholdRightX + 24f, world.hellArcaneHallsRightX - 24f)
+        val fortifyEv = ctrl.step(0.03f, world, sec2ProbeX, wizard.y, 0f, 0f, true, false)
+        assertTrue(wizard.buffFortifySec > 0f, "Engaged Evil Wizard must activate FORTIFY buff")
+        assertTrue(fortifyEv.audioCues.buffApplied, "Monster FORTIFY must emit audioCues.buffApplied")
+
+        // Tahan ATK >= 0.45s untuk ECLIPSE PIERCE (ARMOR BREAK) dan hancurkan FORTIFY Wizard!
+        ctrl.setAttackHeld(true, wizard.x - 40f, wizard.y, facingRight = true)
+        repeat(12) {
+            ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+        }
+        val breakRes = ctrl.setAttackHeld(false, wizard.x - 40f, wizard.y, facingRight = true)
+        assertTrue(breakRes.wasChargedAttack)
+        assertEquals(0f, wizard.buffFortifySec, 0.01f, "ARMOR BREAK must shatter monster FORTIFY")
+        assertTrue(wizard.armorShredRemainingSec > 0f)
     }
 }

@@ -80,6 +80,8 @@ fun HellBattlegroundHudOverlay(
     onTogglePause: () -> Unit,
     onSelectDifficulty: (HellDifficulty) -> Unit,
     onExitHellToEarth: () -> Unit,
+    onAttackHeldChanged: ((Boolean) -> Unit)? = null,
+    onEnergySurgePressed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val form = hud.activeForm
@@ -184,6 +186,127 @@ fun HellBattlegroundHudOverlay(
                     width = 186.dp,
                     height = 15.dp
                 )
+                Spacer(modifier = Modifier.height(4.dp))
+                val energyRatio = (hud.heroEnergy.toFloat() / hud.heroEnergyMax.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val energyFull = !hud.isOverdriveActive && hud.heroEnergy >= hud.heroEnergyMax
+                val energyLabel = when {
+                    hud.isOverdriveActive -> "OVERDRIVE ${ceil(hud.heroOverdriveSec).toInt()}s"
+                    energyFull -> "SOUL 100% · TAP SURGE!"
+                    else -> "SOUL ${hud.heroEnergy} / ${hud.heroEnergyMax}"
+                }
+                FlatGradientBar(
+                    ratio = energyRatio,
+                    leftColor = when {
+                        hud.isOverdriveActive -> Color(0xFFFFA838)
+                        energyFull -> Color(0xFFFFCE38)
+                        else -> Color(0xFF32B8D8)
+                    },
+                    rightColor = when {
+                        hud.isOverdriveActive -> Color(0xFFD06EFF)
+                        energyFull -> Color(0xFFFFF08A)
+                        else -> Color(0xFF9C72FF)
+                    },
+                    bgColor = Color(0xFF121426),
+                    label = energyLabel,
+                    width = 186.dp,
+                    height = 14.dp,
+                    borderOverride = when {
+                        hud.isOverdriveActive -> Color(0xFFFFE066)
+                        energyFull -> Color(0xFFFFD644)
+                        else -> null
+                    },
+                    onClick = if (energyFull) onEnergySurgePressed else null
+                )
+                val hasHeroStatus = hud.isOverdriveActive ||
+                    hud.heroBuffAegisSec > 0.05f ||
+                    hud.heroBuffHasteSec > 0.05f ||
+                    hud.heroDebuffBurnSec > 0.05f ||
+                    hud.heroDebuffPoisonSec > 0.05f ||
+                    hud.heroDebuffCurseSec > 0.05f ||
+                    hud.heroDebuffSlowSec > 0.05f
+                if (hasHeroStatus) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (hud.isOverdriveActive) {
+                            HeroStatusPill("OVR ${ceil(hud.heroOverdriveSec).toInt()}s", Color(0xFFFFD644))
+                        }
+                        if (hud.heroBuffAegisSec > 0.05f) {
+                            HeroStatusPill("AEGIS ${ceil(hud.heroBuffAegisSec).toInt()}s", Color(0xFF7CE8FF))
+                        }
+                        if (hud.heroBuffHasteSec > 0.05f) {
+                            HeroStatusPill("HASTE ${ceil(hud.heroBuffHasteSec).toInt()}s", Color(0xFF70F5C8))
+                        }
+                        if (hud.heroDebuffBurnSec > 0.05f) {
+                            HeroStatusPill("BURN ${ceil(hud.heroDebuffBurnSec).toInt()}s", Color(0xFFFF9A44))
+                        }
+                        if (hud.heroDebuffPoisonSec > 0.05f) {
+                            HeroStatusPill("PSN ${ceil(hud.heroDebuffPoisonSec).toInt()}s", Color(0xFF9DF06A))
+                        }
+                        if (hud.heroDebuffCurseSec > 0.05f) {
+                            HeroStatusPill("CURSE ${ceil(hud.heroDebuffCurseSec).toInt()}s", Color(0xFFC87CFF))
+                        }
+                        if (hud.heroDebuffSlowSec > 0.05f) {
+                            HeroStatusPill("SLOW ${ceil(hud.heroDebuffSlowSec).toInt()}s", Color(0xFF80D4FF))
+                        }
+                    }
+                }
+                AnimatedVisibility(
+                    visible = hud.rpgComboCount >= 2,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    val rankLabel: String
+                    val rankColor: Color
+                    when {
+                        hud.rpgComboCount >= 25 -> {
+                            rankLabel = "GODLIKE"
+                            rankColor = Color(0xFFFFD644)
+                        }
+                        hud.rpgComboCount >= 10 -> {
+                            rankLabel = "SAVAGE"
+                            rankColor = Color(0xFFFF7A42)
+                        }
+                        else -> {
+                            rankLabel = "FIERCE"
+                            rankColor = Color(0xFF7CE8FF)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .padding(top = 6.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xD8140C22))
+                            .border(1.5.dp, rankColor, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${hud.rpgComboCount} HIT",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color.White
+                        )
+                        Text(
+                            text = rankLabel,
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 10.sp,
+                            color = rankColor
+                        )
+                        Text(
+                            text = "+${hud.rpgComboBonusPercent}% DMG",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = Color(0xFFA8F5A2)
+                        )
+                    }
+                }
             }
         }
 
@@ -336,17 +459,35 @@ fun HellBattlegroundHudOverlay(
                 .align(Alignment.BottomEnd)
                 .size(width = 272.dp, height = 240.dp)
         ) {
-            // Tombol besar ATK (pojok kanan bawah)
+            // Tombol besar ATK (pojok kanan bawah, mendukung Hold-to-Charge + live Charge Gauge arc!)
+            val atkLabel = when {
+                hud.isChargingAttack && hud.heroChargeRatio >= 0.98f -> "MAX!"
+                hud.isChargingAttack -> "CHARGE"
+                onAttackHeldChanged != null -> "HOLD"
+                else -> "ATK"
+            }
+            val atkBadge = if (onAttackHeldChanged != null && !hud.isChargingAttack) "ATK" else ""
+            val atkChargeColor = when {
+                hud.heroChargeRatio >= 0.98f -> Color(0xFFFFF8D6)
+                form == HellHeroForm.HELL_KNIGHT -> Color(0xFFFFE066)
+                else -> Color(0xFFD08AFF)
+            }
             CircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .offset(x = (-6).dp, y = (-4).dp),
                 size = 82.dp,
-                ringColor = Color(0xFFFFC692),
+                ringColor = if (hud.isChargingAttack) atkChargeColor else Color(0xFFFFC692),
                 fillColor = Color(0xF0EC6C34),
                 iconKind = HellBtnIcon.SWORD,
-                label = "ATK",
+                label = atkLabel,
                 glow = true,
+                badge = atkBadge,
+                badgeBg = Color(0xE628121E),
+                badgeBorder = Color(0xFFFFC692),
+                chargeProgress = if (hud.isChargingAttack) hud.heroChargeRatio else 0f,
+                chargeColor = atkChargeColor,
+                onHeldChanged = onAttackHeldChanged,
                 onTap = onAttackPressed
             )
 
@@ -785,6 +926,29 @@ private fun HeroPortraitBox(
 }
 
 @Composable
+private fun HeroStatusPill(
+    text: String,
+    accent: Color
+) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color(0xDD120A1E))
+            .border(1.dp, accent, RoundedCornerShape(4.dp))
+            .padding(horizontal = 4.dp, vertical = 1.dp)
+    ) {
+        Text(
+            text = text,
+            fontFamily = RoxPixelDisplayFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            color = accent,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
 private fun FlatGradientBar(
     ratio: Float,
     leftColor: Color,
@@ -793,15 +957,18 @@ private fun FlatGradientBar(
     label: String,
     width: Dp,
     height: Dp,
-    shieldRatio: Float = 0f
+    shieldRatio: Float = 0f,
+    borderOverride: Color? = null,
+    onClick: (() -> Unit)? = null
 ) {
-    val borderColor = if (shieldRatio > 0.005f) Color(0xFFFFE066) else Color(0xFF08050E)
+    val borderColor = borderOverride ?: if (shieldRatio > 0.005f) Color(0xFFFFE066) else Color(0xFF08050E)
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
             .background(bgColor)
-            .border(1.5.dp, borderColor),
+            .border(1.5.dp, borderColor)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         contentAlignment = Alignment.CenterStart
     ) {
         if (ratio > 0.005f) {
@@ -937,7 +1104,10 @@ private fun CircleActionButton(
     badgeBg: Color = Color(0xF0143056),
     badgeBorder: Color = Color(0xFF5CB8FF),
     cdRemainingSec: Float = 0f,
-    cdTotalSec: Float = 1f
+    cdTotalSec: Float = 1f,
+    chargeProgress: Float = 0f,
+    chargeColor: Color = Color(0xFFFFE066),
+    onHeldChanged: ((Boolean) -> Unit)? = null
 ) {
     val onCooldown = cdRemainingSec > 0.04f
     val cdFraction = if (onCooldown && cdTotalSec > 0f) (cdRemainingSec / cdTotalSec).coerceIn(0f, 1f) else 0f
@@ -952,11 +1122,20 @@ private fun CircleActionButton(
                 .clip(CircleShape)
                 .background(fillColor)
                 .border(2.5.dp, if (onCooldown) ringColor.copy(alpha = 0.55f) else ringColor, CircleShape)
-                .pointerInput(onTap) {
+                .pointerInput(onHeldChanged ?: onTap) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
-                        onTap()
-                        waitForUpOrCancellation()
+                        if (onHeldChanged != null) {
+                            onHeldChanged(true)
+                            try {
+                                waitForUpOrCancellation()
+                            } finally {
+                                onHeldChanged(false)
+                            }
+                        } else {
+                            onTap()
+                            waitForUpOrCancellation()
+                        }
                     }
                 },
             contentAlignment = Alignment.Center
@@ -969,6 +1148,19 @@ private fun CircleActionButton(
                     centerOverride = Offset(this.size.width * 0.5f, this.size.height * 0.5f + icOffsetY),
                     scale = this.size.minDimension * 0.22f
                 )
+                if (chargeProgress > 0.01f) {
+                    val arcStrokeWidth = 5.dp.toPx()
+                    val inset = arcStrokeWidth * 0.5f + 2f
+                    drawArc(
+                        color = chargeColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f * chargeProgress.coerceIn(0f, 1f),
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = Size(this.size.width - inset * 2f, this.size.height - inset * 2f),
+                        style = Stroke(width = arcStrokeWidth, cap = StrokeCap.Round)
+                    )
+                }
                 if (onCooldown) {
                     drawArc(
                         color = Color(0xB8080610),

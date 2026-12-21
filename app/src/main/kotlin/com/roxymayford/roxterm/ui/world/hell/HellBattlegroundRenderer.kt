@@ -4,8 +4,11 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -63,6 +66,45 @@ object HellBattlegroundRenderer {
     private val hexPoisonRing = Color(0xB88CE858)
     private val auraStrokeThin = Stroke(width = 2.5f)
     private val auraStrokeThick = Stroke(width = 4.0f)
+    private val chargeGoldOuter = Color(0x55FFD24A)
+    private val chargeGoldInner = Color(0xCCFFE878)
+    private val chargeGoldSpark = Color(0xFFFFF0A0)
+    private val chargeVioletOuter = Color(0x55B86EFF)
+    private val chargeVioletInner = Color(0xDDD094FF)
+    private val chargeVioletSpark = Color(0xFFE6BEFF)
+    private val chargeMaxFlash = Color(0xEEFFF8D8)
+    private val knockbackStreakColor = Color(0xCCFFE8C4)
+    private val knockbackRingColor = Color(0x99FFA866)
+    private val hitFlashColorFilter = ColorFilter.tint(Color(0x90FFF6E0), BlendMode.SrcAtop)
+    private val chargeStrokeThin = Stroke(width = 2.2f)
+    private val chargeStrokeThick = Stroke(width = 3.6f)
+    private val statusBurnEmber = Color(0xFFFF8838)
+    private val statusBurnCore = Color(0xFFFFDF6A)
+    private val statusPoisonBubble = Color(0xFF8EF55A)
+    private val statusCurseDiamond = Color(0xFFC87CFF)
+    private val statusCurseCyan = Color(0xFF7CE8FF)
+    private val statusSlowFrost = Color(0xFF80D4FF)
+    private val statusStunStar = Color(0xFFFFE45C)
+    private val statusFortifyRing = Color(0xCC7CE8FF)
+    private val statusFortifyFill = Color(0x287CE8FF)
+    private val statusEnrageRing = Color(0xD8FF4858)
+    private val statusEnrageFill = Color(0x2AFF3B4E)
+    private val statusOverdriveGold = Color(0xEEFFE066)
+    private val statusOverdriveViolet = Color(0xDDD08AFF)
+    private val statusHasteSpark = Color(0xCC70F5C8)
+    private val statusTagBgPaint = Paint().apply {
+        style = Paint.Style.FILL
+        color = 0xDE120A1E.toInt()
+    }
+    private val statusTagBorderPaint = Paint().apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+    }
+    private val statusTagTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        textAlign = Paint.Align.CENTER
+        typeface = Typeface.DEFAULT_BOLD
+    }
 
     /** Menggambar wujud tempur hero (`NightBorne` atau `Hell Knight`) dan aura golden Sanctuary Shield bila aktif. */
     fun drawHellBattleHero(
@@ -79,6 +121,36 @@ object HellBattlegroundRenderer {
         if (!controller.isBattleModeActive) return
         val sheet = hellActors?.get(controller.activeForm.actorId) ?: return
         val scale = controller.activeForm.drawScale
+
+        // Jejak knockback & cincin benturan di belakang hero saat terpental
+        if (controller.heroKnockbackTimeSec > 0f) {
+            drawKnockbackTrail(
+                drawScope = drawScope,
+                worldX = playerX,
+                worldCenterY = playerY - 26f,
+                knockbackVx = controller.heroKnockbackVx,
+                actorHalfWidth = 18f,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                worldScale = worldScale
+            )
+        }
+
+        // Aura Charge Attack berdenyut + percikan naik di sekitar hero saat menahan tombol ATK
+        if (controller.isChargingAttack && controller.heroChargeRatio > 0.08f) {
+            drawChargeAura(
+                drawScope = drawScope,
+                worldX = playerX,
+                worldFootY = playerY,
+                chargeRatio = controller.heroChargeRatio,
+                isKnight = controller.activeForm == HellHeroForm.HELL_KNIGHT,
+                elapsedMs = controller.heroAnimElapsedMs,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                worldScale = worldScale
+            )
+        }
+
         val blinkAlpha = if (controller.heroHurtFlashSec > 0f) {
             0.55f
         } else if (controller.heroInvulnSec > 0f && ((controller.heroAnimElapsedMs / 65L) % 2L == 0L)) {
@@ -126,6 +198,28 @@ object HellBattlegroundRenderer {
                 style = auraStrokeThin
             )
         }
+
+        // Efek piksel buff/debuff kontinyu pada Hero (Overdrive / Aegis / Haste / Burn / Poison / Curse / Slow)
+        drawEntityStatusAuras(
+            drawScope = drawScope,
+            worldX = playerX,
+            worldFootY = playerY,
+            halfWidth = 18f,
+            heightPx = 54f,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            worldScale = worldScale,
+            elapsedMs = controller.heroAnimElapsedMs,
+            isOverdrive = controller.heroOverdriveSec > 0f,
+            isHaste = controller.heroBuffHasteSec > 0f,
+            isFortify = controller.heroBuffAegisSec > 0f,
+            isEnrage = false,
+            isBurn = controller.heroDebuffBurnSec > 0f,
+            isPoison = controller.heroDebuffPoisonSec > 0f,
+            isCurse = controller.heroDebuffCurseSec > 0f,
+            isSlow = controller.heroDebuffSlowSec > 0f,
+            isStun = false
+        )
     }
 
     /** Menggambar seluruh musuh, cincin Hex Slow, efek PVFX, Pixel Explode, & angka damage! */
@@ -150,10 +244,29 @@ object HellBattlegroundRenderer {
                 val clip = resolveEnemyClipName(e)
                 val alpha = if (e.aiState == HellEnemyAiState.DEAD) {
                     (1f - (e.animElapsedMs / 1_250f)).coerceIn(0.15f, 1f)
-                } else if (e.hurtFlashSec > 0f) {
-                    0.70f
+                } else if (e.hurtFlashSec > 0f && reduceFlashing) {
+                    0.78f
                 } else {
                     1f
+                }
+                val flashFilter = if (e.isAlive && e.hurtFlashSec > 0f && !reduceFlashing) {
+                    hitFlashColorFilter
+                } else {
+                    null
+                }
+
+                // Jejak kecepatan & cincin benturan di belakang musuh yang terpental
+                if (e.isAlive && e.knockbackTimeSec > 0f) {
+                    drawKnockbackTrail(
+                        drawScope = drawScope,
+                        worldX = e.x,
+                        worldCenterY = e.y - e.kind.heightPx * 0.45f,
+                        knockbackVx = e.knockbackVx,
+                        actorHalfWidth = e.kind.halfWidth,
+                        cameraOriginX = cameraOriginX,
+                        cameraOriginY = cameraOriginY,
+                        worldScale = worldScale
+                    )
                 }
 
                 // Cincin ungu Hex Slow (dan aksen racun hijau bila aktif) di bawah kaki musuh yang terkena Hex!
@@ -187,16 +300,17 @@ object HellBattlegroundRenderer {
                     cameraOriginX = cameraOriginX,
                     cameraOriginY = cameraOriginY,
                     worldScale = worldScale,
-                    alpha = alpha
+                    alpha = alpha,
+                    colorFilter = flashFilter
                 )
 
                 // Mini HP bar di atas mob non-boss yang sudah terbuka dan terluka
-                if (e.isAlive &&
+                val showMiniHp = e.isAlive &&
                     !e.isDisguisedChest &&
                     e.kind != HellEnemyKind.DEMON_LORD &&
                     e.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
                     e.hp < e.maxHp
-                ) {
+                if (showMiniHp) {
                     drawMiniHpBar(
                         drawScope = drawScope,
                         worldX = e.x,
@@ -209,6 +323,38 @@ object HellBattlegroundRenderer {
                             HellEnemyKind.REAPER_WRAITH -> 28f
                             else -> 30f
                         },
+                        cameraOriginX = cameraOriginX,
+                        cameraOriginY = cameraOriginY,
+                        worldScale = worldScale
+                    )
+                }
+
+                // Aura piksel status kontinyu & tag pill ringkas di atas musuh
+                if (e.isAlive && !e.isDisguisedChest) {
+                    drawEntityStatusAuras(
+                        drawScope = drawScope,
+                        worldX = e.x,
+                        worldFootY = e.y,
+                        halfWidth = e.kind.halfWidth,
+                        heightPx = e.kind.heightPx,
+                        cameraOriginX = cameraOriginX,
+                        cameraOriginY = cameraOriginY,
+                        worldScale = worldScale,
+                        elapsedMs = elapsedMs,
+                        isOverdrive = false,
+                        isHaste = false,
+                        isFortify = e.buffFortifySec > 0f,
+                        isEnrage = e.buffEnrageSec > 0f,
+                        isBurn = e.burnRemainingSec > 0f,
+                        isPoison = e.poisonRemainingSec > 0f,
+                        isCurse = e.armorShredRemainingSec > 0f,
+                        isSlow = e.slowRemainingSec > 0f,
+                        isStun = e.stunRemainingSec > 0f
+                    )
+                    drawEnemyStatusTags(
+                        drawScope = drawScope,
+                        enemy = e,
+                        worldTopY = e.y - e.kind.heightPx - (if (showMiniHp) 16f else 10f),
                         cameraOriginX = cameraOriginX,
                         cameraOriginY = cameraOriginY,
                         worldScale = worldScale
@@ -334,6 +480,85 @@ object HellBattlegroundRenderer {
         )
     }
 
+    private fun drawChargeAura(
+        drawScope: DrawScope,
+        worldX: Float,
+        worldFootY: Float,
+        chargeRatio: Float,
+        isKnight: Boolean,
+        elapsedMs: Long,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val tSec = elapsedMs * 0.001f
+        val cx = (worldX - cameraOriginX) * worldScale
+        val cy = (worldFootY - 26f - cameraOriginY) * worldScale
+        val pulse = 1f + 0.09f * sin((tSec * 14f).toDouble()).toFloat()
+        val isMax = chargeRatio >= 0.98f
+        val flashOn = isMax && ((elapsedMs / 80L) % 2L == 0L)
+        val outerColor = if (flashOn) chargeMaxFlash else if (isKnight) chargeGoldOuter else chargeVioletOuter
+        val innerColor = if (flashOn) chargeMaxFlash else if (isKnight) chargeGoldInner else chargeVioletInner
+        val sparkColor = if (isMax) chargeMaxFlash else if (isKnight) chargeGoldSpark else chargeVioletSpark
+
+        val outerR = (18f + chargeRatio * 18f) * pulse * worldScale
+        val innerR = (12f + chargeRatio * 11f) * pulse * worldScale
+        drawScope.drawCircle(color = outerColor, radius = outerR, center = Offset(cx, cy))
+        drawScope.drawCircle(color = innerColor, radius = outerR, center = Offset(cx, cy), style = chargeStrokeThin)
+        drawScope.drawCircle(color = innerColor, radius = innerR, center = Offset(cx, cy), style = chargeStrokeThick)
+
+        val px = maxOf(2.2f, 2.6f * worldScale)
+        val footSy = (worldFootY - cameraOriginY) * worldScale
+        for (i in 0 until 6) {
+            val phase = (tSec * 1.6f + i * 0.167f) % 1f
+            val angle = i * (PI.toFloat() / 3f) + tSec * 3.4f
+            val rx = cos(angle.toDouble()).toFloat() * (14f + chargeRatio * 12f) * worldScale
+            val ry = phase * (38f + chargeRatio * 20f) * worldScale
+            val sparkAlpha = (1f - phase) * (0.55f + 0.45f * chargeRatio)
+            drawScope.drawRect(
+                color = sparkColor.copy(alpha = sparkAlpha),
+                topLeft = Offset(cx + rx - px * 0.5f, footSy - ry - px),
+                size = Size(px, px)
+            )
+        }
+    }
+
+    private fun drawKnockbackTrail(
+        drawScope: DrawScope,
+        worldX: Float,
+        worldCenterY: Float,
+        knockbackVx: Float,
+        actorHalfWidth: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val sx = (worldX - cameraOriginX) * worldScale
+        val sy = (worldCenterY - cameraOriginY) * worldScale
+        if (sx < -64f || sx > drawScope.size.width + 64f) return
+        val trailDir = if (knockbackVx >= 0f) -1f else 1f
+        val ringR = (actorHalfWidth + 8f) * worldScale
+        drawScope.drawCircle(
+            color = knockbackRingColor,
+            radius = ringR,
+            center = Offset(sx, sy),
+            style = chargeStrokeThin
+        )
+        val strokeW = maxOf(2f, 2.4f * worldScale)
+        for (i in 0 until 3) {
+            val offsetY = (i - 1) * 10f * worldScale
+            val startX = sx + trailDir * (actorHalfWidth * 0.6f + i * 4f) * worldScale
+            val len = (20f + (2 - i) * 7f) * worldScale
+            drawScope.drawLine(
+                color = knockbackStreakColor,
+                start = Offset(startX, sy + offsetY),
+                end = Offset(startX + trailDir * len, sy + offsetY),
+                strokeWidth = strokeW,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+
     private fun drawHexSlowRing(
         drawScope: DrawScope,
         worldX: Float,
@@ -435,7 +660,8 @@ object HellBattlegroundRenderer {
         cameraOriginX: Float,
         cameraOriginY: Float,
         worldScale: Float,
-        alpha: Float
+        alpha: Float,
+        colorFilter: ColorFilter? = null
     ) {
         val clip = sheet[clipName] ?: sheet["idle"] ?: sheet.clips.values.firstOrNull() ?: return
         val rawIdx = ((elapsedMs * clip.fps) / 1_000f).toInt().coerceAtLeast(0)
@@ -461,6 +687,7 @@ object HellBattlegroundRenderer {
                 dstOffset = IntOffset(dstLeft, dstTop),
                 dstSize = IntSize(dstW, dstH),
                 alpha = alpha,
+                colorFilter = colorFilter,
                 filterQuality = FilterQuality.None
             )
         } else {
@@ -474,6 +701,7 @@ object HellBattlegroundRenderer {
                     dstOffset = IntOffset(dstLeft, dstTop),
                     dstSize = IntSize(dstW, dstH),
                     alpha = alpha,
+                    colorFilter = colorFilter,
                     filterQuality = FilterQuality.None
                 )
             }
@@ -564,6 +792,256 @@ object HellBattlegroundRenderer {
                 size = Size(px, px)
             )
         }
+    }
+
+    private fun drawEntityStatusAuras(
+        drawScope: DrawScope,
+        worldX: Float,
+        worldFootY: Float,
+        halfWidth: Float,
+        heightPx: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long,
+        isOverdrive: Boolean,
+        isHaste: Boolean,
+        isFortify: Boolean,
+        isEnrage: Boolean,
+        isBurn: Boolean,
+        isPoison: Boolean,
+        isCurse: Boolean,
+        isSlow: Boolean,
+        isStun: Boolean
+    ) {
+        if (!isOverdrive && !isHaste && !isFortify && !isEnrage &&
+            !isBurn && !isPoison && !isCurse && !isSlow && !isStun
+        ) {
+            return
+        }
+        val sx = (worldX - cameraOriginX) * worldScale
+        if (sx < -64f || sx > drawScope.size.width + 64f) return
+        val footSy = (worldFootY - cameraOriginY) * worldScale
+        val centerSy = (worldFootY - heightPx * 0.48f - cameraOriginY) * worldScale
+        val tSec = elapsedMs * 0.001f
+        val px = maxOf(2f, 2.4f * worldScale)
+
+        // 1. OVERDRIVE / HASTE: aura emas-violet menyala & percikan cepat
+        if (isOverdrive || isHaste) {
+            val pulse = 1f + 0.09f * sin((tSec * 10f).toDouble()).toFloat()
+            val auraR = (halfWidth + (if (isOverdrive) 13f else 8f)) * pulse * worldScale
+            if (isOverdrive) {
+                drawScope.drawCircle(color = chargeGoldOuter, radius = auraR, center = Offset(sx, centerSy))
+                drawScope.drawCircle(color = statusOverdriveGold, radius = auraR, center = Offset(sx, centerSy), style = chargeStrokeThick)
+                drawScope.drawCircle(color = statusOverdriveViolet, radius = auraR * 0.78f, center = Offset(sx, centerSy), style = chargeStrokeThin)
+            } else {
+                drawScope.drawCircle(color = statusHasteSpark, radius = auraR, center = Offset(sx, centerSy), style = chargeStrokeThin)
+            }
+            val sparkCount = if (isOverdrive) 6 else 4
+            for (i in 0 until sparkCount) {
+                val phase = (tSec * 1.9f + i / sparkCount.toFloat()) % 1f
+                val angle = i * (PI.toFloat() * 2f / sparkCount) + tSec * 4.0f
+                val rx = cos(angle.toDouble()).toFloat() * (halfWidth + 8f) * worldScale
+                val ry = phase * (heightPx * 0.9f) * worldScale
+                val col = if (isOverdrive) {
+                    if (i % 2 == 0) statusOverdriveGold else statusOverdriveViolet
+                } else {
+                    statusHasteSpark
+                }
+                drawScope.drawRect(
+                    color = col.copy(alpha = (1f - phase) * 0.9f),
+                    topLeft = Offset(sx + rx - px * 0.5f, footSy - ry - px),
+                    size = Size(px, px)
+                )
+            }
+        }
+
+        // 2. ENRAGED: cincin api merah menyala + bara naik
+        if (isEnrage) {
+            val pulse = 1f + 0.08f * sin((tSec * 9f).toDouble()).toFloat()
+            val ringR = (halfWidth + 9f) * pulse * worldScale
+            drawScope.drawCircle(color = statusEnrageFill, radius = ringR, center = Offset(sx, centerSy))
+            drawScope.drawCircle(color = statusEnrageRing, radius = ringR, center = Offset(sx, centerSy), style = chargeStrokeThick)
+            for (i in 0 until 4) {
+                val phase = (tSec * 1.5f + i * 0.25f) % 1f
+                val rx = cos((i * 1.57f + tSec * 2.5f).toDouble()).toFloat() * halfWidth * worldScale
+                val ry = phase * heightPx * 0.75f * worldScale
+                drawScope.drawRect(
+                    color = statusEnrageRing.copy(alpha = 1f - phase),
+                    topLeft = Offset(sx + rx - px * 0.5f, footSy - ry - px),
+                    size = Size(px, px)
+                )
+            }
+        }
+
+        // 3. FORTIFY / AEGIS: perisai hex cyan-emas
+        if (isFortify) {
+            val shieldR = (halfWidth + 7f) * worldScale
+            drawScope.drawCircle(color = statusFortifyFill, radius = shieldR, center = Offset(sx, centerSy))
+            drawScope.drawCircle(color = statusFortifyRing, radius = shieldR, center = Offset(sx, centerSy), style = chargeStrokeThin)
+        }
+
+        // 4. BURN: bara api naik
+        if (isBurn) {
+            for (i in 0 until 5) {
+                val phase = (tSec * 1.45f + i * 0.20f) % 1f
+                val rx = sin((tSec * 4.5f + i * 1.7f).toDouble()).toFloat() * (halfWidth * 0.85f) * worldScale
+                val ry = phase * (heightPx * 0.82f) * worldScale
+                val col = if (i % 2 == 0) statusBurnEmber else statusBurnCore
+                drawScope.drawRect(
+                    color = col.copy(alpha = (1f - phase) * 0.92f),
+                    topLeft = Offset(sx + rx - px * 0.5f, footSy - ry - px),
+                    size = Size(px * 1.15f, px * 1.15f)
+                )
+            }
+        }
+
+        // 5. POISON: gelembung racun hijau naik
+        if (isPoison) {
+            for (i in 0 until 4) {
+                val phase = (tSec * 1.15f + i * 0.25f) % 1f
+                val rx = cos((tSec * 3.1f + i * 1.6f).toDouble()).toFloat() * (halfWidth * 0.78f) * worldScale
+                val ry = phase * (heightPx * 0.75f) * worldScale
+                drawScope.drawCircle(
+                    color = statusPoisonBubble.copy(alpha = (1f - phase) * 0.88f),
+                    radius = px * 0.75f,
+                    center = Offset(sx + rx, footSy - ry - px)
+                )
+            }
+        }
+
+        // 6. CURSE / ARMOR BREAK: 4 berlian hex ungu-cyan mengorbit
+        if (isCurse) {
+            val orbitR = (halfWidth + 7f) * worldScale
+            for (i in 0 until 4) {
+                val ang = tSec * 3.2f + i * (PI.toFloat() * 0.5f)
+                val ox = sx + cos(ang.toDouble()).toFloat() * orbitR
+                val oy = centerSy + sin(ang.toDouble()).toFloat() * orbitR * 0.45f
+                val col = if (i % 2 == 0) statusCurseDiamond else statusCurseCyan
+                drawScope.drawRect(
+                    color = col,
+                    topLeft = Offset(ox - px * 0.65f, oy - px * 0.65f),
+                    size = Size(px * 1.3f, px * 1.3f)
+                )
+            }
+        }
+
+        // 7. SLOW: belenggu frost-violet di kaki
+        if (isSlow) {
+            val shackleW = maxOf(22f, halfWidth * 1.9f) * worldScale
+            val shackleH = 6.5f * worldScale
+            drawScope.drawOval(
+                color = statusSlowFrost,
+                topLeft = Offset(sx - shackleW * 0.5f, footSy - shackleH * 0.5f),
+                size = Size(shackleW, shackleH),
+                style = chargeStrokeThin
+            )
+        }
+
+        // 8. STUN: 3 bintang emas mengorbit di atas kepala
+        if (isStun) {
+            val headSy = (worldFootY - heightPx - 6f - cameraOriginY) * worldScale
+            val orbitRx = 11f * worldScale
+            val orbitRy = 3.5f * worldScale
+            for (i in 0 until 3) {
+                val ang = tSec * 6.0f + i * (PI.toFloat() * 2f / 3f)
+                val ox = sx + cos(ang.toDouble()).toFloat() * orbitRx
+                val oy = headSy + sin(ang.toDouble()).toFloat() * orbitRy
+                drawScope.drawRect(
+                    color = statusStunStar,
+                    topLeft = Offset(ox - px * 0.7f, oy - px * 0.7f),
+                    size = Size(px * 1.4f, px * 1.4f)
+                )
+            }
+        }
+    }
+
+    private fun drawEnemyStatusTags(
+        drawScope: DrawScope,
+        enemy: HellEnemyEntity,
+        worldTopY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val hasEnr = enemy.buffEnrageSec > 0f
+        val hasDef = enemy.buffFortifySec > 0f
+        val hasBrn = enemy.burnRemainingSec > 0f
+        val hasPsn = enemy.poisonRemainingSec > 0f
+        val hasBrk = enemy.armorShredRemainingSec > 0f
+        val hasSlw = enemy.slowRemainingSec > 0f
+        val hasStn = enemy.stunRemainingSec > 0f
+        val tagCount = (if (hasEnr) 1 else 0) +
+            (if (hasDef) 1 else 0) +
+            (if (hasBrn) 1 else 0) +
+            (if (hasPsn) 1 else 0) +
+            (if (hasBrk) 1 else 0) +
+            (if (hasSlw) 1 else 0) +
+            (if (hasStn) 1 else 0)
+        if (tagCount == 0) return
+
+        val sx = (enemy.x - cameraOriginX) * worldScale
+        if (sx < -64f || sx > drawScope.size.width + 64f) return
+        val sy = (worldTopY - cameraOriginY) * worldScale
+        val uiScale = worldScale.coerceIn(1.1f, 2.5f)
+        val pillW = 22f * uiScale
+        val pillH = 11f * uiScale
+        val gap = 2.5f * uiScale
+        val totalW = tagCount * pillW + (tagCount - 1) * gap
+        val textPx = 7.5f * uiScale
+        statusTagTextPaint.textSize = textPx
+
+        drawScope.drawIntoCanvas { canvas ->
+            val native = canvas.nativeCanvas
+            var cursorX = sx - totalW * 0.5f
+            val top = sy - pillH
+            if (hasEnr) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "ENR", 0xFFFF5260.toInt())
+                cursorX += pillW + gap
+            }
+            if (hasDef) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "DEF", 0xFF7CE8FF.toInt())
+                cursorX += pillW + gap
+            }
+            if (hasBrn) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "BRN", 0xFFFF9A44.toInt())
+                cursorX += pillW + gap
+            }
+            if (hasPsn) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "PSN", 0xFF9DF06A.toInt())
+                cursorX += pillW + gap
+            }
+            if (hasBrk) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "BRK", 0xFFFFD644.toInt())
+                cursorX += pillW + gap
+            }
+            if (hasSlw) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "SLW", 0xFFC87CFF.toInt())
+                cursorX += pillW + gap
+            }
+            if (hasStn) {
+                drawNativeStatusPill(native, cursorX, top, pillW, pillH, textPx, "STN", 0xFFFFE45C.toInt())
+            }
+        }
+    }
+
+    private fun drawNativeStatusPill(
+        native: android.graphics.Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        textPx: Float,
+        tag: String,
+        colorInt: Int
+    ) {
+        val right = left + width
+        val bottom = top + height
+        native.drawRect(left, top, right, bottom, statusTagBgPaint)
+        statusTagBorderPaint.color = colorInt
+        native.drawRect(left, top, right, bottom, statusTagBorderPaint)
+        statusTagTextPaint.color = colorInt
+        native.drawText(tag, left + width * 0.5f, bottom - (height - textPx) * 0.45f, statusTagTextPaint)
     }
 
     private fun drawMiniHpBar(
