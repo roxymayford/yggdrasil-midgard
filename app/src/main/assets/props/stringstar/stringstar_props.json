@@ -35,6 +35,13 @@
       "height": 40,
       "anchorX": 41,
       "anchorY": 40
+    },
+    "flying_obelisk": {
+      "image": "flying_obelisk.png",
+      "width": 200,
+      "height": 400,
+      "anchorX": 100,
+      "anchorY": 386
     }
   }
 }

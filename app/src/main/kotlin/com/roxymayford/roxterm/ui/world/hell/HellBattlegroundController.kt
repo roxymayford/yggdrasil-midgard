@@ -1,5 +1,6 @@
 package com.roxymayford.roxterm.ui.world.hell
 
+import com.roxymayford.roxterm.ui.world.physics.PlayerBody
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
 import com.roxymayford.roxterm.ui.world.tile.TileType
@@ -11,12 +12,12 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Mesin simulasi 60 Hz untuk **Hell Battleground 4-Seksi**:
- * - **SEC 1 (*Ashen Outskirts*):** Koridor masuk dengan 2–3 Skeleton tersebar longgar (tidak ramai).
- * - **SEC 2 (*Arcane Obsidian Halls*):** Aula platform obsidian tempat Evil Wizard melompat & blink (spawn rate dinamis).
- * - **SEC 3 (*Crimson Threshold*):** Jembatan gerbang tenang bebas mob sebelum masuk ruang Boss.
- * - **SEC 4 (*Demon Lord's Sanctum*):** Ruang khusus Boss Overlord dengan 3 platform tempur —
- *   Boss menantang bahkan di `EASY` mode (lompat naik platform, Fire Nova, Meteor Rain, & Phase II Fire Tornado)!
+ * Mesin simulasi 60 Hz untuk **Hell Battleground 5-Seksi** (*Stringstar Arena*):
+ * - **SEC 1 (*Starlit Meadow*):** Koridor masuk dengan Skeleton, Fire Worm, & Chest Mimic penyergap.
+ * - **SEC 2 (*Floating Canopy*):** Aula platform dengan Skeleton, Fire Worm, Mimic, & Evil Wizard 3.
+ * - **SEC 3 (*Twilight Bridge*):** Jembatan gerbang tenang bebas mob sebelum masuk ruang Boss.
+ * - **SEC 4 (*Demon Lord's Sanctum*):** Ruang Boss Overlord dengan 3 platform tempur.
+ * - **SEC 5 (*Reaper's Citadel*):** Benteng Last Boss **Undead Executioner** beserta Reaper Wraith panggilan.
  */
 class HellBattlegroundController {
 
@@ -46,6 +47,16 @@ class HellBattlegroundController {
         private set
     var heroSuperArmorSec: Float = 0f
         private set
+    var heroPassThroughSec: Float = 0f
+        private set
+    var heroShieldHp: Float = 0f
+        private set
+    var heroShieldRemainingSec: Float = 0f
+        private set
+    var heroComboStep: Int = 0
+        private set
+    var heroComboWindowSec: Float = 0f
+        private set
     var heroGuaranteedCrit: Boolean = false
         private set
     var heroHurtFlashSec: Float = 0f
@@ -54,16 +65,19 @@ class HellBattlegroundController {
         private set
     var heroDashTimeSec: Float = 0f
         private set
+
     /** Sisa waktu Hell Knight memegang pedang sebelum menyarungkannya saat diam 4–7 detik (`5.5s`). */
     var knightWeaponArmedSec: Float = KNIGHT_ARMED_IDLE_SHEATHE_SEC
         private set
 
-    // Cooldown seluruh aksi tempur & swap form
+    // Cooldown seluruh aksi tempur, magic, & swap form
     var basicAtkCdSec: Float = 0f
         private set
     var dashCdSec: Float = 0f
         private set
     var skillCdSec: Float = 0f
+        private set
+    var magicCdSec: Float = 0f
         private set
     var ultCdSec: Float = 0f
         private set
@@ -78,6 +92,7 @@ class HellBattlegroundController {
     var morphBurstX: Float = 0f
         private set
     var morphBurstY: Float = 0f
+        private set
     var switchBannerRemainingSec: Float = 0f
         private set
     var isSwitchingToBattle: Boolean = false
@@ -91,22 +106,27 @@ class HellBattlegroundController {
     private var yggdrasilHealTextAccumSec: Float = 0f
     private var deathNoticeCooldownSec: Float = 0f
 
+    // Permintaan teleportasi satu-kali untuk NightBorne Phantom Blink
+    private var pendingHeroTeleportX: Float? = null
+    private var pendingHeroBlinkFacing: Boolean? = null
+
     // Daftar musuh, platform per seksi, & kolam VFX/floating-text (zero-allocation!)
-    val enemies: MutableList<HellEnemyEntity> = ArrayList(12)
-    val platforms: MutableList<HellPlatformLedge> = ArrayList(14)
+    val enemies: MutableList<HellEnemyEntity> = ArrayList(20)
+    val platforms: MutableList<HellPlatformLedge> = ArrayList(18)
     val activeVfx: Array<HellActiveVfx> = Array(MAX_VFX_SLOTS) { HellActiveVfx() }
     val floatingTexts: Array<HellFloatingText> = Array(MAX_FLOATING_TEXTS) { HellFloatingText() }
 
     private var currentWorld: RealmWorld? = null
     private var arenaLeftX: Float = 48f
-    private var bossSanctumRightX: Float = 928f
-    private var thresholdRightX: Float = 1216f
-    private var arcaneHallsRightX: Float = 2048f
-    private var arenaRightX: Float = 3456f
+    private var lastBossRightX: Float = RealmLayout.HELL_LAST_BOSS_WIDTH_TILES * RealmLayout.TILE_SIZE.toFloat()
+    private var bossSanctumRightX: Float = 1984f
+    private var thresholdRightX: Float = 2304f
+    private var arcaneHallsRightX: Float = 3200f
+    private var arenaRightX: Float = 4032f
     private var floorY: Float = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
     private var arenaInitializedForWidth: Float = -1f
+    private var initializedLastBossRightX: Float = -1f
     private var rngSeed: Long = 0x5EED_CAFE_1337L
-    private var attackComboToggle: Boolean = false
 
     // Flag audio internal untuk 1 tick simulasi
     private var tickBossRoar: Boolean = false
@@ -121,7 +141,7 @@ class HellBattlegroundController {
     private fun isReedPitAt(worldX: Float): Boolean {
         val world = currentWorld ?: return false
         val tx = (worldX / RealmLayout.TILE_SIZE).toInt().coerceIn(0, world.tileMap.width - 1)
-        if (tx in 32..37) return true
+        if (tx in 64..69) return true
         if (tx >= world.lavaStartTileX && world.zoneBounds.zoneAtTile(tx) == WorldZone.HELL) {
             return true
         }
@@ -141,34 +161,40 @@ class HellBattlegroundController {
         return clamped
     }
 
-    /** Menentukan seksi Hell berdasarkan koordinat X pemain. */
+    /** Menentukan seksi Hell berdasarkan koordinat X pemain (5 seksi dari Reaper's Citadel ke Meadow). */
     fun resolveSectionAt(worldX: Float): HellSection = when {
+        worldX <= lastBossRightX -> HellSection.SEC_5_REAPER_CITADEL
         worldX <= bossSanctumRightX -> HellSection.SEC_4_BOSS_SANCTUM
         worldX <= thresholdRightX -> HellSection.SEC_3_THRESHOLD
         worldX <= arcaneHallsRightX -> HellSection.SEC_2_ARCANE_HALLS
         else -> HellSection.SEC_1_OUTSKIRTS
     }
 
-    /** Menyetel ulang arena 4-seksi Hell berdasarkan geometri [world] dan [difficulty] aktif. */
+    /** Menyetel ulang arena 5-seksi Hell berdasarkan geometri [world] dan [difficulty] aktif. */
     fun ensureArenaInitialized(world: RealmWorld, forceReset: Boolean = false) {
         currentWorld = world
         val left = RealmLayout.TILE_SIZE * 1.5f
         val right = (world.lavaStartTileX - 1) * RealmLayout.TILE_SIZE.toFloat()
         val fY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
-        if (!forceReset && abs(arenaInitializedForWidth - (right - left)) < 1f && enemies.isNotEmpty()) {
+        val span = right - left
+        if (!forceReset &&
+            abs(arenaInitializedForWidth - span) < 1f &&
+            abs(initializedLastBossRightX - world.hellLastBossRightX) < 1f &&
+            enemies.isNotEmpty()
+        ) {
             return
         }
         arenaLeftX = left
-        arenaRightX = right.coerceAtLeast(left + 1200f)
-        bossSanctumRightX = world.hellBossSanctumRightX.coerceIn(left + 320f, arenaRightX - 480f)
+        arenaRightX = right.coerceAtLeast(left + 1600f)
+        lastBossRightX = world.hellLastBossRightX.coerceIn(left + 320f, arenaRightX - 960f)
+        bossSanctumRightX = world.hellBossSanctumRightX.coerceIn(lastBossRightX + 320f, arenaRightX - 480f)
         thresholdRightX = world.hellThresholdRightX.coerceIn(bossSanctumRightX + 160f, arenaRightX - 320f)
         arcaneHallsRightX = world.hellArcaneHallsRightX.coerceIn(thresholdRightX + 240f, arenaRightX - 160f)
         floorY = fY
-        arenaInitializedForWidth = arenaRightX - arenaLeftX
+        arenaInitializedForWidth = span
+        initializedLastBossRightX = world.hellLastBossRightX
 
         platforms.clear()
-        // Platform khusus tempur Section 1 (Starlit Meadow), Section 2 (Floating Canopy), & Section 4 (Boss Sanctum)
-        // dimuat langsung dari world.hellBattlePlatforms (tanpa bergantung pada booth NPC).
         for (i in world.hellBattlePlatforms.indices) {
             val bp = world.hellBattlePlatforms[i]
             platforms.add(
@@ -181,8 +207,12 @@ class HellBattlegroundController {
             )
         }
         if (platforms.none { it.sectionIndex == 4 }) {
-            val mid = (arenaLeftX + bossSanctumRightX) * 0.5f
+            val mid = (lastBossRightX + bossSanctumRightX) * 0.5f
             platforms.add(HellPlatformLedge(4, mid - 96f, mid + 96f, floorY - 128f))
+        }
+        if (platforms.none { it.sectionIndex == 5 }) {
+            val mid = (arenaLeftX + lastBossRightX) * 0.5f
+            platforms.add(HellPlatformLedge(5, mid - 80f, mid + 80f, floorY - 128f))
         }
 
         spawnEnemyRoster()
@@ -207,6 +237,8 @@ class HellBattlegroundController {
         activeForm = form
         heroHp = (activeForm.maxHp * hpRatio).coerceIn(1f, activeForm.maxHp)
         heroSp = heroSp.coerceAtMost(activeForm.maxSp)
+        heroComboStep = 0
+        heroComboWindowSec = 0f
     }
 
     /** Memicu perpindahan wujud tempur (`HELL_KNIGHT` <-> `NIGHTBORNE`) dengan cooldown `6.0s` + Pixel Explode! */
@@ -219,6 +251,8 @@ class HellBattlegroundController {
         heroSp = heroSp.coerceAtMost(activeForm.maxSp)
         morphCdSec = MORPH_SWAP_COOLDOWN_SEC
         heroInvulnSec = maxOf(heroInvulnSec, 0.45f)
+        heroComboStep = 0
+        heroComboWindowSec = 0f
         if (activeForm == HellHeroForm.HELL_KNIGHT) {
             knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
         }
@@ -256,120 +290,246 @@ class HellBattlegroundController {
         isPaused = false
         heroDashTimeSec = 0f
         heroDashVelocityX = 0f
+        heroPassThroughSec = 0f
+        heroShieldHp = 0f
+        heroShieldRemainingSec = 0f
+        heroComboStep = 0
+        heroComboWindowSec = 0f
+        pendingHeroTeleportX = null
+        pendingHeroBlinkFacing = null
         triggerMorphBurst(playerX, playerY, toBattle = false)
         switchBannerRemainingSec = SWITCH_BANNER_DURATION_SEC * 0.75f
         isSwitchingToBattle = false
         clearTransientVfx()
     }
 
-    /** Menjalankan serangan dasar (`ATK`) sesuai meta form aktif. */
+    /** Mengambil dan menghapus koordinat teleportasi satu-kali dari NightBorne Phantom Blink. */
+    fun consumePendingHeroTeleportX(): Float? {
+        val x = pendingHeroTeleportX
+        pendingHeroTeleportX = null
+        return x
+    }
+
+    /** Mengambil dan menghapus arah hadap pasca-Phantom Blink menuju punggung musuh. */
+    fun consumePendingHeroBlinkFacing(): Boolean? {
+        val f = pendingHeroBlinkFacing
+        pendingHeroBlinkFacing = null
+        return f
+    }
+
+    /**
+     * Kolisi badan-ke-badan padat sehingga pemain tidak dapat berjalan menembus musuh yang hidup,
+     * kecuali saat sedang Dash / Phantom Blink (`heroDashTimeSec > 0` atau `heroPassThroughSec > 0`).
+     */
+    fun resolvePlayerBodyCollision(body: PlayerBody, prevX: Float) {
+        if (!isBattleModeActive || heroDashTimeSec > 0f || heroPassThroughSec > 0f) return
+        for (i in enemies.indices) {
+            val e = enemies[i]
+            if (!e.isAlive ||
+                e.isDisguisedChest ||
+                e.aiState == HellEnemyAiState.BLINK ||
+                e.kind == HellEnemyKind.REAPER_WRAITH
+            ) {
+                continue
+            }
+            val verticalOverlap = body.posY > (e.y - e.kind.heightPx + 8f) && (body.posY - 32f) < (e.y - 4f)
+            if (!verticalOverlap) continue
+            val minDist = e.kind.halfWidth + 10f
+            if (abs(body.posX - e.x) < minDist) {
+                if (prevX <= e.x) {
+                    body.posX = e.x - minDist
+                    if (body.vx > 0f) body.vx = 0f
+                } else {
+                    body.posX = e.x + minDist
+                    if (body.vx < 0f) body.vx = 0f
+                }
+            }
+        }
+    }
+
+    /** Menjalankan serangan dasar (`ATK`) sesuai meta form aktif (3-step combo Knight vs Backstab NightBorne). */
     fun triggerBasicAttack(playerX: Float, playerY: Float, facingRight: Boolean): HellActionFeedback {
         if (!isBattleModeActive || isPaused || basicAtkCdSec > 0f || heroHp <= 0f) return HellActionFeedback()
         basicAtkCdSec = activeForm.basicAtkCooldownSec
         heroActionLockSec = 0.24f
         heroAnimElapsedMs = 0L
+        val dir = if (facingRight) 1f else -1f
+
         if (activeForm == HellHeroForm.HELL_KNIGHT) {
             knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
-        }
-        attackComboToggle = !attackComboToggle
-        heroAnimClip = when (activeForm) {
-            HellHeroForm.NIGHTBORNE -> "attack"
-            HellHeroForm.HELL_KNIGHT -> if (attackComboToggle) "combo" else "attack"
-        }
-        val dir = if (facingRight) 1f else -1f
-        val hitX = playerX + dir * (if (activeForm == HellHeroForm.NIGHTBORNE) 48f else 54f)
-        val hitY = playerY - 30f
-        val vfxId = if (activeForm == HellHeroForm.NIGHTBORNE) "hell_x_slash" else "hell_greatsword_sweep"
-        spawnVfx(
-            stripId = vfxId,
-            x = hitX,
-            y = hitY,
-            scale = if (activeForm == HellHeroForm.NIGHTBORNE) 1.20f else 1.32f,
-            facingRight = facingRight,
-            durationSec = 0.34f,
-            friendly = true
-        )
-        if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            heroComboStep = if (heroComboWindowSec > 0f) (heroComboStep % 3) + 1 else 1
+            heroComboWindowSec = 1.1f
+            val isHolySlam = heroComboStep == 3
+            heroAnimClip = if (heroComboStep == 1) "attack" else "combo"
+            val hitX = playerX + dir * (if (isHolySlam) 60f else 54f)
+            val hitY = playerY - 30f
+            spawnVfx(
+                stripId = "hell_greatsword_sweep",
+                x = hitX,
+                y = hitY,
+                scale = if (isHolySlam) 1.55f else 1.32f,
+                facingRight = facingRight,
+                durationSec = 0.36f,
+                friendly = true
+            )
             spawnVfx(
                 stripId = "holy_vfx_01_impact",
                 x = hitX,
                 y = hitY,
-                scale = 1.35f,
+                scale = if (isHolySlam) 1.85f else 1.35f,
                 facingRight = facingRight,
-                durationSec = 0.42f,
+                durationSec = 0.44f,
                 friendly = true
             )
-        }
-        val hitRes = applyPlayerDamageCircle(
-            cx = hitX,
-            cy = hitY,
-            radius = if (activeForm == HellHeroForm.NIGHTBORNE) 64f else 68f,
-            baseDmg = activeForm.basicAtkDamage,
-            forceCrit = heroGuaranteedCrit,
-            applyBurn = false,
-            applyArmorShred = false,
-            stunSec = 0f,
-            knockbackDir = dir
-        )
-        if (hitRes.hitCount > 0) {
-            if (activeForm == HellHeroForm.NIGHTBORNE && hitRes.anyCrit) {
-                spawnVfx(
-                    stripId = "dark_vfx_01_impact",
-                    x = hitX,
-                    y = hitY,
-                    scale = 1.5f,
-                    facingRight = facingRight,
-                    durationSec = 0.44f,
-                    friendly = true
-                )
+            val hitRes = applyPlayerDamageCircle(
+                cx = hitX,
+                cy = hitY,
+                radius = if (isHolySlam) 80f else 68f,
+                baseDmg = activeForm.basicAtkDamage * (if (isHolySlam) 1.45f else 1.0f),
+                forceCrit = heroGuaranteedCrit,
+                applyBurn = isHolySlam,
+                applyArmorShred = false,
+                stunSec = if (isHolySlam) 0.45f else 0f,
+                knockbackDir = dir,
+                knockbackPx = if (isHolySlam) 28f else 18f
+            )
+            if (isHolySlam && hitRes.hitCount > 0) {
+                spawnFloatingText("HOLY SLAM!", hitX, hitY - 40f, 0xFFFFD64AL, isCrit = true)
             }
-            heroGuaranteedCrit = false
-            val spGain = if (activeForm == HellHeroForm.NIGHTBORNE) 14f else 16f
-            heroSp = (heroSp + spGain * hitRes.hitCount.coerceAtMost(2)).coerceAtMost(activeForm.maxSp)
-            return HellActionFeedback(triggered = true, cameraTrauma = if (hitRes.anyCrit) 0.16f else 0.09f, landedCrit = hitRes.anyCrit)
+            if (hitRes.hitCount > 0) {
+                heroGuaranteedCrit = false
+                heroSp = (heroSp + 16f * hitRes.hitCount.coerceAtMost(2)).coerceAtMost(activeForm.maxSp)
+                val trauma = when {
+                    isHolySlam -> 0.24f
+                    hitRes.anyCrit -> 0.16f
+                    else -> 0.09f
+                }
+                return HellActionFeedback(triggered = true, cameraTrauma = trauma, landedCrit = hitRes.anyCrit)
+            }
+            return HellActionFeedback(triggered = true, cameraTrauma = if (isHolySlam) 0.07f else 0.03f, landedCrit = false)
+        } else {
+            heroComboStep = 0
+            heroComboWindowSec = 0f
+            heroAnimClip = "attack"
+            val hitX = playerX + dir * 48f
+            val hitY = playerY - 30f
+            spawnVfx(
+                stripId = "hell_x_slash",
+                x = hitX,
+                y = hitY,
+                scale = 1.24f,
+                facingRight = facingRight,
+                durationSec = 0.34f,
+                friendly = true
+            )
+            val hitRes = applyPlayerDamageCircle(
+                cx = hitX,
+                cy = hitY,
+                radius = 64f,
+                baseDmg = activeForm.basicAtkDamage,
+                forceCrit = heroGuaranteedCrit,
+                applyBurn = false,
+                applyArmorShred = false,
+                stunSec = 0f,
+                knockbackDir = dir,
+                backstabAttackerX = playerX
+            )
+            if (hitRes.hitCount > 0) {
+                if (hitRes.anyCrit || hitRes.anyBackstab) {
+                    spawnVfx(
+                        stripId = "dark_vfx_01_impact",
+                        x = hitX,
+                        y = hitY,
+                        scale = 1.5f,
+                        facingRight = facingRight,
+                        durationSec = 0.44f,
+                        friendly = true
+                    )
+                }
+                heroGuaranteedCrit = false
+                heroSp = (heroSp + 14f * hitRes.hitCount.coerceAtMost(2)).coerceAtMost(activeForm.maxSp)
+                val trauma = when {
+                    hitRes.anyCrit -> 0.18f
+                    hitRes.anyBackstab -> 0.14f
+                    else -> 0.09f
+                }
+                return HellActionFeedback(triggered = true, cameraTrauma = trauma, landedCrit = hitRes.anyCrit)
+            }
+            return HellActionFeedback(triggered = true, cameraTrauma = 0.03f, landedCrit = false)
         }
-        return HellActionFeedback(triggered = true, cameraTrauma = 0.03f, landedCrit = false)
     }
 
-    /** Menjalankan `DASH` (`Shadow Blink` i-frame + 100% Crit vs `Fire Dash` Super-Armor + cleave). */
+    /** Menjalankan `DASH` (`Phantom Blink` behind-enemy NightBorne vs `Aegis Shield Bash` Knight). */
     fun triggerDash(playerX: Float, playerY: Float, facingRight: Boolean): HellActionFeedback {
         if (!isBattleModeActive || isPaused || dashCdSec > 0f || heroHp <= 0f) return HellActionFeedback()
         dashCdSec = activeForm.dashCooldownSec
         val dir = if (facingRight) 1f else -1f
-        if (activeForm == HellHeroForm.HELL_KNIGHT) {
-            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
-        }
-        heroDashTimeSec = if (activeForm == HellHeroForm.NIGHTBORNE) 0.18f else 0.22f
-        heroDashVelocityX = dir * (if (activeForm == HellHeroForm.NIGHTBORNE) 540f else 430f)
-        heroInvulnSec = maxOf(heroInvulnSec, if (activeForm == HellHeroForm.NIGHTBORNE) 0.36f else 0.28f)
         heroAnimElapsedMs = 0L
-        var landedCrit = false
+
         if (activeForm == HellHeroForm.NIGHTBORNE) {
             heroGuaranteedCrit = true
-            spawnVfx("hell_shadow_step", playerX, playerY - 28f, 1.30f, facingRight, 0.36f, friendly = true)
-            spawnFloatingText("CRIT READY!", playerX, playerY - 62f, 0xFFE0B4FFL)
+            heroInvulnSec = maxOf(heroInvulnSec, 0.45f)
+            heroPassThroughSec = maxOf(heroPassThroughSec, 0.35f)
+            // Detonating shadow decoy at origin
+            spawnVfx(
+                stripId = "hell_shadow_step",
+                x = playerX,
+                y = playerY - 28f,
+                scale = 1.35f,
+                facingRight = facingRight,
+                durationSec = 0.42f,
+                friendly = true,
+                damage = 52f,
+                hitRadius = 56f,
+                delayBeforeHitSec = 0.14f,
+                applyArmorShred = true
+            )
+            val blinkTarget = findPhantomBlinkTarget(playerX, playerY, facingRight)
+            if (blinkTarget != null) {
+                val behindX = (if (blinkTarget.facingRight) blinkTarget.x - 38f else blinkTarget.x + 38f)
+                    .coerceIn(arenaLeftX + 16f, arenaRightX - 16f)
+                pendingHeroTeleportX = behindX
+                pendingHeroBlinkFacing = blinkTarget.facingRight
+                heroDashTimeSec = 0f
+                heroDashVelocityX = 0f
+                spawnVfx("hell_teleport_in", behindX, playerY - 30f, 1.35f, blinkTarget.facingRight, 0.40f, friendly = true)
+                spawnFloatingText("PHANTOM BLINK!", behindX, playerY - 64f, 0xFFE0B4FFL, isCrit = true)
+            } else {
+                heroDashTimeSec = 0.18f
+                heroDashVelocityX = dir * 560f
+                spawnFloatingText("CRIT READY!", playerX, playerY - 62f, 0xFFE0B4FFL)
+            }
+            return HellActionFeedback(triggered = true, cameraTrauma = 0.10f, landedCrit = false)
         } else {
-            heroSuperArmorSec = maxOf(heroSuperArmorSec, 0.45f)
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+            heroDashTimeSec = 0.22f
+            heroDashVelocityX = dir * 430f
+            heroInvulnSec = maxOf(heroInvulnSec, 0.28f)
+            heroSuperArmorSec = maxOf(heroSuperArmorSec, 0.55f)
+            heroPassThroughSec = maxOf(heroPassThroughSec, 0.25f)
             heroAnimClip = "dash"
             spawnVfx("hell_fire_dash", playerX + dir * 24f, playerY - 26f, 1.30f, facingRight, 0.38f, friendly = true)
             spawnVfx("holy_vfx_01_beam", playerX + dir * 24f, playerY - 26f, 1.45f, facingRight, 0.45f, friendly = true)
             val res = applyPlayerDamageCircle(
-                cx = playerX + dir * 38f,
+                cx = playerX + dir * 42f,
                 cy = playerY - 28f,
-                radius = 56f,
-                baseDmg = 45f,
+                radius = 60f,
+                baseDmg = 68f,
                 forceCrit = false,
                 applyBurn = true,
                 applyArmorShred = false,
-                stunSec = 0f,
-                knockbackDir = dir
+                stunSec = 0.75f,
+                knockbackDir = dir,
+                knockbackPx = 36f
             )
-            landedCrit = res.anyCrit
+            if (res.hitCount > 0) {
+                spawnFloatingText("SHIELD BASH!", playerX + dir * 42f, playerY - 62f, 0xFFFFB454L)
+            }
+            return HellActionFeedback(triggered = true, cameraTrauma = 0.14f, landedCrit = res.anyCrit)
         }
-        return HellActionFeedback(triggered = true, cameraTrauma = 0.08f, landedCrit = landedCrit)
     }
 
-    /** Menjalankan Skill utama (`VOID` Armor Shred Burst vs `FLAME` Pillar Burn + Heal 6% HP). */
+    /** Menjalankan Skill utama (`LANCE` piercing beam Knight vs `VOLLEY` triple Armor Shred bolts NightBorne). */
     fun triggerSkill(playerX: Float, playerY: Float, facingRight: Boolean): HellActionFeedback {
         if (!isBattleModeActive || isPaused || skillCdSec > 0f || heroHp <= 0f) return HellActionFeedback()
         if (heroSp < activeForm.skillSpCost) {
@@ -378,57 +538,131 @@ class HellBattlegroundController {
         }
         heroSp = (heroSp - activeForm.skillSpCost).coerceAtLeast(0f)
         skillCdSec = activeForm.skillCooldownSec
-        heroActionLockSec = 0.32f
+        heroActionLockSec = 0.30f
         heroAnimElapsedMs = 0L
-        if (activeForm == HellHeroForm.HELL_KNIGHT) {
-            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
-        }
         val dir = if (facingRight) 1f else -1f
-        val targetX = (playerX + dir * 70f).coerceIn(arenaLeftX + 20f, arenaRightX - 20f)
 
         return if (activeForm == HellHeroForm.NIGHTBORNE) {
             heroAnimClip = "attack"
-            spawnVfx("hell_void_implosion", targetX, playerY - 32f, 1.48f, facingRight, 0.56f, friendly = true)
-            spawnVfx("dark_vfx_02_phantom", targetX, playerY - 46f, 1.85f, facingRight, 0.85f, friendly = true)
-            val res = applyPlayerDamageCircle(
-                cx = targetX,
-                cy = playerY - 32f,
-                radius = 92f,
-                baseDmg = 132f,
-                forceCrit = heroGuaranteedCrit,
-                applyBurn = false,
-                applyArmorShred = true,
-                stunSec = 0.25f,
-                knockbackDir = dir
-            )
-            if (res.hitCount > 0) heroGuaranteedCrit = false
-            HellActionFeedback(triggered = true, cameraTrauma = 0.22f, landedCrit = res.anyCrit)
-        } else {
-            heroAnimClip = "combo"
-            heroSuperArmorSec = maxOf(heroSuperArmorSec, 0.70f)
-            spawnVfx("holy_vfx_02_pillar", targetX, playerY - 62f, 2.65f, facingRight, 0.85f, friendly = true)
-            spawnVfx("holy_vfx_01_impact", targetX, playerY - 34f, 1.75f, facingRight, 0.46f, friendly = true)
-            val res = applyPlayerDamageCircle(
-                cx = targetX,
-                cy = playerY - 38f,
-                radius = 90f,
-                baseDmg = 122f,
-                forceCrit = false,
-                applyBurn = true,
-                applyArmorShred = false,
-                stunSec = 0.35f,
-                knockbackDir = dir
-            )
-            if (res.hitCount > 0) {
-                val heal = activeForm.maxHp * 0.06f
-                heroHp = (heroHp + heal).coerceAtMost(activeForm.maxHp)
-                spawnFloatingText("+${heal.roundToInt()} HP", playerX, playerY - 64f, 0xFF7BF08CL)
+            val muzzleX = (playerX + dir * 24f).coerceIn(arenaLeftX + 16f, arenaRightX - 16f)
+            val muzzleY = playerY - 28f
+            spawnVfx("hell_void_implosion", muzzleX, muzzleY, 1.15f, facingRight, 0.34f, friendly = true)
+            for (vyOffset in floatArrayOf(-45f, 0f, 45f)) {
+                spawnVfx(
+                    stripId = "dark_vfx_01_bolt",
+                    x = muzzleX,
+                    y = muzzleY,
+                    scale = 1.45f,
+                    facingRight = facingRight,
+                    durationSec = 1.05f,
+                    friendly = true,
+                    vx = dir * 330f,
+                    vy = vyOffset,
+                    damage = 84f,
+                    hitRadius = 26f,
+                    applyArmorShred = true,
+                    spawnsOnExpireStripId = "dark_vfx_01_impact",
+                    spawnsOnExpireDamage = 0f
+                )
             }
-            HellActionFeedback(triggered = true, cameraTrauma = 0.24f, landedCrit = res.anyCrit)
+            HellActionFeedback(triggered = true, cameraTrauma = 0.16f, landedCrit = false)
+        } else {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+            heroAnimClip = "combo"
+            heroSuperArmorSec = maxOf(heroSuperArmorSec, 0.55f)
+            val launchX = (playerX + dir * 24f).coerceIn(arenaLeftX + 16f, arenaRightX - 16f)
+            val launchY = playerY - 28f
+            spawnVfx("holy_vfx_01_impact", launchX, launchY, 1.40f, facingRight, 0.34f, friendly = true)
+            spawnVfx(
+                stripId = "holy_vfx_01_beam",
+                x = launchX,
+                y = launchY,
+                scale = 2.15f,
+                facingRight = facingRight,
+                durationSec = 0.95f,
+                friendly = true,
+                vx = dir * 360f,
+                vy = 0f,
+                damage = 210f,
+                hitRadius = 38f,
+                isPiercing = true,
+                applyBurn = true
+            )
+            HellActionFeedback(triggered = true, cameraTrauma = 0.18f, landedCrit = false)
         }
     }
 
-    /** Menjalankan Ultimate (`Void Rift` Crit Barrage vs `Holy Inferno Sword` Stagger Nova). */
+    /** Menjalankan Magic Spell (`SANCTUARY` heal + shield + pulsing holy zone vs `HEX` slow + poison + SP steal). */
+    fun triggerMagicSpell(playerX: Float, playerY: Float, facingRight: Boolean): HellActionFeedback {
+        if (!isBattleModeActive || isPaused || magicCdSec > 0f || heroHp <= 0f) return HellActionFeedback()
+        if (heroSp < activeForm.magicSpCost) {
+            spawnFloatingText("SP KURANG!", playerX, playerY - 60f, 0xFF84C6FFL)
+            return HellActionFeedback()
+        }
+        heroSp = (heroSp - activeForm.magicSpCost).coerceAtLeast(0f)
+        magicCdSec = activeForm.magicCooldownSec
+        heroActionLockSec = 0.28f
+        heroAnimElapsedMs = 0L
+        val dir = if (facingRight) 1f else -1f
+
+        return if (activeForm == HellHeroForm.HELL_KNIGHT) {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
+            heroAnimClip = "combo"
+            heroSuperArmorSec = maxOf(heroSuperArmorSec, 0.65f)
+            val heal = activeForm.maxHp * 0.14f
+            heroHp = (heroHp + heal).coerceAtMost(activeForm.maxHp)
+            heroShieldHp = 260f
+            heroShieldRemainingSec = 4.0f
+            spawnFloatingText("+${heal.roundToInt()} HP · SHIELD!", playerX, playerY - 68f, 0xFF7BF08CL, isCrit = true)
+            spawnVfx(
+                stripId = "holy_vfx_02_pillar",
+                x = playerX,
+                y = playerY - 58f,
+                scale = 2.80f,
+                facingRight = facingRight,
+                durationSec = 3.20f,
+                friendly = true,
+                damage = 58f,
+                hitRadius = 92f,
+                delayBeforeHitSec = 0f,
+                isPiercing = true,
+                hitPulseAccumSec = 0.45f,
+                applyBurn = true,
+                stunSec = 0.30f
+            )
+            HellActionFeedback(triggered = true, cameraTrauma = 0.20f, landedCrit = false)
+        } else {
+            heroAnimClip = "attack"
+            val locked = findNearestAliveEnemyWithin(playerX, playerY, 320f)
+            val targetX = locked?.x ?: (playerX + dir * 90f).coerceIn(arenaLeftX + 20f, arenaRightX - 20f)
+            val targetY = locked?.y ?: playerY
+            spawnVfx("dark_vfx_02_phantom", targetX, targetY - 42f, 2.0f, facingRight, 0.90f, friendly = true)
+            spawnVfx("acid_vfx_01_burst", targetX, targetY - 26f, 2.2f, facingRight, 0.78f, friendly = true)
+
+            val hitRes = applyPlayerDamageCircle(
+                cx = targetX,
+                cy = targetY - 28f,
+                radius = 86f,
+                baseDmg = 96f,
+                forceCrit = heroGuaranteedCrit,
+                applyBurn = false,
+                applyArmorShred = false,
+                stunSec = 0f,
+                knockbackDir = dir,
+                applySlowSec = 4.0f,
+                applyPoisonSec = 4.5f,
+                knockbackPx = 0f
+            )
+            if (hitRes.hitCount > 0) {
+                heroGuaranteedCrit = false
+                heroSp = (heroSp + 20f).coerceAtMost(activeForm.maxSp)
+                spawnFloatingText("HEX +20 SP!", targetX, targetY - 68f, 0xFF9DF06AL, isCrit = true)
+            }
+            HellActionFeedback(triggered = true, cameraTrauma = 0.22f, landedCrit = hitRes.anyCrit)
+        }
+    }
+
+    /** Menjalankan Ultimate (`Eclipse` Void Rift Shadow Explosion vs `Judgment Fall` 3-wave Holy Pillars). */
     fun triggerUltimate(playerX: Float, playerY: Float, facingRight: Boolean): HellActionFeedback {
         if (!isBattleModeActive || isPaused || ultCdSec > 0f || heroHp <= 0f) return HellActionFeedback()
         if (heroSp < activeForm.ultSpCost) {
@@ -440,52 +674,69 @@ class HellBattlegroundController {
         heroActionLockSec = 0.44f
         heroInvulnSec = maxOf(heroInvulnSec, 0.55f)
         heroAnimElapsedMs = 0L
-        if (activeForm == HellHeroForm.HELL_KNIGHT) {
-            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
-        }
         val dir = if (facingRight) 1f else -1f
-        val targetX = (playerX + dir * 84f).coerceIn(arenaLeftX + 24f, arenaRightX - 24f)
+        val targetX = (playerX + dir * 88f).coerceIn(arenaLeftX + 24f, arenaRightX - 24f)
 
         return if (activeForm == HellHeroForm.NIGHTBORNE) {
             heroAnimClip = "attack"
-            spawnVfx("hell_void_rift", targetX, playerY - 48f, 1.65f, facingRight, 0.78f, friendly = true)
-            spawnVfx("hell_shadow_explosion", targetX, playerY - 34f, 1.40f, facingRight, 0.55f, friendly = true)
+            spawnVfx("hell_void_rift", targetX, playerY - 48f, 1.75f, facingRight, 0.82f, friendly = true)
+            spawnVfx("hell_shadow_explosion", targetX, playerY - 34f, 1.50f, facingRight, 0.58f, friendly = true)
+            spawnVfx("dark_vfx_02_phantom", targetX, playerY - 46f, 2.05f, facingRight, 0.88f, friendly = true)
             val res = applyPlayerDamageCircle(
                 cx = targetX,
                 cy = playerY - 40f,
-                radius = 128f,
-                baseDmg = 265f,
+                radius = 132f,
+                baseDmg = 360f,
                 forceCrit = true,
                 applyBurn = false,
                 applyArmorShred = true,
                 stunSec = 0.65f,
-                knockbackDir = dir
+                knockbackDir = dir,
+                backstabAttackerX = playerX
             )
             heroGuaranteedCrit = false
             HellActionFeedback(triggered = true, cameraTrauma = 0.44f, landedCrit = res.anyCrit)
         } else {
+            knightWeaponArmedSec = KNIGHT_ARMED_IDLE_SHEATHE_SEC
             heroAnimClip = "combo"
-            heroSuperArmorSec = maxOf(heroSuperArmorSec, 1.10f)
-            spawnVfx("hell_holy_sword_fall", targetX, playerY - 58f, 1.60f, facingRight, 0.80f, friendly = true)
-            spawnVfx("holy_vfx_02_pillar", (targetX - 58f).coerceAtLeast(arenaLeftX + 16f), playerY - 58f, 2.5f, facingRight, 0.85f, friendly = true)
-            spawnVfx("holy_vfx_02_pillar", (targetX + 58f).coerceAtMost(arenaRightX - 16f), playerY - 58f, 2.5f, facingRight, 0.85f, friendly = true)
-            spawnVfx("holy_vfx_01_impact", targetX, playerY - 36f, 2.1f, facingRight, 0.50f, friendly = true)
+            heroSuperArmorSec = maxOf(heroSuperArmorSec, 1.15f)
+            spawnVfx("hell_holy_sword_fall", targetX, playerY - 58f, 1.70f, facingRight, 0.84f, friendly = true)
+            spawnVfx("holy_vfx_01_impact", targetX, playerY - 36f, 2.2f, facingRight, 0.54f, friendly = true)
+            val waveOffsets = floatArrayOf(-64f, 0f, 64f)
+            for (idx in waveOffsets.indices) {
+                val wx = (targetX + waveOffsets[idx]).coerceIn(arenaLeftX + 16f, arenaRightX - 16f)
+                spawnVfx(
+                    stripId = "holy_vfx_02_pillar",
+                    x = wx,
+                    y = playerY - 58f,
+                    scale = 2.6f,
+                    facingRight = facingRight,
+                    durationSec = 0.90f,
+                    friendly = true,
+                    damage = 90f,
+                    hitRadius = 72f,
+                    delayBeforeHitSec = idx * 0.14f,
+                    isPiercing = true,
+                    applyBurn = true,
+                    stunSec = 0.55f
+                )
+            }
             val res = applyPlayerDamageCircle(
                 cx = targetX,
                 cy = playerY - 36f,
-                radius = 136f,
-                baseDmg = 250f,
+                radius = 140f,
+                baseDmg = 280f,
                 forceCrit = false,
                 applyBurn = true,
                 applyArmorShred = false,
-                stunSec = 1.25f,
+                stunSec = 1.40f,
                 knockbackDir = dir
             )
             HellActionFeedback(triggered = true, cameraTrauma = 0.48f, landedCrit = res.anyCrit)
         }
     }
 
-    /** Satu langkah simulasi 60 Hz untuk seluruh 4 seksi Hell Battleground + audio cues! */
+    /** Satu langkah simulasi 60 Hz untuk seluruh 5 seksi Hell Battleground + audio cues! */
     fun step(
         dtSec: Float,
         world: RealmWorld,
@@ -593,16 +844,26 @@ class HellBattlegroundController {
             )
         }
 
-        // Cooldown & regenerasi pasif SP
+        // Cooldown, durasi shield, combo window, & regenerasi pasif SP
         basicAtkCdSec = (basicAtkCdSec - dt).coerceAtLeast(0f)
         dashCdSec = (dashCdSec - dt).coerceAtLeast(0f)
         skillCdSec = (skillCdSec - dt).coerceAtLeast(0f)
+        magicCdSec = (magicCdSec - dt).coerceAtLeast(0f)
         ultCdSec = (ultCdSec - dt).coerceAtLeast(0f)
         morphCdSec = (morphCdSec - dt).coerceAtLeast(0f)
         heroActionLockSec = (heroActionLockSec - dt).coerceAtLeast(0f)
         heroInvulnSec = (heroInvulnSec - dt).coerceAtLeast(0f)
         heroSuperArmorSec = (heroSuperArmorSec - dt).coerceAtLeast(0f)
+        heroPassThroughSec = (heroPassThroughSec - dt).coerceAtLeast(0f)
         heroHurtFlashSec = (heroHurtFlashSec - dt).coerceAtLeast(0f)
+        if (heroShieldRemainingSec > 0f) {
+            heroShieldRemainingSec = (heroShieldRemainingSec - dt).coerceAtLeast(0f)
+            if (heroShieldRemainingSec <= 0f) heroShieldHp = 0f
+        }
+        if (heroComboWindowSec > 0f) {
+            heroComboWindowSec = (heroComboWindowSec - dt).coerceAtLeast(0f)
+            if (heroComboWindowSec <= 0f) heroComboStep = 0
+        }
         if (heroDashTimeSec > 0f) {
             heroDashTimeSec = (heroDashTimeSec - dt).coerceAtLeast(0f)
             if (heroDashTimeSec <= 0f) heroDashVelocityX = 0f
@@ -628,13 +889,17 @@ class HellBattlegroundController {
         var totalGold = 0
         var lastDefeatedName: String? = null
         var trauma = 0f
-        var bossAliveNow = false
+        var demonLordAliveAndAwakened = false
+        var executionerAliveAndAwakened = false
 
         for (i in enemies.indices) {
             val enemy = enemies[i]
             val result = stepEnemy(enemy, dt, playerX, playerY, playerVx, currentSection.index)
             if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.isAlive && enemy.bossAwakened) {
-                bossAliveNow = true
+                demonLordAliveAndAwakened = true
+            }
+            if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER && enemy.isAlive && enemy.bossAwakened) {
+                executionerAliveAndAwakened = true
             }
             if (result.gold > 0) {
                 totalGold += result.gold
@@ -650,14 +915,17 @@ class HellBattlegroundController {
         if (heroHp <= 0f) {
             diedNow = true
             deathTimeoutRemainingSec = DEATH_TIMEOUT_SECONDS
-            heroHp = (activeForm.maxHp * 0.25f).coerceAtLeast(60f)
+            heroHp = (activeForm.maxHp * 0.25f).coerceAtLeast(120f)
             heroSp = activeForm.maxSp * 0.30f
             exitBattleMode(playerX, playerY)
             exitedBattleNow = true
             trauma = 0.55f
         }
 
-        val bossBgmNow = isBattleModeActive && currentSection == HellSection.SEC_4_BOSS_SANCTUM && bossAliveNow
+        val bossBgmNow = isBattleModeActive && (
+            (currentSection == HellSection.SEC_4_BOSS_SANCTUM && demonLordAliveAndAwakened) ||
+                (currentSection == HellSection.SEC_5_REAPER_CITADEL && executionerAliveAndAwakened)
+            )
 
         return HellStepEvents(
             goldAwarded = totalGold,
@@ -680,27 +948,45 @@ class HellBattlegroundController {
 
     /** Menghasilkan snapshot immutable ringkas untuk Compose HUD. */
     fun buildHudSnapshot(): HellBattleHudSnapshot {
-        var boss: HellEnemyEntity? = null
+        var demonLord: HellEnemyEntity? = null
+        var executioner: HellEnemyEntity? = null
         var aliveSkels = 0
         var aliveFireWorms = 0
+        var aliveMimics = 0
         var aliveWizards = 0
         for (i in enemies.indices) {
             val e = enemies[i]
             when (e.kind) {
-                HellEnemyKind.DEMON_LORD -> boss = e
+                HellEnemyKind.DEMON_LORD -> demonLord = e
+                HellEnemyKind.UNDEAD_EXECUTIONER -> executioner = e
                 HellEnemyKind.SKELETON -> if (e.isAlive) aliveSkels++
                 HellEnemyKind.FIRE_WORM -> if (e.isAlive) aliveFireWorms++
+                HellEnemyKind.MIMIC -> if (e.isAlive) aliveMimics++
                 HellEnemyKind.EVIL_WIZARD -> if (e.isAlive) aliveWizards++
+                HellEnemyKind.REAPER_WRAITH -> Unit
             }
         }
-        val bossAlive = boss?.isAlive == true
-        val bossFrac = if (boss != null && boss.maxHp > 0f && bossAlive) {
-            (boss.hp / boss.maxHp).coerceIn(0f, 1f)
+        val bossAlive = demonLord?.isAlive == true
+        val bossFrac = if (demonLord != null && demonLord.maxHp > 0f && bossAlive) {
+            (demonLord.hp / demonLord.maxHp).coerceIn(0f, 1f)
         } else {
             0f
         }
-        val bossRespawn = if (boss != null && !bossAlive) {
-            boss.respawnRemainingSec.roundToInt().coerceAtLeast(0)
+        val bossRespawn = if (demonLord != null && !bossAlive) {
+            demonLord.respawnRemainingSec.roundToInt().coerceAtLeast(0)
+        } else {
+            0
+        }
+
+        val activeBoss = if (currentSection == HellSection.SEC_5_REAPER_CITADEL) executioner else demonLord
+        val activeBossAlive = activeBoss?.isAlive == true
+        val activeBossFrac = if (activeBoss != null && activeBoss.maxHp > 0f && activeBossAlive) {
+            (activeBoss.hp / activeBoss.maxHp).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val activeBossRespawn = if (activeBoss != null && !activeBossAlive) {
+            activeBoss.respawnRemainingSec.roundToInt().coerceAtLeast(0)
         } else {
             0
         }
@@ -724,15 +1010,24 @@ class HellBattlegroundController {
             dashCdTotalSec = activeForm.dashCooldownSec,
             skillCdRemainingSec = skillCdSec,
             skillCdTotalSec = activeForm.skillCooldownSec,
+            magicCdRemainingSec = magicCdSec,
+            magicCdTotalSec = activeForm.magicCooldownSec,
             ultCdRemainingSec = ultCdSec,
             ultCdTotalSec = activeForm.ultCooldownSec,
             morphCdRemainingSec = morphCdSec,
             morphCdTotalSec = MORPH_SWAP_COOLDOWN_SEC,
+            heroShieldHp = if (heroShieldRemainingSec > 0f) heroShieldHp.roundToInt().coerceAtLeast(0) else 0,
+            heroComboStep = heroComboStep,
             bossAlive = bossAlive,
-            bossName = boss?.kind?.displayName ?: "DEMON LORD",
-            bossPhaseTwo = boss?.phaseTwoTriggered == true,
+            bossName = demonLord?.kind?.displayName ?: "DEMON LORD",
+            bossPhaseTwo = demonLord?.phaseTwoTriggered == true,
             bossHpFraction = bossFrac,
             bossRespawnRemainingSec = bossRespawn,
+            activeBossName = activeBoss?.kind?.displayName ?: "DEMON LORD",
+            activeBossAlive = activeBossAlive,
+            activeBossPhaseTwo = activeBoss?.phaseTwoTriggered == true,
+            activeBossHpFraction = activeBossFrac,
+            activeBossRespawnRemainingSec = activeBossRespawn,
             deathTimeoutRemainingSec = deathTimeoutRemainingSec.roundToInt().coerceAtLeast(0),
             isHealingAtYggdrasil = isHealingAtYggdrasil,
             switchAnimProgress = switchProgress,
@@ -740,6 +1035,7 @@ class HellBattlegroundController {
             isPaused = isPaused,
             aliveSkeletons = aliveSkels,
             aliveFireWorms = aliveFireWorms,
+            aliveMimics = aliveMimics,
             aliveWizards = aliveWizards
         )
     }
@@ -748,8 +1044,11 @@ class HellBattlegroundController {
     fun goldRewardFor(kind: HellEnemyKind, diff: HellDifficulty = difficulty): Int = when (kind) {
         HellEnemyKind.SKELETON -> diff.skeletonGold
         HellEnemyKind.FIRE_WORM -> diff.fireWormGold
+        HellEnemyKind.MIMIC -> diff.mimicGold
         HellEnemyKind.EVIL_WIZARD -> diff.wizardGold
         HellEnemyKind.DEMON_LORD -> diff.bossGold
+        HellEnemyKind.UNDEAD_EXECUTIONER -> diff.lastBossGold
+        HellEnemyKind.REAPER_WRAITH -> 12
     }
 
     private fun spawnEnemyRoster() {
@@ -760,8 +1059,10 @@ class HellBattlegroundController {
         val sec1Right = arenaRightX - 72f
         val sec2Left = thresholdRightX + 48f
         val sec2Right = arcaneHallsRightX - 48f
-        val sec4Left = arenaLeftX + 64f
+        val sec4Left = lastBossRightX + 64f
         val sec4Right = bossSanctumRightX - 64f
+        val sec5Left = arenaLeftX + 64f
+        val sec5Right = lastBossRightX - 64f
 
         val sec2FloatingIslands = currentWorld?.hellBattlePlatforms
             ?.filter { it.sectionIndex == 2 && it.isFloatingIsland }
@@ -769,8 +1070,9 @@ class HellBattlegroundController {
         val sec2Plats = platforms.filter { it.sectionIndex == 2 }
         val mobHp = HellEnemyKind.SKELETON.baseMaxHp * difficulty.mobHpMult
         val fwHp = HellEnemyKind.FIRE_WORM.baseMaxHp * difficulty.mobHpMult
+        val mimicHp = HellEnemyKind.MIMIC.baseMaxHp * difficulty.mobHpMult
 
-        // ── SECTION 1 (Starlit Meadow): 1 Skeleton & 1 Fire Worm dekat perbatasan Bumi + Skeleton sisa tersebar longgar ──
+        // ── SECTION 1 (Starlit Meadow): Skeleton & Fire Worm dekat perbatasan Bumi + Skeleton sisa tersebar ──
         val sec1Skels = (difficulty.skeletonCount + 1) / 2
         val sec2Skels = difficulty.skeletonCount - sec1Skels
         for (i in 0 until sec1Skels) {
@@ -778,7 +1080,7 @@ class HellBattlegroundController {
                 sec1Right - 44f
             } else {
                 val rem = (sec1Skels - 1).coerceAtLeast(1)
-                val spanEnd = (sec1Right - 190f).coerceAtLeast(sec1Left + 24f)
+                val spanEnd = (sec1Right - 210f).coerceAtLeast(sec1Left + 24f)
                 val frac = (i - 0.3f) / (rem + 0.4f)
                 sec1Left + (spanEnd - sec1Left) * frac
             }
@@ -832,7 +1134,34 @@ class HellBattlegroundController {
             )
         }
 
-        // ── SECTION 2 (Floating Canopy): Skeleton lantai + 1–3 Evil Wizard (platform atas, spawn rate dinamis!) ──
+        // ── CHEST MIMIC: menyamar sebagai peti di Sec 1 (`sec1Right - 195f`) dan Sec 2 ──
+        for (i in 0 until difficulty.mimicCount) {
+            val inSec1 = (i == 0)
+            val minZ = if (inSec1) sec1Left else sec2Left
+            val maxZ = if (inSec1) sec1Right else sec2Right
+            val rawMx = if (inSec1) sec1Right - 195f else sec2Left + (sec2Right - sec2Left) * 0.35f
+            val mx = safeGroundSpawnX(rawMx, minZ, maxZ)
+            val my = floorSurfaceYAt(mx)
+            enemies.add(
+                HellEnemyEntity(
+                    slotId = slot++,
+                    kind = HellEnemyKind.MIMIC,
+                    sectionIndex = if (inSec1) 1 else 2,
+                    minZoneX = minZ,
+                    maxZoneX = maxZ,
+                    homeX = mx,
+                    homeY = my,
+                    facingRight = false,
+                    maxHp = mimicHp,
+                    hp = mimicHp,
+                    aiState = HellEnemyAiState.IDLE,
+                    isDisguisedChest = true,
+                    attackCooldownSec = 0.8f
+                )
+            )
+        }
+
+        // ── SECTION 2 (Floating Canopy): Skeleton lantai + 1–3 Evil Wizard 3 (platform atas, spawn rate dinamis!) ──
         for (i in 0 until sec2Skels) {
             val frac = (i + 0.6f) / (sec2Skels + 0.2f)
             val sx = safeGroundSpawnX(sec2Left + (sec2Right - sec2Left) * frac, sec2Left, sec2Right)
@@ -874,7 +1203,6 @@ class HellBattlegroundController {
                 )
                 wy = floorSurfaceYAt(wx)
             }
-            // Wizard pertama selalu aktif; wizard tambahan bergantung pada spawn chance (kalau tidak spawn awal, masuk antrean respawn!)
             val startsSpawned = (i == 0) || (nextUnitFloat() <= difficulty.wizardSpawnChance)
             enemies.add(
                 HellEnemyEntity(
@@ -896,15 +1224,15 @@ class HellBattlegroundController {
             )
         }
 
-        // ── SECTION 3 (Crimson Threshold): BEBAS MOB untuk persiapan sebelum masuk Ruang Boss! ──
+        // ── SECTION 3 (Twilight Bridge): BEBAS MOB untuk persiapan sebelum masuk Ruang Boss! ──
 
-        // ── SECTION 4 (Demon Lord's Sanctum): RUANG KHUSUS 1 BOSS OVERLORD (susah bahkan di EASY!) ──
+        // ── SECTION 4 (Demon Lord's Sanctum): RUANG KHUSUS BOSS DEMON LORD ──
         val bossX = (sec4Left + sec4Right) * 0.46f
         val bossY = floorSurfaceYAt(bossX)
         val bossMaxHp = HellEnemyKind.DEMON_LORD.baseMaxHp * difficulty.bossHpMult
         enemies.add(
             HellEnemyEntity(
-                slotId = slot,
+                slotId = slot++,
                 kind = HellEnemyKind.DEMON_LORD,
                 sectionIndex = 4,
                 minZoneX = sec4Left,
@@ -918,10 +1246,56 @@ class HellBattlegroundController {
                 leapCooldownSec = 3.8f
             )
         )
+
+        // ── SECTION 5 (Reaper's Citadel): LAST BOSS UNDEAD EXECUTIONER + 2 REAPER WRAITH SUMMON SLOTS ──
+        val lastBossX = (sec5Left + sec5Right) * 0.45f
+        val lastBossY = floorSurfaceYAt(lastBossX)
+        val lastBossMaxHp = HellEnemyKind.UNDEAD_EXECUTIONER.baseMaxHp * difficulty.bossHpMult
+        enemies.add(
+            HellEnemyEntity(
+                slotId = slot++,
+                kind = HellEnemyKind.UNDEAD_EXECUTIONER,
+                sectionIndex = 5,
+                minZoneX = sec5Left,
+                maxZoneX = sec5Right,
+                homeX = lastBossX,
+                homeY = lastBossY,
+                maxHp = lastBossMaxHp,
+                hp = lastBossMaxHp,
+                attackCooldownSec = 1.4f,
+                specialCooldownSec = 3.8f,
+                leapCooldownSec = 4.2f
+            )
+        )
+
+        val wraithHp = HellEnemyKind.REAPER_WRAITH.baseMaxHp * difficulty.mobHpMult
+        for (w in 0 until MAX_REAPER_WRAITHS) {
+            enemies.add(
+                HellEnemyEntity(
+                    slotId = slot++,
+                    kind = HellEnemyKind.REAPER_WRAITH,
+                    sectionIndex = 5,
+                    minZoneX = sec5Left,
+                    maxZoneX = sec5Right,
+                    homeX = lastBossX,
+                    homeY = lastBossY - 56f,
+                    maxHp = wraithHp,
+                    hp = 0f,
+                    aiState = HellEnemyAiState.DEAD,
+                    respawnRemainingSec = 99_999f,
+                    animElapsedMs = 5_000L,
+                    isSummonedMinion = true
+                )
+            )
+        }
     }
 
     private data class EnemyTickOut(val gold: Int = 0, val trauma: Float = 0f)
-    private data class PlayerHitResult(val hitCount: Int = 0, val anyCrit: Boolean = false)
+    private data class PlayerHitResult(
+        val hitCount: Int = 0,
+        val anyCrit: Boolean = false,
+        val anyBackstab: Boolean = false
+    )
 
     /** Patroli & animasi ringan saat pemain berada di luar arena tempur (terlihat dari Bumi). */
     private fun stepAmbientPatrol(dt: Float) {
@@ -930,19 +1304,21 @@ class HellBattlegroundController {
             enemy.animElapsedMs += (dt * 1_000f).toLong().coerceAtLeast(1L)
             enemy.hurtFlashSec = (enemy.hurtFlashSec - dt).coerceAtLeast(0f)
             if (enemy.aiState == HellEnemyAiState.DEAD) {
+                if (enemy.isSummonedMinion) continue
                 enemy.respawnRemainingSec -= dt
                 if (enemy.respawnRemainingSec <= 0f) {
                     if (enemy.kind == HellEnemyKind.EVIL_WIZARD && nextUnitFloat() > difficulty.wizardSpawnChance) {
                         enemy.respawnRemainingSec = difficulty.wizardRespawnSec * 0.5f
                     } else {
-                        val hpMult = if (enemy.kind == HellEnemyKind.DEMON_LORD) difficulty.bossHpMult else difficulty.mobHpMult
+                        val hpMult = if (isBossKind(enemy.kind)) difficulty.bossHpMult else difficulty.mobHpMult
                         enemy.maxHp = enemy.kind.baseMaxHp * hpMult
                         enemy.hp = enemy.maxHp
                         enemy.x = enemy.homeX
                         enemy.y = enemy.homeY
                         enemy.vx = 0f
                         enemy.vy = 0f
-                        enemy.aiState = HellEnemyAiState.PATROL
+                        enemy.isDisguisedChest = enemy.kind == HellEnemyKind.MIMIC
+                        enemy.aiState = if (enemy.isDisguisedChest) HellEnemyAiState.IDLE else HellEnemyAiState.PATROL
                         enemy.phaseTwoTriggered = false
                         enemy.bossAwakened = false
                         enemy.isProvoked = false
@@ -952,8 +1328,10 @@ class HellBattlegroundController {
                 continue
             }
             enemy.isProvoked = false
-            if (enemy.kind == HellEnemyKind.DEMON_LORD) {
+            if (isBossKind(enemy.kind)) {
                 enemy.bossAwakened = false
+                enemy.aiState = HellEnemyAiState.IDLE
+            } else if (enemy.kind == HellEnemyKind.MIMIC && enemy.isDisguisedChest) {
                 enemy.aiState = HellEnemyAiState.IDLE
             } else {
                 stepEnemyPatrol(enemy, dt)
@@ -991,8 +1369,10 @@ class HellBattlegroundController {
         enemy.animElapsedMs += (dt * 1_000f).toLong().coerceAtLeast(1L)
         enemy.hurtFlashSec = (enemy.hurtFlashSec - dt).coerceAtLeast(0f)
         enemy.armorShredRemainingSec = (enemy.armorShredRemainingSec - dt).coerceAtLeast(0f)
+        enemy.slowRemainingSec = (enemy.slowRemainingSec - dt).coerceAtLeast(0f)
 
         if (enemy.aiState == HellEnemyAiState.DEAD) {
+            if (enemy.isSummonedMinion) return EnemyTickOut()
             enemy.respawnRemainingSec -= dt
             if (enemy.respawnRemainingSec <= 0f) {
                 if (enemy.kind == HellEnemyKind.EVIL_WIZARD && nextUnitFloat() > difficulty.wizardSpawnChance) {
@@ -1004,15 +1384,31 @@ class HellBattlegroundController {
             return EnemyTickOut()
         }
 
-        // Burn DoT dari Hell Knight
+        // Burn DoT (Hell Knight)
         if (enemy.burnRemainingSec > 0f) {
             enemy.burnRemainingSec = (enemy.burnRemainingSec - dt).coerceAtLeast(0f)
             enemy.burnTickAccumSec += dt
             if (enemy.burnTickAccumSec >= 0.75f) {
                 enemy.burnTickAccumSec = 0f
-                val burnDmg = 18f * (if (enemy.armorShredRemainingSec > 0f) 1.25f else 1f)
+                val burnDmg = 28f * (if (enemy.armorShredRemainingSec > 0f) 1.25f else 1f)
                 enemy.hp -= burnDmg
                 spawnFloatingText("-${burnDmg.roundToInt()} BURN", enemy.x, enemy.y - enemy.kind.heightPx, 0xFFFF9A44L)
+                if (enemy.hp <= 0f) {
+                    return handleEnemyDeath(enemy)
+                }
+            }
+        }
+
+        // Poison DoT (NightBorne Hex)
+        if (enemy.poisonRemainingSec > 0f) {
+            enemy.poisonRemainingSec = (enemy.poisonRemainingSec - dt).coerceAtLeast(0f)
+            enemy.poisonTickAccumSec += dt
+            if (enemy.poisonTickAccumSec >= 0.65f) {
+                enemy.poisonTickAccumSec = 0f
+                val poisonDmg = (26f + enemy.maxHp * 0.015f).coerceAtMost(75f) *
+                    (if (enemy.armorShredRemainingSec > 0f) 1.25f else 1f)
+                enemy.hp -= poisonDmg
+                spawnFloatingText("-${poisonDmg.roundToInt()} HEX", enemy.x, enemy.y - enemy.kind.heightPx + 4f, 0xFF9DF06AL)
                 if (enemy.hp <= 0f) {
                     return handleEnemyDeath(enemy)
                 }
@@ -1035,22 +1431,37 @@ class HellBattlegroundController {
         val dy = playerY - enemy.y
         val dist = hypot(dx, dy)
 
-        // Jarak keterlibatan (engagement range): musuh & Boss tidak langsung menyerang dari ujung ruangan!
+        // Mimic menyamar sebagai peti harta karun hingga pemain mendekat < 96 px atau menyerangnya!
+        if (enemy.kind == HellEnemyKind.MIMIC && enemy.isDisguisedChest) {
+            if (sameSection && dist < MIMIC_WAKE_DIST_PX) {
+                wakeDisguisedMimic(enemy, dx)
+                trauma = 0.14f
+            } else {
+                enemy.aiState = HellEnemyAiState.IDLE
+                applyEnemyGravityAndSupport(enemy, dt)
+                return EnemyTickOut()
+            }
+        }
+
         val engageDist = when (enemy.kind) {
             HellEnemyKind.SKELETON -> SKELETON_ENGAGE_DIST_PX
             HellEnemyKind.FIRE_WORM -> FIRE_WORM_ENGAGE_DIST_PX
+            HellEnemyKind.MIMIC -> MIMIC_WAKE_DIST_PX
             HellEnemyKind.EVIL_WIZARD -> WIZARD_ENGAGE_DIST_PX
             HellEnemyKind.DEMON_LORD -> BOSS_ENGAGE_DIST_PX
+            HellEnemyKind.UNDEAD_EXECUTIONER -> LAST_BOSS_ENGAGE_DIST_PX
+            HellEnemyKind.REAPER_WRAITH -> 520f
         }
         val disengageDist = when (enemy.kind) {
             HellEnemyKind.SKELETON -> 310f
             HellEnemyKind.FIRE_WORM -> FIRE_WORM_DISENGAGE_DIST_PX
+            HellEnemyKind.MIMIC -> 380f
             HellEnemyKind.EVIL_WIZARD -> 400f
-            HellEnemyKind.DEMON_LORD -> 760f
+            HellEnemyKind.DEMON_LORD, HellEnemyKind.UNDEAD_EXECUTIONER -> 760f
+            HellEnemyKind.REAPER_WRAITH -> 760f
         }
 
-        // Demon Lord menunggu tenang sampai pemain mendekat dalam 275 px (atau menyerang lebih dulu)!
-        if (enemy.kind == HellEnemyKind.DEMON_LORD) {
+        if (isBossKind(enemy.kind)) {
             if (!sameSection) {
                 enemy.bossAwakened = false
                 enemy.isProvoked = false
@@ -1060,25 +1471,30 @@ class HellBattlegroundController {
                 enemy.isProvoked = true
                 tickBossRoar = true
                 spawnVfx("hell_boss_roar_wave", enemy.x, enemy.y - 68f, 1.90f, enemy.facingRight, 0.78f, friendly = false)
-                spawnFloatingText("DEMON LORD AWAKENS!", enemy.x, enemy.y - 134f, 0xFFFF7A42L, isCrit = true)
-                trauma = 0.36f
+                val awakenMsg = if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER) {
+                    "THE EXECUTIONER RISES!"
+                } else {
+                    "DEMON LORD AWAKENS!"
+                }
+                val awakenCol = if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER) 0xFF7CE8FFL else 0xFFFF7A42L
+                spawnFloatingText(awakenMsg, enemy.x, enemy.y - 134f, awakenCol, isCrit = true)
+                trauma = 0.38f
             }
         } else {
             if (!sameSection || dist > disengageDist) {
                 enemy.isProvoked = false
-            } else if (dist <= engageDist) {
+            } else if (dist <= engageDist || enemy.isSummonedMinion) {
                 enemy.isProvoked = true
             }
         }
 
-        // Lacak seberapa lama pemain menempel dekat di depan Boss (anti-greed spam!)
-        if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.bossAwakened && dist < 118f) {
+        if (isBossKind(enemy.kind) && enemy.bossAwakened && dist < 118f) {
             enemy.closePressureSec += dt
         } else {
             enemy.closePressureSec = (enemy.closePressureSec - dt * 1.4f).coerceAtLeast(0f)
         }
 
-        // Phase II Enrage Demon Lord (< 55% HP — otak taktis aktif di SEMUA mode termasuk EASY!)
+        // Phase II Enrage Demon Lord (< 55% HP)
         if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.bossAwakened && !enemy.phaseTwoTriggered && enemy.hp <= enemy.maxHp * 0.55f) {
             enemy.phaseTwoTriggered = true
             enemy.comboFollowUpCharges = 1
@@ -1098,14 +1514,57 @@ class HellBattlegroundController {
                     durationSec = 3.8f,
                     friendly = false,
                     vx = tDir * 108f,
-                    damage = 38f * difficulty.enemyDmgMult,
+                    damage = 54f * difficulty.enemyDmgMult,
                     hitRadius = 42f
                 )
             }
             trauma = 0.45f
         }
 
+        // Phase II Enrage Undead Executioner (< 50% HP)
+        if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER && enemy.bossAwakened && !enemy.phaseTwoTriggered && enemy.hp <= enemy.maxHp * 0.50f) {
+            enemy.phaseTwoTriggered = true
+            enemy.comboFollowUpCharges = 1
+            tickBossRoar = true
+            spawnVfx("hell_boss_roar_wave", enemy.x, enemy.y - 68f, 2.0f, enemy.facingRight, 0.80f, friendly = false)
+            spawnVfx("dark_vfx_02_phantom", enemy.x, enemy.y - 72f, 2.35f, enemy.facingRight, 0.96f, friendly = false)
+            spawnFloatingText("PHASE II: REAPER UNLEASHED!", enemy.x, enemy.y - 140f, 0xFF7CE8FFL, isCrit = true)
+            summonReaperWraiths(enemy, maxToSpawn = 2)
+            trauma = 0.46f
+        }
+
         when (enemy.aiState) {
+            HellEnemyAiState.OPENING -> {
+                enemy.stateTimerSec -= dt
+                if (enemy.stateTimerSec <= 0f) {
+                    enemy.aiState = HellEnemyAiState.TRANSFORM
+                    enemy.stateTimerSec = 0.52f
+                    enemy.animElapsedMs = 0L
+                }
+            }
+
+            HellEnemyAiState.TRANSFORM -> {
+                enemy.stateTimerSec -= dt
+                if (enemy.stateTimerSec <= 0f) {
+                    enemy.aiState = HellEnemyAiState.CHASE
+                    enemy.animElapsedMs = 0L
+                    enemy.attackCooldownSec = 0.35f
+                }
+            }
+
+            HellEnemyAiState.SUMMON -> {
+                enemy.stateTimerSec -= dt
+                if (!enemy.hasDealtAttackHit && enemy.stateTimerSec <= 0.25f) {
+                    enemy.hasDealtAttackHit = true
+                    summonReaperWraiths(enemy, maxToSpawn = 2)
+                    trauma = maxOf(trauma, 0.24f)
+                }
+                if (enemy.stateTimerSec <= 0f) {
+                    enemy.aiState = HellEnemyAiState.CHASE
+                    enemy.animElapsedMs = 0L
+                }
+            }
+
             HellEnemyAiState.HURT -> {
                 enemy.stateTimerSec -= dt
                 if (enemy.stateTimerSec <= 0f) enemy.aiState = HellEnemyAiState.CHASE
@@ -1123,7 +1582,7 @@ class HellBattlegroundController {
             HellEnemyAiState.JUMPING -> {
                 enemy.stateTimerSec += dt
                 val u = (enemy.stateTimerSec / enemy.leapDurationSec).coerceIn(0f, 1f)
-                val arcHeight = if (enemy.kind == HellEnemyKind.DEMON_LORD) 118f else 66f
+                val arcHeight = if (isBossKind(enemy.kind)) 118f else 66f
                 enemy.x = enemy.leapStartX + (enemy.leapTargetX - enemy.leapStartX) * u
                 enemy.y = enemy.leapStartY + (enemy.leapTargetY - enemy.leapStartY) * u - sin(u * PI).toFloat() * arcHeight
                 if (u >= 1f) {
@@ -1141,10 +1600,9 @@ class HellBattlegroundController {
                             facingRight = enemy.facingRight,
                             durationSec = 0.68f,
                             friendly = false,
-                            damage = 50f * difficulty.enemyDmgMult,
+                            damage = 74f * difficulty.enemyDmgMult,
                             hitRadius = 102f
                         )
-                        // Phase II Combo Chain: setelah Leap Slam, cepat sambung Cleave Wave kalau pemain dekat!
                         if (enemy.phaseTwoTriggered && hypot(playerX - enemy.x, playerY - enemy.y) < 175f) {
                             enemy.attackCooldownSec = 0.25f
                             enemy.comboFollowUpCharges = 1
@@ -1161,9 +1619,9 @@ class HellBattlegroundController {
                     enemy.y = enemy.leapTargetY
                     spawnVfx("hell_teleport_in", enemy.x, enemy.y - 38f, 1.35f, enemy.facingRight, 0.42f, friendly = false)
                     enemy.aiState = HellEnemyAiState.CHASE
+                    enemy.facingRight = playerX >= enemy.x
                     enemy.animElapsedMs = 0L
-                    // Setelah blink kabur, Evil Wizard langsung siap counter-shot dari posisi aman!
-                    enemy.attackCooldownSec = minOf(enemy.attackCooldownSec, 0.55f)
+                    enemy.attackCooldownSec = if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER) 0.16f else minOf(enemy.attackCooldownSec, 0.55f)
                 }
             }
 
@@ -1171,21 +1629,32 @@ class HellBattlegroundController {
                 enemy.facingRight = dx >= 0f
                 enemy.stateTimerSec -= dt
                 if (enemy.stateTimerSec <= 0f) {
-                    if (enemy.activeSkillIndex == 99) {
-                        enemy.aiState = HellEnemyAiState.JUMPING
-                        enemy.stateTimerSec = 0f
-                        enemy.leapStartX = enemy.x
-                        enemy.leapStartY = enemy.y
-                        enemy.leapDurationSec = if (enemy.kind == HellEnemyKind.DEMON_LORD) 0.66f else 0.50f
-                    } else {
-                        enemy.aiState = HellEnemyAiState.ATTACK
-                        enemy.animElapsedMs = 0L
-                        enemy.hasDealtAttackHit = false
-                        enemy.stateTimerSec = when (enemy.kind) {
-                            HellEnemyKind.SKELETON -> 0.85f
-                            HellEnemyKind.FIRE_WORM -> 0.85f
-                            HellEnemyKind.EVIL_WIZARD -> 0.62f
-                            HellEnemyKind.DEMON_LORD -> 1.00f
+                    when (enemy.activeSkillIndex) {
+                        99 -> {
+                            enemy.aiState = HellEnemyAiState.JUMPING
+                            enemy.stateTimerSec = 0f
+                            enemy.leapStartX = enemy.x
+                            enemy.leapStartY = enemy.y
+                            enemy.leapDurationSec = if (isBossKind(enemy.kind)) 0.66f else 0.50f
+                        }
+                        98 -> {
+                            enemy.aiState = HellEnemyAiState.SUMMON
+                            enemy.animElapsedMs = 0L
+                            enemy.hasDealtAttackHit = false
+                            enemy.stateTimerSec = 0.46f
+                        }
+                        else -> {
+                            enemy.aiState = HellEnemyAiState.ATTACK
+                            enemy.animElapsedMs = 0L
+                            enemy.hasDealtAttackHit = false
+                            enemy.stateTimerSec = when (enemy.kind) {
+                                HellEnemyKind.SKELETON, HellEnemyKind.FIRE_WORM -> 0.85f
+                                HellEnemyKind.MIMIC -> 0.78f
+                                HellEnemyKind.EVIL_WIZARD -> 0.72f
+                                HellEnemyKind.DEMON_LORD -> 1.00f
+                                HellEnemyKind.UNDEAD_EXECUTIONER -> 0.86f
+                                HellEnemyKind.REAPER_WRAITH -> 0.45f
+                            }
                         }
                     }
                 }
@@ -1206,16 +1675,17 @@ class HellBattlegroundController {
             HellEnemyAiState.IDLE,
             HellEnemyAiState.PATROL,
             HellEnemyAiState.CHASE -> {
-                val engaged = if (enemy.kind == HellEnemyKind.DEMON_LORD) {
+                val engaged = if (isBossKind(enemy.kind)) {
                     sameSection && enemy.bossAwakened
                 } else {
                     sameSection && enemy.isProvoked
                 }
                 if (!engaged) {
-                    if (enemy.kind == HellEnemyKind.DEMON_LORD) {
-                        // Boss berdiri gagah mengawasi pintu ruangannya sampai pemain mendekat!
+                    if (isBossKind(enemy.kind)) {
                         enemy.aiState = HellEnemyAiState.IDLE
                         enemy.facingRight = dx >= 0f
+                    } else if (enemy.kind == HellEnemyKind.REAPER_WRAITH) {
+                        enemy.aiState = HellEnemyAiState.IDLE
                     } else {
                         stepEnemyPatrol(enemy, dt)
                     }
@@ -1235,8 +1705,9 @@ class HellBattlegroundController {
             HellEnemyAiState.DEAD -> Unit
         }
 
-        // Gravitasi nyata & cek pijakan platform: musuh yang keluar tepi platform langsung jatuh ke lantai (anti-terbang!).
-        if (enemy.aiState != HellEnemyAiState.JUMPING &&
+        // Gravitasi nyata & cek pijakan platform (kecuali Reaper Wraith melayang & JUMPING/BLINK)
+        if (enemy.kind != HellEnemyKind.REAPER_WRAITH &&
+            enemy.aiState != HellEnemyAiState.JUMPING &&
             enemy.aiState != HellEnemyAiState.BLINK &&
             enemy.aiState != HellEnemyAiState.DEAD
         ) {
@@ -1249,6 +1720,66 @@ class HellBattlegroundController {
         return EnemyTickOut(trauma = trauma)
     }
 
+    private fun wakeDisguisedMimic(enemy: HellEnemyEntity, dx: Float) {
+        enemy.isDisguisedChest = false
+        enemy.isProvoked = true
+        enemy.facingRight = dx >= 0f
+        enemy.aiState = HellEnemyAiState.OPENING
+        enemy.stateTimerSec = 0.46f
+        enemy.animElapsedMs = 0L
+        spawnFloatingText("IT'S A MIMIC!", enemy.x, enemy.y - 64f, 0xFFFF7A42L, isCrit = true)
+    }
+
+    private fun summonReaperWraiths(boss: HellEnemyEntity, maxToSpawn: Int) {
+        var spawned = 0
+        val wraithHp = HellEnemyKind.REAPER_WRAITH.baseMaxHp * difficulty.mobHpMult
+        for (i in enemies.indices) {
+            val w = enemies[i]
+            if (w.kind != HellEnemyKind.REAPER_WRAITH || w.isAlive) continue
+            val sideOffset = if (spawned % 2 == 0) -64f else 64f
+            w.maxHp = wraithHp
+            w.hp = wraithHp
+            w.x = (boss.x + sideOffset).coerceIn(boss.minZoneX, boss.maxZoneX)
+            w.y = boss.y - 54f
+            w.vx = 0f
+            w.vy = 0f
+            w.aiState = HellEnemyAiState.REACT
+            w.stateTimerSec = 0.50f
+            w.animElapsedMs = 0L
+            w.isProvoked = true
+            w.attackCooldownSec = 1.2f
+            spawnVfx("dark_vfx_02_phantom", w.x, w.y - 16f, 1.3f, true, 0.55f, friendly = false)
+            spawned++
+            if (spawned >= maxToSpawn) break
+        }
+        if (spawned > 0) {
+            spawnFloatingText("SUMMON WRAITHS!", boss.x, boss.y - 128f, 0xFF7CE8FFL, isCrit = true)
+        }
+    }
+
+    private fun clampEnemyMoveAgainstPlayer(
+        enemy: HellEnemyEntity,
+        candidateX: Float,
+        playerX: Float,
+        playerY: Float
+    ): Float {
+        if (heroDashTimeSec > 0f || heroPassThroughSec > 0f || enemy.isDisguisedChest || enemy.kind == HellEnemyKind.REAPER_WRAITH) {
+            return candidateX.coerceIn(enemy.minZoneX, enemy.maxZoneX)
+        }
+        val verticalOverlap = playerY > (enemy.y - enemy.kind.heightPx + 8f) && (playerY - 32f) < (enemy.y - 4f)
+        if (!verticalOverlap) return candidateX.coerceIn(enemy.minZoneX, enemy.maxZoneX)
+        val minDist = enemy.kind.halfWidth + 10f
+        if (abs(candidateX - playerX) < minDist) {
+            val clamped = if (enemy.x <= playerX) {
+                minOf(candidateX, playerX - minDist)
+            } else {
+                maxOf(candidateX, playerX + minDist)
+            }
+            return clamped.coerceIn(enemy.minZoneX, enemy.maxZoneX)
+        }
+        return candidateX.coerceIn(enemy.minZoneX, enemy.maxZoneX)
+    }
+
     private fun stepEnemyChaseAndDecisions(
         enemy: HellEnemyEntity,
         dt: Float,
@@ -1259,9 +1790,9 @@ class HellBattlegroundController {
         dy: Float,
         dist: Float
     ) {
+        val slowMult = if (enemy.slowRemainingSec > 0f) 0.55f else 1.0f
         when (enemy.kind) {
             HellEnemyKind.SKELETON -> {
-                // Otak Flanking: Skeleton ganjil & genap mengambil sisi kiri/kanan pemain agar mengepung, tidak menumpuk!
                 val flankOffset = if (enemy.slotId % 2 == 0) -46f else 46f
                 val desiredX = (playerX + flankOffset).coerceIn(enemy.minZoneX, enemy.maxZoneX)
                 if (dy < -36f && enemy.leapCooldownSec <= 0f && abs(dx) < 125f) {
@@ -1279,9 +1810,9 @@ class HellBattlegroundController {
                 val toDesired = desiredX - enemy.x
                 if (abs(toDesired) > 16f) {
                     val dir = if (toDesired >= 0f) 1f else -1f
-                    enemy.x = (enemy.x + dir * enemy.kind.moveSpeed * dt).coerceIn(enemy.minZoneX, enemy.maxZoneX)
+                    val cand = enemy.x + dir * enemy.kind.moveSpeed * slowMult * dt
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY)
                 }
-                // Jika pemain menjauh/melompat di jarak sedang -> gunakan Bone Spike Erupt! Jika dekat -> Axe Chop!
                 val wantsBoneSpike = enemy.specialCooldownSec <= 0f && dist in 72f..150f
                 if (enemy.attackCooldownSec <= 0f && (dist < 76f || wantsBoneSpike)) {
                     enemy.activeSkillIndex = if (wantsBoneSpike) 1 else 0
@@ -1294,20 +1825,22 @@ class HellBattlegroundController {
             }
 
             HellEnemyKind.FIRE_WORM -> {
-                // Mid-range artillery: jaga jarak 110..230 px, mundur bila terlalu dekat (< 75 px), tembak fireball parabola datar
                 val absDx = abs(dx)
                 val plat = findSupportingPlatform(enemy.x, enemy.y)
                 val minX = if (plat != null) maxOf(enemy.minZoneX, plat.leftX + 14f) else enemy.minZoneX
                 val maxX = if (plat != null) minOf(enemy.maxZoneX, plat.rightX - 14f) else enemy.maxZoneX
                 if (absDx < 75f) {
                     val retreatDir = if (dx >= 0f) -1f else 1f
-                    enemy.x = (enemy.x + retreatDir * enemy.kind.moveSpeed * 0.90f * dt).coerceIn(minX, maxX)
+                    val cand = (enemy.x + retreatDir * enemy.kind.moveSpeed * 0.90f * slowMult * dt).coerceIn(minX, maxX)
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY).coerceIn(minX, maxX)
                 } else if (absDx < 110f) {
                     val retreatDir = if (dx >= 0f) -1f else 1f
-                    enemy.x = (enemy.x + retreatDir * enemy.kind.moveSpeed * 0.55f * dt).coerceIn(minX, maxX)
+                    val cand = (enemy.x + retreatDir * enemy.kind.moveSpeed * 0.55f * slowMult * dt).coerceIn(minX, maxX)
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY).coerceIn(minX, maxX)
                 } else if (absDx > 230f) {
                     val dir = if (dx >= 0f) 1f else -1f
-                    enemy.x = (enemy.x + dir * enemy.kind.moveSpeed * dt).coerceIn(minX, maxX)
+                    val cand = (enemy.x + dir * enemy.kind.moveSpeed * slowMult * dt).coerceIn(minX, maxX)
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY).coerceIn(minX, maxX)
                 }
                 if (enemy.attackCooldownSec <= 0f && dist <= 310f) {
                     enemy.activeSkillIndex = 0
@@ -1326,8 +1859,35 @@ class HellBattlegroundController {
                 }
             }
 
+            HellEnemyKind.MIMIC -> {
+                if (dy < -36f && enemy.leapCooldownSec <= 0f && abs(dx) < 140f) {
+                    val plat = findPlatformNearInSection(enemy.sectionIndex, playerX, playerY)
+                    if (plat != null) {
+                        enemy.leapTargetX = playerX.coerceIn(plat.leftX + 16f, plat.rightX - 16f)
+                        enemy.leapTargetY = plat.surfaceY
+                        enemy.leapCooldownSec = 3.8f
+                        enemy.activeSkillIndex = 99
+                        enemy.aiState = HellEnemyAiState.TELEGRAPH
+                        enemy.stateTimerSec = 0.24f
+                        return
+                    }
+                }
+                if (abs(dx) > enemy.kind.halfWidth + 14f) {
+                    val dir = if (dx >= 0f) 1f else -1f
+                    val cand = enemy.x + dir * enemy.kind.moveSpeed * slowMult * dt
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY)
+                }
+                if (enemy.attackCooldownSec <= 0f && dist < 86f) {
+                    enemy.activeSkillIndex = if (enemy.specialCooldownSec <= 0f) 1 else 0
+                    enemy.attackCooldownSec = 1.65f + difficulty.telegraphBonusSec
+                    if (enemy.activeSkillIndex == 1) enemy.specialCooldownSec = 4.2f
+                    enemy.aiState = HellEnemyAiState.TELEGRAPH
+                    enemy.stateTimerSec = 0.30f + difficulty.telegraphBonusSec
+                    spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 20f else -20f), enemy.y - 30f, 1.15f, enemy.facingRight, 0.30f, friendly = false)
+                }
+            }
+
             HellEnemyKind.EVIL_WIZARD -> {
-                // Otak Kiter Taktis: jaga jarak ideal 125..245 px; jika pemain mendekat (< 96 px), Blink/Jump ke platform terjauh!
                 if (dist < 96f && enemy.leapCooldownSec <= 0f) {
                     val targetPlat = findFarthestPlatformInSection(enemy.sectionIndex, playerX)
                     if (targetPlat != null) {
@@ -1346,19 +1906,19 @@ class HellBattlegroundController {
                         return
                     }
                 }
+                val plat = findSupportingPlatform(enemy.x, enemy.y)
+                val minX = if (plat != null) maxOf(enemy.minZoneX, plat.leftX + 14f) else enemy.minZoneX
+                val maxX = if (plat != null) minOf(enemy.maxZoneX, plat.rightX - 14f) else enemy.maxZoneX
                 if (abs(dx) < 120f) {
-                    // Mundur menjaga jarak tembak (tanpa jatuh dari platform!)
                     val retreatDir = if (dx >= 0f) -1f else 1f
-                    val plat = findSupportingPlatform(enemy.x, enemy.y)
-                    val minX = if (plat != null) maxOf(enemy.minZoneX, plat.leftX + 14f) else enemy.minZoneX
-                    val maxX = if (plat != null) minOf(enemy.maxZoneX, plat.rightX - 14f) else enemy.maxZoneX
-                    enemy.x = (enemy.x + retreatDir * enemy.kind.moveSpeed * 0.72f * dt).coerceIn(minX, maxX)
+                    val cand = (enemy.x + retreatDir * enemy.kind.moveSpeed * 0.72f * slowMult * dt).coerceIn(minX, maxX)
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY).coerceIn(minX, maxX)
                 } else if (abs(dx) > 250f) {
                     val dir = if (dx >= 0f) 1f else -1f
-                    enemy.x = (enemy.x + dir * enemy.kind.moveSpeed * dt).coerceIn(enemy.minZoneX, enemy.maxZoneX)
+                    val cand = (enemy.x + dir * enemy.kind.moveSpeed * slowMult * dt).coerceIn(minX, maxX)
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY).coerceIn(minX, maxX)
                 }
                 if (enemy.attackCooldownSec <= 0f && dist < 340f) {
-                    // Jika pemain relatif diam / habis mendarat -> jebak dengan Shadow Spikes; kalau berlari -> Lead-Shot Shadow Bolt!
                     val playerSlow = abs(playerVx) < 30f
                     enemy.activeSkillIndex = if (enemy.specialCooldownSec <= 0f && (playerSlow || nextUnitFloat() < 0.45f)) 1 else 0
                     enemy.attackCooldownSec = 2.25f + difficulty.telegraphBonusSec
@@ -1370,11 +1930,9 @@ class HellBattlegroundController {
             }
 
             HellEnemyKind.DEMON_LORD -> {
-                // ── OTAK TAKTIS DEMON LORD (Beradaptasi dengan posisi, kecepatan, & kebiasaan pemain — menantang bahkan di EASY!) ──
-                val speedMult = if (enemy.phaseTwoTriggered) 1.30f else 1.10f
+                val speedMult = (if (enemy.phaseTwoTriggered) 1.30f else 1.10f) * slowMult
                 val predictedPlayerX = (playerX + playerVx * 0.42f).coerceIn(enemy.minZoneX, enemy.maxZoneX)
 
-                // 1. ANTI-CAMP PLATFORM LEAP: jika pemain di platform atas atau beda ketinggian > 34 px -> kejar dengan lompatan!
                 val heightDiff = abs(playerY - enemy.y)
                 if (heightDiff > 34f && enemy.leapCooldownSec <= 0f && dist < 480f) {
                     val groundAtTarget = floorSurfaceYAt(predictedPlayerX)
@@ -1398,10 +1956,9 @@ class HellBattlegroundController {
                     return
                 }
 
-                // 2. ANTI-GREED PUNISH: jika pemain terlalu lama nempel spam serangan di depan muka Boss (> 1.15s) -> Fire Nova Repel!
                 if (enemy.closePressureSec >= 1.15f && enemy.attackCooldownSec <= 0.35f) {
                     enemy.closePressureSec = 0f
-                    enemy.activeSkillIndex = 3 // Shockwave Repel Nova!
+                    enemy.activeSkillIndex = 3
                     enemy.lastUsedSkillIndex = 3
                     enemy.attackCooldownSec = 1.95f + difficulty.telegraphBonusSec
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
@@ -1410,7 +1967,6 @@ class HellBattlegroundController {
                     return
                 }
 
-                // 3. ANTI-KITE GAP CLOSER: jika pemain kabur terlalu jauh (> 270 px) -> lompat mencegat jalur lari pemain!
                 if (dist > 270f && enemy.leapCooldownSec <= 0f) {
                     enemy.leapTargetX = predictedPlayerX
                     enemy.leapTargetY = floorSurfaceYAt(enemy.leapTargetX)
@@ -1423,13 +1979,12 @@ class HellBattlegroundController {
                     return
                 }
 
-                // Maju mendekat ke jarak duel optimal
                 if (abs(dx) > 74f) {
                     val dir = if (dx >= 0f) 1f else -1f
-                    enemy.x = (enemy.x + dir * enemy.kind.moveSpeed * speedMult * dt).coerceIn(enemy.minZoneX, enemy.maxZoneX)
+                    val cand = enemy.x + dir * enemy.kind.moveSpeed * speedMult * dt
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY)
                 }
 
-                // 4. PEMILIHAN SKILL TAKTIS (anti-repeat beruntun, membaca jarak & Phase II combo!)
                 if (enemy.specialCooldownSec <= 0f && dist in 135f..520f) {
                     val chosen = when {
                         enemy.phaseTwoTriggered && difficulty.enableFireTornado && enemy.lastUsedSkillIndex != 2 && dist > 180f -> 2
@@ -1452,6 +2007,79 @@ class HellBattlegroundController {
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
                     enemy.stateTimerSec = (if (isComboChain) 0.34f else 0.42f) + difficulty.telegraphBonusSec
                     spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 36f else -36f), enemy.y - 74f, 1.55f, enemy.facingRight, 0.42f, friendly = false)
+                }
+            }
+
+            HellEnemyKind.UNDEAD_EXECUTIONER -> {
+                val speedMult = (if (enemy.phaseTwoTriggered) 1.32f else 1.08f) * slowMult
+                val liveWraiths = countAliveReaperWraiths()
+
+                // 1. Spirit Summon jika Reaper Wraith < 2
+                if (liveWraiths < MAX_REAPER_WRAITHS && enemy.specialCooldownSec <= 0f && enemy.lastUsedSkillIndex != 98) {
+                    enemy.activeSkillIndex = 98
+                    enemy.lastUsedSkillIndex = 98
+                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 6.5f else 9.5f
+                    enemy.aiState = HellEnemyAiState.TELEGRAPH
+                    enemy.stateTimerSec = 0.42f + difficulty.telegraphBonusSec
+                    tickBossRoar = true
+                    spawnVfx("dark_vfx_02_phantom", enemy.x, enemy.y - 62f, 1.90f, enemy.facingRight, 0.55f, friendly = false)
+                    return
+                }
+
+                // 2. Blink Backstab ketika pemain kabur jauh (> 200 px) atau terlalu lama nempel (> 1.15s)
+                if ((dist > 200f || enemy.closePressureSec >= 1.15f) && enemy.leapCooldownSec <= 0f) {
+                    enemy.closePressureSec = 0f
+                    val behindPlayerX = (if (playerX >= enemy.x) playerX + 56f else playerX - 56f)
+                        .coerceIn(enemy.minZoneX, enemy.maxZoneX)
+                    enemy.leapTargetX = behindPlayerX
+                    enemy.leapTargetY = floorSurfaceYAt(behindPlayerX)
+                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.8f else 5.2f
+                    spawnVfx("hell_blink_out", enemy.x, enemy.y - 54f, 1.75f, enemy.facingRight, 0.36f, friendly = false)
+                    enemy.aiState = HellEnemyAiState.BLINK
+                    enemy.stateTimerSec = 0.28f
+                    return
+                }
+
+                if (abs(dx) > 68f) {
+                    val dir = if (dx >= 0f) 1f else -1f
+                    val cand = enemy.x + dir * enemy.kind.moveSpeed * speedMult * dt
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, cand, playerX, playerY)
+                }
+
+                // 3. Triple Dark Scythe Wave (`skill`) vs Scythe Cleave (`attack`)
+                if (enemy.specialCooldownSec <= 0f && dist in 115f..480f) {
+                    enemy.activeSkillIndex = 1
+                    enemy.lastUsedSkillIndex = 1
+                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 4.2f else 5.6f
+                    enemy.aiState = HellEnemyAiState.TELEGRAPH
+                    enemy.stateTimerSec = 0.44f + difficulty.telegraphBonusSec
+                    spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 32f else -32f), enemy.y - 68f, 1.55f, enemy.facingRight, 0.44f, friendly = false)
+                } else if (enemy.attackCooldownSec <= 0f && dist < 170f) {
+                    enemy.activeSkillIndex = 0
+                    enemy.lastUsedSkillIndex = 0
+                    enemy.attackCooldownSec = (if (enemy.phaseTwoTriggered) 1.45f else 1.95f) + difficulty.telegraphBonusSec
+                    enemy.aiState = HellEnemyAiState.TELEGRAPH
+                    enemy.stateTimerSec = 0.38f + difficulty.telegraphBonusSec
+                    spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 34f else -34f), enemy.y - 62f, 1.50f, enemy.facingRight, 0.38f, friendly = false)
+                }
+            }
+
+            HellEnemyKind.REAPER_WRAITH -> {
+                // Melayang mengejar dalam 2D langsung ke arah pemain!
+                val targetY = playerY - 18f
+                val tdx = playerX - enemy.x
+                val tdy = targetY - enemy.y
+                val tDist = hypot(tdx, tdy).coerceAtLeast(1f)
+                if (tDist > 26f) {
+                    val spd = enemy.kind.moveSpeed * slowMult
+                    enemy.x = (enemy.x + (tdx / tDist) * spd * dt).coerceIn(enemy.minZoneX, enemy.maxZoneX)
+                    enemy.y += (tdy / tDist) * spd * dt
+                }
+                if (enemy.attackCooldownSec <= 0f && tDist < 44f) {
+                    enemy.activeSkillIndex = 0
+                    enemy.attackCooldownSec = 1.65f + difficulty.telegraphBonusSec
+                    enemy.aiState = HellEnemyAiState.TELEGRAPH
+                    enemy.stateTimerSec = 0.24f
                 }
             }
         }
@@ -1477,11 +2105,11 @@ class HellBattlegroundController {
                         facingRight = enemy.facingRight,
                         durationSec = 0.58f,
                         friendly = false,
-                        damage = 34f * dmgMult,
+                        damage = 64f * dmgMult,
                         hitRadius = 44f
                     )
                 } else {
-                    damageHeroIfInRange(enemy.x + dir * 34f, enemy.y - 24f, 48f, 26f * dmgMult, playerX, playerY)
+                    damageHeroIfInRange(enemy.x + dir * 34f, enemy.y - 24f, 48f, enemy.kind.baseContactDmg * dmgMult, playerX, playerY)
                 }
                 0.08f
             }
@@ -1502,13 +2130,24 @@ class HellBattlegroundController {
                     friendly = false,
                     vx = ((leadX - spawnX) / len) * spd,
                     vy = ((targetY - spawnY) / len) * spd,
-                    damage = 26f * dmgMult,
+                    damage = enemy.kind.baseContactDmg * 0.85f * dmgMult,
                     hitRadius = 26f,
                     spawnsOnExpireStripId = "fire_worm_explosion",
-                    spawnsOnExpireDamage = 28f * dmgMult,
+                    spawnsOnExpireDamage = enemy.kind.baseContactDmg * 0.90f * dmgMult,
                     spawnsOnExpireRadius = 46f
                 )
                 0.10f
+            }
+
+            HellEnemyKind.MIMIC -> {
+                if (enemy.activeSkillIndex == 1) {
+                    val lungeX = (enemy.x + dir * 30f).coerceIn(enemy.minZoneX, enemy.maxZoneX)
+                    enemy.x = clampEnemyMoveAgainstPlayer(enemy, lungeX, playerX, playerY)
+                    damageHeroIfInRange(enemy.x + dir * 30f, enemy.y - 26f, 54f, enemy.kind.baseContactDmg * 1.15f * dmgMult, playerX, playerY)
+                } else {
+                    damageHeroIfInRange(enemy.x + dir * 28f, enemy.y - 26f, 48f, enemy.kind.baseContactDmg * dmgMult, playerX, playerY)
+                }
+                0.12f
             }
 
             HellEnemyKind.EVIL_WIZARD -> {
@@ -1531,28 +2170,36 @@ class HellBattlegroundController {
                         durationSec = 0.44f + difficulty.telegraphBonusSec,
                         friendly = false,
                         spawnsOnExpireStripId = "hell_shadow_spikes",
-                        spawnsOnExpireDamage = 46f * dmgMult,
+                        spawnsOnExpireDamage = enemy.kind.baseContactDmg * 1.05f * dmgMult,
                         spawnsOnExpireRadius = 52f
                     )
                 } else {
-                    // Lead-Shot Dark Bolt membidik posisi prediksi pemain!
-                    val len = hypot(leadX - enemy.x, (playerY - 28f) - (enemy.y - 42f)).coerceAtLeast(1f)
+                    // Wizard 3: Twin wizard3_proj_move -> wizard3_proj_explode!
+                    val spawnX = enemy.x + dir * 26f
+                    val spawnY = enemy.y - 40f
+                    val targetY = playerY - 28f
+                    val len = hypot(leadX - spawnX, targetY - spawnY).coerceAtLeast(1f)
                     val spd = 225f
-                    spawnVfx(
-                        stripId = "dark_vfx_01_bolt",
-                        x = enemy.x + dir * 28f,
-                        y = enemy.y - 42f,
-                        scale = 1.45f,
-                        facingRight = leadX >= enemy.x,
-                        durationSec = 2.2f,
-                        friendly = false,
-                        vx = ((leadX - enemy.x) / len) * spd,
-                        vy = (((playerY - 28f) - (enemy.y - 42f)) / len) * spd,
-                        damage = 38f * dmgMult,
-                        hitRadius = 30f,
-                        spawnsOnExpireStripId = "dark_vfx_01_impact",
-                        spawnsOnExpireDamage = 0f
-                    )
+                    val baseVx = ((leadX - spawnX) / len) * spd
+                    val baseVy = ((targetY - spawnY) / len) * spd
+                    for (vySpread in floatArrayOf(-26f, 18f)) {
+                        spawnVfx(
+                            stripId = "wizard3_proj_move",
+                            x = spawnX,
+                            y = spawnY,
+                            scale = 1.38f,
+                            facingRight = leadX >= enemy.x,
+                            durationSec = 2.1f,
+                            friendly = false,
+                            vx = baseVx,
+                            vy = baseVy + vySpread,
+                            damage = enemy.kind.baseContactDmg * 0.68f * dmgMult,
+                            hitRadius = 26f,
+                            spawnsOnExpireStripId = "wizard3_proj_explode",
+                            spawnsOnExpireDamage = enemy.kind.baseContactDmg * 0.45f * dmgMult,
+                            spawnsOnExpireRadius = 42f
+                        )
+                    }
                 }
                 0.10f
             }
@@ -1561,8 +2208,7 @@ class HellBattlegroundController {
                 tickBossSlam = true
                 when (enemy.activeSkillIndex) {
                     0 -> {
-                        // Inferno Cleave + Predictive Lava Wave!
-                        damageHeroIfInRange(enemy.x + dir * 84f, enemy.y - 44f, 108f, 70f * dmgMult, playerX, playerY)
+                        damageHeroIfInRange(enemy.x + dir * 84f, enemy.y - 44f, 108f, 130f * dmgMult, playerX, playerY)
                         spawnVfx(
                             stripId = "levi_lava_geyser",
                             x = enemy.x + dir * 96f,
@@ -1572,7 +2218,7 @@ class HellBattlegroundController {
                             durationSec = 0.72f,
                             friendly = false,
                             vx = dir * 115f,
-                            damage = 52f * dmgMult,
+                            damage = 92f * dmgMult,
                             hitRadius = 54f
                         )
                         if (enemy.phaseTwoTriggered) {
@@ -1585,14 +2231,13 @@ class HellBattlegroundController {
                                 durationSec = 0.68f,
                                 friendly = false,
                                 vx = -dir * 100f,
-                                damage = 46f * dmgMult,
+                                damage = 84f * dmgMult,
                                 hitRadius = 48f
                             )
                         }
                         0.34f
                     }
                     1 -> {
-                        // Predictive Meteor Trap Box (membentuk jebakan kiri-tengah-kanan mengikuti arah lari pemain!)
                         val count = if (enemy.phaseTwoTriggered) 4 else 3
                         for (m in 0 until count) {
                             val mx = (leadX + (m - (count - 1) * 0.5f) * 92f).coerceIn(enemy.minZoneX, enemy.maxZoneX)
@@ -1606,14 +2251,13 @@ class HellBattlegroundController {
                                 durationSec = 0.54f + difficulty.telegraphBonusSec,
                                 friendly = false,
                                 spawnsOnExpireStripId = "hell_meteor_strike",
-                                spawnsOnExpireDamage = 64f * dmgMult,
+                                spawnsOnExpireDamage = 115f * dmgMult,
                                 spawnsOnExpireRadius = 62f
                             )
                         }
                         0.26f
                     }
                     3 -> {
-                        // Anti-Greed Close-Range Fire Nova Repel!
                         spawnVfx(
                             stripId = "levi_fire_nova",
                             x = enemy.x,
@@ -1622,13 +2266,12 @@ class HellBattlegroundController {
                             facingRight = enemy.facingRight,
                             durationSec = 0.65f,
                             friendly = false,
-                            damage = 58f * dmgMult,
+                            damage = 108f * dmgMult,
                             hitRadius = 114f
                         )
                         0.38f
                     }
                     else -> {
-                        // Hellfire Tornado menyapu lantai Sanctum + memaksa pemain naik ke platform!
                         val tornadoX = enemy.x + dir * 48f
                         spawnVfx(
                             stripId = "hell_fire_tornado",
@@ -1639,12 +2282,52 @@ class HellBattlegroundController {
                             durationSec = 3.5f,
                             friendly = false,
                             vx = dir * 126f,
-                            damage = 46f * dmgMult,
+                            damage = 88f * dmgMult,
                             hitRadius = 46f
                         )
                         0.30f
                     }
                 }
+            }
+
+            HellEnemyKind.UNDEAD_EXECUTIONER -> {
+                tickBossSlam = true
+                if (enemy.activeSkillIndex == 1) {
+                    // Triple Dark Scythe Wave!
+                    val spawnX = enemy.x + dir * 36f
+                    val spawnY = enemy.y - 52f
+                    val aimDir = if (playerX >= enemy.x) 1f else -1f
+                    for (vySpread in floatArrayOf(-44f, 0f, 44f)) {
+                        spawnVfx(
+                            stripId = "hell_shadow_bolt",
+                            x = spawnX,
+                            y = spawnY,
+                            scale = 1.50f,
+                            facingRight = aimDir > 0f,
+                            durationSec = 2.0f,
+                            friendly = false,
+                            vx = aimDir * 240f,
+                            vy = vySpread,
+                            damage = 98f * dmgMult,
+                            hitRadius = 32f,
+                            spawnsOnExpireStripId = "dark_vfx_01_impact",
+                            spawnsOnExpireDamage = 0f
+                        )
+                    }
+                    0.28f
+                } else {
+                    // Heavy Scythe Cleave!
+                    val cleaveX = enemy.x + dir * 74f
+                    val cleaveY = enemy.y - 44f
+                    spawnVfx("hell_x_slash", cleaveX, cleaveY, 1.85f, enemy.facingRight, 0.42f, friendly = false)
+                    damageHeroIfInRange(cleaveX, cleaveY, 102f, enemy.kind.baseContactDmg * dmgMult, playerX, playerY)
+                    0.34f
+                }
+            }
+
+            HellEnemyKind.REAPER_WRAITH -> {
+                damageHeroIfInRange(enemy.x, enemy.y - 12f, 44f, enemy.kind.baseContactDmg * dmgMult, playerX, playerY)
+                0.08f
             }
         }
     }
@@ -1658,10 +2341,15 @@ class HellBattlegroundController {
         applyBurn: Boolean,
         applyArmorShred: Boolean,
         stunSec: Float,
-        knockbackDir: Float
+        knockbackDir: Float,
+        applySlowSec: Float = 0f,
+        applyPoisonSec: Float = 0f,
+        knockbackPx: Float = 18f,
+        backstabAttackerX: Float? = null
     ): PlayerHitResult {
         var hitCount = 0
         var anyCrit = false
+        var anyBackstab = false
         for (i in enemies.indices) {
             val e = enemies[i]
             if (!e.isAlive) continue
@@ -1669,40 +2357,95 @@ class HellBattlegroundController {
             val ey = e.y - e.kind.heightPx * 0.5f
             if (hypot(ex - cx, ey - cy) <= radius + e.kind.halfWidth) {
                 hitCount++
-                val isCrit = forceCrit || (nextUnitFloat() < activeForm.critChance)
-                if (isCrit) anyCrit = true
-                var dmg = baseDmg * (if (isCrit) activeForm.critMultiplier else 1f)
-                if (e.armorShredRemainingSec > 0f) dmg *= 1.25f
-                e.hp -= dmg
-                e.hurtFlashSec = 0.18f
-                e.isProvoked = true
-                if (applyBurn) {
-                    e.burnRemainingSec = 4.0f
-                    e.burnTickAccumSec = 0f
-                }
-                if (applyArmorShred) {
-                    e.armorShredRemainingSec = 4.0f
-                }
-                if (stunSec > 0f) {
-                    e.stunRemainingSec = maxOf(e.stunRemainingSec, if (e.kind == HellEnemyKind.DEMON_LORD) stunSec * 0.45f else stunSec)
-                }
-                if (e.kind != HellEnemyKind.DEMON_LORD) {
-                    e.x = (e.x + knockbackDir * 18f).coerceIn(e.minZoneX, e.maxZoneX)
-                    if (e.aiState != HellEnemyAiState.ATTACK && e.aiState != HellEnemyAiState.JUMPING) {
-                        e.aiState = HellEnemyAiState.HURT
-                        e.stateTimerSec = 0.22f
-                    }
-                }
-                val txt = if (isCrit) "-${dmg.roundToInt()} CRIT!" else "-${dmg.roundToInt()}"
-                val col = when {
-                    isCrit -> activeForm.accentColorArgb
-                    applyBurn -> 0xFFFFAA44L
-                    else -> 0xFFFFF2D0L
-                }
-                spawnFloatingText(txt, e.x, e.y - e.kind.heightPx - 6f, col, isCrit = isCrit)
+                val single = applySingleEnemyHit(
+                    e = e,
+                    baseDmg = baseDmg,
+                    forceCrit = forceCrit,
+                    applyBurn = applyBurn,
+                    applyArmorShred = applyArmorShred,
+                    stunSec = stunSec,
+                    knockbackDir = knockbackDir,
+                    applySlowSec = applySlowSec,
+                    applyPoisonSec = applyPoisonSec,
+                    knockbackPx = knockbackPx,
+                    backstabAttackerX = backstabAttackerX
+                )
+                if (single.crit) anyCrit = true
+                if (single.backstab) anyBackstab = true
             }
         }
-        return PlayerHitResult(hitCount = hitCount, anyCrit = anyCrit)
+        return PlayerHitResult(hitCount = hitCount, anyCrit = anyCrit, anyBackstab = anyBackstab)
+    }
+
+    private data class SingleHitOut(val crit: Boolean, val backstab: Boolean)
+
+    private fun applySingleEnemyHit(
+        e: HellEnemyEntity,
+        baseDmg: Float,
+        forceCrit: Boolean,
+        applyBurn: Boolean,
+        applyArmorShred: Boolean,
+        stunSec: Float,
+        knockbackDir: Float,
+        applySlowSec: Float = 0f,
+        applyPoisonSec: Float = 0f,
+        knockbackPx: Float = 18f,
+        backstabAttackerX: Float? = null
+    ): SingleHitOut {
+        if (e.kind == HellEnemyKind.MIMIC && e.isDisguisedChest) {
+            wakeDisguisedMimic(e, (backstabAttackerX ?: e.x) - e.x)
+        }
+        val isCrit = forceCrit || (nextUnitFloat() < activeForm.critChance)
+        val isBackstab = backstabAttackerX != null &&
+            !e.isDisguisedChest &&
+            ((backstabAttackerX < e.x && e.facingRight) || (backstabAttackerX > e.x && !e.facingRight))
+        var dmg = baseDmg * (if (isCrit) activeForm.critMultiplier else 1f)
+        if (isBackstab) dmg *= 1.45f
+        if (e.armorShredRemainingSec > 0f) dmg *= 1.25f
+
+        e.hp -= dmg
+        e.hurtFlashSec = 0.18f
+        e.isProvoked = true
+        if (applyBurn) {
+            e.burnRemainingSec = 4.0f
+            e.burnTickAccumSec = 0f
+        }
+        if (applyArmorShred) {
+            e.armorShredRemainingSec = 4.5f
+        }
+        if (applySlowSec > 0f) {
+            e.slowRemainingSec = maxOf(e.slowRemainingSec, applySlowSec)
+        }
+        if (applyPoisonSec > 0f) {
+            e.poisonRemainingSec = maxOf(e.poisonRemainingSec, applyPoisonSec)
+            e.poisonTickAccumSec = 0f
+        }
+        if (stunSec > 0f) {
+            e.stunRemainingSec = maxOf(e.stunRemainingSec, if (isBossKind(e.kind)) stunSec * 0.45f else stunSec)
+        }
+        if (!isBossKind(e.kind) && e.aiState != HellEnemyAiState.OPENING && e.aiState != HellEnemyAiState.TRANSFORM) {
+            if (knockbackPx > 0f) {
+                e.x = (e.x + knockbackDir * knockbackPx).coerceIn(e.minZoneX, e.maxZoneX)
+            }
+            if (e.aiState != HellEnemyAiState.ATTACK && e.aiState != HellEnemyAiState.JUMPING) {
+                e.aiState = HellEnemyAiState.HURT
+                e.stateTimerSec = 0.22f
+            }
+        }
+        val txt = when {
+            isCrit && isBackstab -> "-${dmg.roundToInt()} BACKSTAB CRIT!"
+            isBackstab -> "-${dmg.roundToInt()} BACKSTAB!"
+            isCrit -> "-${dmg.roundToInt()} CRIT!"
+            else -> "-${dmg.roundToInt()}"
+        }
+        val col = when {
+            isBackstab -> 0xFFE08AFFL
+            isCrit -> activeForm.accentColorArgb
+            applyBurn -> 0xFFFFAA44L
+            else -> 0xFFFFF2D0L
+        }
+        spawnFloatingText(txt, e.x, e.y - e.kind.heightPx - 6f, col, isCrit = isCrit || isBackstab)
+        return SingleHitOut(crit = isCrit, backstab = isBackstab)
     }
 
     private fun damageHeroIfInRange(
@@ -1717,16 +2460,31 @@ class HellBattlegroundController {
         val py = playerY - 28f
         if (hypot(playerX - cx, py - cy) > radius + 18f) return false
         val mitigated = (rawDmg * (1f - activeForm.damageReduction)).coerceAtLeast(6f)
-        heroHp = (heroHp - mitigated).coerceAtLeast(0f)
-        heroHurtFlashSec = 0.22f
-        heroInvulnSec = 0.42f
-        tickHeroHurt = true
-        if (heroSuperArmorSec <= 0f) {
-            heroAnimClip = "hurt"
-            heroActionLockSec = 0.18f
-            heroAnimElapsedMs = 0L
+        var remaining = mitigated
+        if (heroShieldHp > 0f && heroShieldRemainingSec > 0f) {
+            val absorbed = minOf(heroShieldHp, remaining)
+            heroShieldHp -= absorbed
+            remaining -= absorbed
+            if (heroShieldHp <= 0.5f) {
+                heroShieldHp = 0f
+                heroShieldRemainingSec = 0f
+            }
+            if (absorbed >= 1f) {
+                spawnFloatingText("SHIELD -${absorbed.roundToInt()}", playerX, playerY - 72f, 0xFFFFE072L)
+            }
         }
-        spawnFloatingText("-${mitigated.roundToInt()}", playerX, playerY - 58f, 0xFFFF5260L)
+        if (remaining > 0f) {
+            heroHp = (heroHp - remaining).coerceAtLeast(0f)
+            heroHurtFlashSec = 0.22f
+            tickHeroHurt = true
+            if (heroSuperArmorSec <= 0f) {
+                heroAnimClip = "hurt"
+                heroActionLockSec = 0.18f
+                heroAnimElapsedMs = 0L
+            }
+            spawnFloatingText("-${remaining.roundToInt()}", playerX, playerY - 58f, 0xFFFF5260L)
+        }
+        heroInvulnSec = 0.42f
         return true
     }
 
@@ -1735,47 +2493,71 @@ class HellBattlegroundController {
         enemy.aiState = HellEnemyAiState.DEAD
         enemy.animElapsedMs = 0L
         enemy.burnRemainingSec = 0f
+        enemy.poisonRemainingSec = 0f
+        enemy.slowRemainingSec = 0f
         enemy.armorShredRemainingSec = 0f
         enemy.stunRemainingSec = 0f
         enemy.bossAwakened = false
+        enemy.isDisguisedChest = false
         enemy.respawnRemainingSec = when (enemy.kind) {
             HellEnemyKind.SKELETON -> difficulty.skeletonRespawnSec
             HellEnemyKind.FIRE_WORM -> difficulty.fireWormRespawnSec
+            HellEnemyKind.MIMIC -> difficulty.mimicRespawnSec
             HellEnemyKind.EVIL_WIZARD -> difficulty.wizardRespawnSec
-            HellEnemyKind.DEMON_LORD -> difficulty.bossRespawnSec
+            HellEnemyKind.DEMON_LORD, HellEnemyKind.UNDEAD_EXECUTIONER -> difficulty.bossRespawnSec
+            HellEnemyKind.REAPER_WRAITH -> 99_999f
         }
-        if (enemy.kind == HellEnemyKind.DEMON_LORD) {
+        if (isBossKind(enemy.kind)) {
             tickBossDefeated = true
+            if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER) {
+                despawnSummonedWraiths()
+            }
         }
         val gold = goldRewardFor(enemy.kind, difficulty)
         spawnFloatingText("+$gold GOLD!", enemy.x, enemy.y - enemy.kind.heightPx - 12f, 0xFFFFD64AL, isCrit = true)
         spawnVfx(
-            stripId = if (enemy.kind == HellEnemyKind.DEMON_LORD) "levi_fire_nova" else "hell_shadow_explosion",
+            stripId = if (isBossKind(enemy.kind)) "levi_fire_nova" else "hell_shadow_explosion",
             x = enemy.x,
             y = enemy.y - 28f,
-            scale = if (enemy.kind == HellEnemyKind.DEMON_LORD) 2.15f else 1.15f,
+            scale = if (isBossKind(enemy.kind)) 2.15f else 1.15f,
             facingRight = true,
             durationSec = 0.62f,
             friendly = true
         )
         return EnemyTickOut(
             gold = gold,
-            trauma = if (enemy.kind == HellEnemyKind.DEMON_LORD) 0.50f else 0.14f
+            trauma = if (isBossKind(enemy.kind)) 0.50f else 0.14f
         )
     }
 
+    private fun despawnSummonedWraiths() {
+        for (i in enemies.indices) {
+            val w = enemies[i]
+            if (w.kind == HellEnemyKind.REAPER_WRAITH && w.isAlive) {
+                w.hp = 0f
+                w.aiState = HellEnemyAiState.DEAD
+                w.animElapsedMs = 0L
+                w.respawnRemainingSec = 99_999f
+            }
+        }
+    }
+
     private fun respawnEnemy(enemy: HellEnemyEntity) {
-        val hpMult = if (enemy.kind == HellEnemyKind.DEMON_LORD) difficulty.bossHpMult else difficulty.mobHpMult
+        val hpMult = if (isBossKind(enemy.kind)) difficulty.bossHpMult else difficulty.mobHpMult
         enemy.maxHp = enemy.kind.baseMaxHp * hpMult
         enemy.hp = enemy.maxHp
         enemy.x = enemy.homeX
         enemy.y = enemy.homeY
         enemy.vx = 0f
         enemy.vy = 0f
-        enemy.aiState = HellEnemyAiState.PATROL
+        enemy.isDisguisedChest = enemy.kind == HellEnemyKind.MIMIC
+        enemy.aiState = if (enemy.isDisguisedChest) HellEnemyAiState.IDLE else HellEnemyAiState.PATROL
         enemy.phaseTwoTriggered = false
         enemy.bossAwakened = false
         enemy.isProvoked = false
+        enemy.slowRemainingSec = 0f
+        enemy.poisonRemainingSec = 0f
+        enemy.burnRemainingSec = 0f
         enemy.closePressureSec = 0f
         enemy.comboFollowUpCharges = 0
         enemy.lastUsedSkillIndex = -1
@@ -1784,8 +2566,8 @@ class HellBattlegroundController {
         enemy.specialCooldownSec = 4.5f
         enemy.leapCooldownSec = 4.0f
         spawnVfx("hell_teleport_in", enemy.x, enemy.y - 32f, 1.45f, true, 0.48f, friendly = true)
-        if (enemy.kind == HellEnemyKind.DEMON_LORD) {
-            spawnFloatingText("DEMON LORD RESPAWNED!", enemy.x, enemy.y - 132f, 0xFFFF9244L, isCrit = true)
+        if (isBossKind(enemy.kind)) {
+            spawnFloatingText("${enemy.kind.displayName} RESPAWNED!", enemy.x, enemy.y - 132f, 0xFFFF9244L, isCrit = true)
         }
     }
 
@@ -1800,17 +2582,24 @@ class HellBattlegroundController {
             if (v.stripId == "hell_fire_tornado") {
                 v.y = floorSurfaceYAt(v.x) - 38f
             }
-            if (!v.friendly && v.damage > 0f && !v.hasHit && v.elapsedSec >= v.delayBeforeHitSec) {
+
+            if (v.friendly && v.damage > 0f) {
+                trauma = maxOf(trauma, stepFriendlyVfxHit(v))
+            } else if (!v.friendly && v.damage > 0f && !v.hasHit && v.elapsedSec >= v.delayBeforeHitSec) {
                 if (damageHeroIfInRange(v.x, v.y, v.hitRadius, v.damage, playerX, playerY)) {
                     v.hasHit = true
                     trauma = maxOf(trauma, 0.22f)
-                    if (v.stripId == "fire_worm_fireball" || v.stripId == "dark_vfx_01_bolt") {
+                    if (v.stripId == "fire_worm_fireball" ||
+                        v.stripId == "dark_vfx_01_bolt" ||
+                        v.stripId == "wizard3_proj_move" ||
+                        v.stripId == "hell_shadow_bolt"
+                    ) {
                         val nextStrip = v.spawnsOnExpireStripId
                         val nextDmg = v.spawnsOnExpireDamage
                         val nextRad = v.spawnsOnExpireRadius
                         val nx = v.x
                         val ny = v.y
-                        val nextScale = if (v.stripId == "fire_worm_fireball") 1.45f else 1.50f
+                        val nextScale = if (v.stripId == "fire_worm_fireball" || v.stripId == "wizard3_proj_move") 1.45f else 1.50f
                         val nextFacing = v.facingRight
                         v.active = false
                         if (nextStrip.isNotEmpty()) {
@@ -1830,7 +2619,8 @@ class HellBattlegroundController {
                     }
                 }
             }
-            if (v.elapsedSec >= v.durationSec) {
+
+            if (v.active && v.elapsedSec >= v.durationSec) {
                 val srcStrip = v.stripId
                 val nextStrip = v.spawnsOnExpireStripId
                 val nextDmg = v.spawnsOnExpireDamage
@@ -1838,6 +2628,7 @@ class HellBattlegroundController {
                 val nx = v.x
                 val ny = v.y
                 val nextFacing = v.facingRight
+                val wasFriendly = v.friendly
                 v.active = false
                 if (nextStrip.isNotEmpty()) {
                     if (nextStrip == "hell_meteor_strike") tickBossSlam = true
@@ -1850,7 +2641,7 @@ class HellBattlegroundController {
                         scale = spawnScale,
                         facingRight = nextFacing,
                         durationSec = 0.65f,
-                        friendly = false,
+                        friendly = wasFriendly,
                         damage = nextDmg,
                         hitRadius = nextRad
                     )
@@ -1859,6 +2650,108 @@ class HellBattlegroundController {
             }
         }
         return trauma
+    }
+
+    private fun stepFriendlyVfxHit(v: HellActiveVfx): Float {
+        if (v.elapsedSec < v.delayBeforeHitSec) return 0f
+        // Pulsing AoE zone (e.g. Hell Knight Sanctuary)
+        if (v.hitPulseAccumSec > 0f) {
+            v.delayBeforeHitSec += v.hitPulseAccumSec
+            val res = applyPlayerDamageCircle(
+                cx = v.x,
+                cy = v.y + 30f,
+                radius = v.hitRadius,
+                baseDmg = v.damage,
+                forceCrit = false,
+                applyBurn = v.applyBurn,
+                applyArmorShred = v.applyArmorShred,
+                stunSec = v.stunSec,
+                knockbackDir = if (v.facingRight) 1f else -1f,
+                knockbackPx = 0f
+            )
+            return if (res.hitCount > 0) 0.08f else 0f
+        }
+
+        // Piercing projectile or multi-target wave (e.g. Hell Knight Lance)
+        if (v.isPiercing) {
+            var trauma = 0f
+            val dir = if (v.facingRight) 1f else -1f
+            for (i in enemies.indices) {
+                val e = enemies[i]
+                if (!e.isAlive) continue
+                val bit = 1L shl (e.slotId and 63)
+                if ((v.hitEnemyBitmask and bit) != 0L) continue
+                val ey = e.y - e.kind.heightPx * 0.5f
+                if (hypot(e.x - v.x, ey - v.y) <= v.hitRadius + e.kind.halfWidth) {
+                    v.hitEnemyBitmask = v.hitEnemyBitmask or bit
+                    applySingleEnemyHit(
+                        e = e,
+                        baseDmg = v.damage,
+                        forceCrit = false,
+                        applyBurn = v.applyBurn,
+                        applyArmorShred = v.applyArmorShred,
+                        stunSec = v.stunSec,
+                        knockbackDir = dir,
+                        knockbackPx = 14f
+                    )
+                    spawnVfx("holy_vfx_01_impact", e.x, ey, 1.45f, v.facingRight, 0.36f, friendly = true)
+                    heroSp = (heroSp + 8f).coerceAtMost(activeForm.maxSp)
+                    trauma = maxOf(trauma, 0.14f)
+                }
+            }
+            return trauma
+        }
+
+        // Single-impact friendly projectile or delayed decoy burst (e.g. NightBorne Volley / Shadow Step decoy)
+        if (v.hasHit) return 0f
+        val dir = if (v.facingRight) 1f else -1f
+        if (v.vx == 0f && v.vy == 0f) {
+            // Stationary delayed AoE (Shadow Step decoy)
+            v.hasHit = true
+            val res = applyPlayerDamageCircle(
+                cx = v.x,
+                cy = v.y,
+                radius = v.hitRadius,
+                baseDmg = v.damage,
+                forceCrit = false,
+                applyBurn = v.applyBurn,
+                applyArmorShred = v.applyArmorShred,
+                stunSec = v.stunSec,
+                knockbackDir = dir,
+                knockbackPx = 12f
+            )
+            return if (res.hitCount > 0) 0.12f else 0f
+        }
+
+        for (i in enemies.indices) {
+            val e = enemies[i]
+            if (!e.isAlive) continue
+            val ey = e.y - e.kind.heightPx * 0.5f
+            if (hypot(e.x - v.x, ey - v.y) <= v.hitRadius + e.kind.halfWidth) {
+                v.hasHit = true
+                applySingleEnemyHit(
+                    e = e,
+                    baseDmg = v.damage,
+                    forceCrit = false,
+                    applyBurn = v.applyBurn,
+                    applyArmorShred = v.applyArmorShred,
+                    stunSec = v.stunSec,
+                    knockbackDir = dir,
+                    knockbackPx = 12f
+                )
+                val nextStrip = v.spawnsOnExpireStripId
+                val nx = v.x
+                val ny = v.y
+                val nextFacing = v.facingRight
+                v.active = false
+                if (nextStrip.isNotEmpty()) {
+                    spawnVfx(nextStrip, nx, ny, 1.45f, nextFacing, 0.40f, friendly = true)
+                }
+                heroSp = (heroSp + 6f).coerceAtMost(activeForm.maxSp)
+                return 0.10f
+            }
+        }
+        return 0f
     }
 
     private fun stepFloatingTexts(dt: Float) {
@@ -1894,6 +2787,11 @@ class HellBattlegroundController {
         damage: Float = 0f,
         hitRadius: Float = 36f,
         delayBeforeHitSec: Float = 0f,
+        isPiercing: Boolean = false,
+        hitPulseAccumSec: Float = 0f,
+        applyBurn: Boolean = false,
+        applyArmorShred: Boolean = false,
+        stunSec: Float = 0f,
         spawnsOnExpireStripId: String = "",
         spawnsOnExpireDamage: Float = 0f,
         spawnsOnExpireRadius: Float = 44f
@@ -1914,6 +2812,12 @@ class HellBattlegroundController {
         slot.hitRadius = hitRadius
         slot.delayBeforeHitSec = delayBeforeHitSec
         slot.hasHit = false
+        slot.isPiercing = isPiercing
+        slot.hitEnemyBitmask = 0L
+        slot.hitPulseAccumSec = hitPulseAccumSec
+        slot.applyBurn = applyBurn
+        slot.applyArmorShred = applyArmorShred
+        slot.stunSec = stunSec
         slot.spawnsOnExpireStripId = spawnsOnExpireStripId
         slot.spawnsOnExpireDamage = spawnsOnExpireDamage
         slot.spawnsOnExpireRadius = spawnsOnExpireRadius
@@ -1942,6 +2846,58 @@ class HellBattlegroundController {
         for (i in activeVfx.indices) activeVfx[i].active = false
     }
 
+    private fun findPhantomBlinkTarget(playerX: Float, playerY: Float, facingRight: Boolean): HellEnemyEntity? {
+        var bestForward: HellEnemyEntity? = null
+        var bestForwardDist = Float.MAX_VALUE
+        var bestFallback: HellEnemyEntity? = null
+        var bestFallbackDist = Float.MAX_VALUE
+
+        for (i in enemies.indices) {
+            val e = enemies[i]
+            if (!e.isAlive || e.isDisguisedChest || e.aiState == HellEnemyAiState.BLINK) continue
+            val dx = e.x - playerX
+            val dy = abs(e.y - playerY)
+            val d = hypot(dx, dy)
+            val inFacing = (facingRight && dx >= -12f) || (!facingRight && dx <= 12f)
+            if (inFacing && abs(dx) <= 210f && dy <= 110f && d < bestForwardDist) {
+                bestForwardDist = d
+                bestForward = e
+            }
+            if (d <= 160f && d < bestFallbackDist) {
+                bestFallbackDist = d
+                bestFallback = e
+            }
+        }
+        return bestForward ?: bestFallback
+    }
+
+    private fun findNearestAliveEnemyWithin(playerX: Float, playerY: Float, maxDist: Float): HellEnemyEntity? {
+        var best: HellEnemyEntity? = null
+        var bestDist = maxDist
+        for (i in enemies.indices) {
+            val e = enemies[i]
+            if (!e.isAlive) continue
+            val d = hypot(e.x - playerX, e.y - playerY)
+            if (d <= bestDist) {
+                bestDist = d
+                best = e
+            }
+        }
+        return best
+    }
+
+    private fun countAliveReaperWraiths(): Int {
+        var count = 0
+        for (i in enemies.indices) {
+            val e = enemies[i]
+            if (e.kind == HellEnemyKind.REAPER_WRAITH && e.isAlive) count++
+        }
+        return count
+    }
+
+    private fun isBossKind(kind: HellEnemyKind): Boolean =
+        kind == HellEnemyKind.DEMON_LORD || kind == HellEnemyKind.UNDEAD_EXECUTIONER
+
     private fun findSupportingPlatform(x: Float, y: Float): HellPlatformLedge? {
         for (i in platforms.indices) {
             val p = platforms[i]
@@ -1954,7 +2910,6 @@ class HellBattlegroundController {
 
     private fun applyEnemyGravityAndSupport(enemy: HellEnemyEntity, dt: Float) {
         val groundYHere = floorSurfaceYAt(enemy.x)
-        // Langkah naik 1 ubin agar mob melangkah mulus ke atas bukit berundak tanpa clipping
         if (groundYHere < enemy.y && enemy.y - groundYHere <= 36f && enemy.vy >= 0f) {
             enemy.y = groundYHere
             enemy.vy = 0f
@@ -1973,7 +2928,6 @@ class HellBattlegroundController {
                 return
             }
         }
-        // Tidak ada pijakan di bawah kaki -> jatuh alami dengan gravitasi hingga mendarat di platform bawah atau groundYHere!
         val prevY = enemy.y
         enemy.vy = (enemy.vy + ENEMY_GRAVITY_PX_PER_SEC2 * dt).coerceAtMost(ENEMY_MAX_FALL_SPEED)
         enemy.y += enemy.vy * dt
@@ -2044,11 +2998,14 @@ class HellBattlegroundController {
         const val SKELETON_ENGAGE_DIST_PX = 168f
         const val FIRE_WORM_ENGAGE_DIST_PX = 290f
         const val FIRE_WORM_DISENGAGE_DIST_PX = 420f
+        const val MIMIC_WAKE_DIST_PX = 96f
         const val WIZARD_ENGAGE_DIST_PX = 235f
         const val BOSS_ENGAGE_DIST_PX = 275f
+        const val LAST_BOSS_ENGAGE_DIST_PX = 300f
+        private const val MAX_REAPER_WRAITHS = 2
         private const val ENEMY_GRAVITY_PX_PER_SEC2 = 760f
         private const val ENEMY_MAX_FALL_SPEED = 480f
-        private const val MAX_VFX_SLOTS = 36
-        private const val MAX_FLOATING_TEXTS = 24
+        private const val MAX_VFX_SLOTS = 48
+        private const val MAX_FLOATING_TEXTS = 28
     }
 }

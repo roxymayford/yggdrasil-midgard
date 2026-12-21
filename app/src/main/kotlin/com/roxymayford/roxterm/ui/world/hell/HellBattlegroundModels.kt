@@ -3,11 +3,12 @@ package com.roxymayford.roxterm.ui.world.hell
 import androidx.compose.runtime.Immutable
 
 /**
- * Empat seksi berurutan pada Stringstar Arena (dari gerbang kanan menuju ruang Boss paling kiri):
- * - **SEC 1 — STARLIT MEADOW:** Padang rumput awal dengan Skeleton & Fire Worm longgar.
- * - **SEC 2 — FLOATING CANOPY:** Aula platform tempat Fire Worm & Evil Wizard melompat & blink (spawn rate dinamis).
+ * Lima seksi berurutan pada Stringstar Arena (dari gerbang kanan menuju Reaper's Citadel paling kiri):
+ * - **SEC 1 — STARLIT MEADOW:** Padang rumput awal dengan Skeleton, Fire Worm, & Mimic peti penyergap.
+ * - **SEC 2 — FLOATING CANOPY:** Aula platform tempat Fire Worm, Mimic, & Evil Wizard melompat & blink.
  * - **SEC 3 — TWILIGHT BRIDGE:** Jembatan tenang bebas mob sebelum masuk gerbang ruang Boss.
  * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruangan khusus Boss Overlord dengan 3 platform tempur simetris!
+ * - **SEC 5 — REAPER'S CITADEL:** Benteng Last Boss **Undead Executioner** beserta Reaper Wraith panggilan.
  */
 enum class HellSection(
     val index: Int,
@@ -17,12 +18,13 @@ enum class HellSection(
     SEC_1_OUTSKIRTS(1, "SEC 1 · STARLIT MEADOW", 0xFFFFC8A2L),
     SEC_2_ARCANE_HALLS(2, "SEC 2 · FLOATING CANOPY", 0xFFB8A2FFL),
     SEC_3_THRESHOLD(3, "SEC 3 · TWILIGHT BRIDGE", 0xFFFFD88CL),
-    SEC_4_BOSS_SANCTUM(4, "BOSS SANCTUM · DEMON LORD", 0xFFFF6644L)
+    SEC_4_BOSS_SANCTUM(4, "BOSS SANCTUM · DEMON LORD", 0xFFFF6644L),
+    SEC_5_REAPER_CITADEL(5, "LAST BOSS · REAPER CITADEL", 0xFF7CE8FFL)
 }
 
 /**
  * Dua wujud tempur yang dapat dipilih & ditukar oleh pemain saat memasuki Hell Battleground.
- * Masing-masing memiliki **meta**, statistik, skill, dan ritme bertarung tersendiri.
+ * Masing-masing memiliki **meta**, statistik, combo/backstab, skill, magic spell, dan ritme bertarung tersendiri.
  */
 enum class HellHeroForm(
     val actorId: String,
@@ -41,51 +43,60 @@ enum class HellHeroForm(
     val skillName: String,
     val skillSpCost: Float,
     val skillCooldownSec: Float,
+    val magicName: String,
+    val magicSpCost: Float,
+    val magicCooldownSec: Float,
     val ultSpCost: Float,
     val ultCooldownSec: Float,
     val drawScale: Float
 ) {
-    /** Meta Bruiser / Tanky Burn & Stagger: HP tebal, pengurangan damage, Burn DoT, & Heal saat skill kena. */
+    /** Meta Bruiser / Tanky Paladin: HP tebal, 3-step Holy Slam, Aegis Shield Bash, Lance, & Sanctuary. */
     HELL_KNIGHT(
         actorId = "hell_knight",
         displayName = "HELL KNIGHT",
         metaTag = "HOLY KNIGHT",
         accentColorArgb = 0xFFFF9244L,
-        maxHp = 750f,
-        maxSp = 200f,
+        maxHp = 2400f,
+        maxSp = 240f,
         moveSpeedMult = 1.06f,
-        damageReduction = 0.25f,
+        damageReduction = 0.28f,
         critChance = 0.12f,
         critMultiplier = 1.45f,
-        basicAtkDamage = 64f,
+        basicAtkDamage = 78f,
         basicAtkCooldownSec = 0.42f,
         dashCooldownSec = 3.0f,
-        skillName = "HOLY",
+        skillName = "LANCE",
         skillSpCost = 30f,
-        skillCooldownSec = 5.5f,
+        skillCooldownSec = 5.0f,
+        magicName = "SANCTUARY",
+        magicSpCost = 25f,
+        magicCooldownSec = 9.0f,
         ultSpCost = 80f,
         ultCooldownSec = 18.0f,
         drawScale = 1.48f
     ),
 
-    /** Meta Assassin / High-Speed Burst & Crit: gerak lincah, i-frame blink, Crit tinggi, & Armor Shred. */
+    /** Meta Assassin / Shadow Burst: gerak lincah, Backstab +45%, Phantom Blink, Volley, & Hex. */
     NIGHTBORNE(
         actorId = "nightborne",
         displayName = "NIGHTBORNE",
         metaTag = "SHADOW",
         accentColorArgb = 0xFFB676FFL,
-        maxHp = 500f,
-        maxSp = 200f,
+        maxHp = 1650f,
+        maxSp = 240f,
         moveSpeedMult = 1.28f,
-        damageReduction = 0.0f,
+        damageReduction = 0.05f,
         critChance = 0.35f,
         critMultiplier = 1.80f,
-        basicAtkDamage = 52f,
+        basicAtkDamage = 64f,
         basicAtkCooldownSec = 0.33f,
         dashCooldownSec = 2.0f,
-        skillName = "VOID",
+        skillName = "VOLLEY",
         skillSpCost = 30f,
-        skillCooldownSec = 5.0f,
+        skillCooldownSec = 4.5f,
+        magicName = "HEX",
+        magicSpCost = 25f,
+        magicCooldownSec = 8.0f,
         ultSpCost = 80f,
         ultCooldownSec = 16.0f,
         drawScale = 1.56f
@@ -100,8 +111,8 @@ enum class HellHeroForm(
 
 /**
  * Tingkat kesulitan Hell Battleground:
- * - Mengatur komposisi musuh non-ramai per seksi (`Skeleton` terbanyak, `Wizard 1–3` dengan spawn rate dinamis, `Boss = 1`),
- * - Boss Demon Lord tetap **menantang bahkan di `EASY` mode** (HP tebal, platform leap, meteor rain, & Phase II Fire Tornado!),
+ * - Mengatur komposisi musuh non-ramai per seksi (`Skeleton`, `Fire Worm`, `Mimic`, `Evil Wizard`, & 2 Boss),
+ * - Boss Demon Lord & Last Boss Undead Executioner tetap menantang bahkan di `EASY` mode,
  * - Hadiah Gold ketat dalam rentang **10–400 Gold**.
  */
 enum class HellDifficulty(
@@ -109,6 +120,7 @@ enum class HellDifficulty(
     val accentColorArgb: Long,
     val skeletonCount: Int,
     val fireWormCount: Int,
+    val mimicCount: Int,
     val wizardCount: Int,
     val wizardSpawnChance: Float,
     val bossCount: Int,
@@ -119,10 +131,13 @@ enum class HellDifficulty(
     val enableFireTornado: Boolean,
     val skeletonGold: Int,
     val fireWormGold: Int,
+    val mimicGold: Int,
     val wizardGold: Int,
     val bossGold: Int,
+    val lastBossGold: Int,
     val skeletonRespawnSec: Float,
     val fireWormRespawnSec: Float,
+    val mimicRespawnSec: Float,
     val wizardRespawnSec: Float,
     val bossRespawnSec: Float
 ) {
@@ -131,6 +146,7 @@ enum class HellDifficulty(
         accentColorArgb = 0xFF5CE68AL,
         skeletonCount = 4,
         fireWormCount = 2,
+        mimicCount = 1,
         wizardCount = 1,
         wizardSpawnChance = 0.55f,
         bossCount = 1,
@@ -141,10 +157,13 @@ enum class HellDifficulty(
         enableFireTornado = true,
         skeletonGold = 10,
         fireWormGold = 25,
+        mimicGold = 45,
         wizardGold = 45,
         bossGold = 180,
+        lastBossGold = 300,
         skeletonRespawnSec = 16f,
         fireWormRespawnSec = 20f,
+        mimicRespawnSec = 22f,
         wizardRespawnSec = 24f,
         bossRespawnSec = 30f
     ),
@@ -153,6 +172,7 @@ enum class HellDifficulty(
         accentColorArgb = 0xFFFFCC4DL,
         skeletonCount = 4,
         fireWormCount = 2,
+        mimicCount = 2,
         wizardCount = 2,
         wizardSpawnChance = 0.75f,
         bossCount = 1,
@@ -163,10 +183,13 @@ enum class HellDifficulty(
         enableFireTornado = true,
         skeletonGold = 16,
         fireWormGold = 42,
+        mimicGold = 70,
         wizardGold = 70,
         bossGold = 280,
+        lastBossGold = 350,
         skeletonRespawnSec = 18f,
         fireWormRespawnSec = 24f,
+        mimicRespawnSec = 26f,
         wizardRespawnSec = 32f,
         bossRespawnSec = 45f
     ),
@@ -175,6 +198,7 @@ enum class HellDifficulty(
         accentColorArgb = 0xFFFF5260L,
         skeletonCount = 5,
         fireWormCount = 3,
+        mimicCount = 2,
         wizardCount = 3,
         wizardSpawnChance = 0.95f,
         bossCount = 1,
@@ -185,16 +209,19 @@ enum class HellDifficulty(
         enableFireTornado = true,
         skeletonGold = 25,
         fireWormGold = 65,
+        mimicGold = 95,
         wizardGold = 95,
         bossGold = 400,
+        lastBossGold = 400,
         skeletonRespawnSec = 20f,
         fireWormRespawnSec = 28f,
+        mimicRespawnSec = 30f,
         wizardRespawnSec = 38f,
         bossRespawnSec = 60f
     )
 }
 
-/** Empat tier musuh Stringstar Arena dengan skala piksel proporsional terhadap Hero (`~53 world px`). */
+/** Tujuh jenis entitas musuh Stringstar Arena dengan skala piksel & bobot HP berat. */
 enum class HellEnemyKind(
     val actorId: String,
     val displayName: String,
@@ -208,8 +235,8 @@ enum class HellEnemyKind(
     SKELETON(
         actorId = "skeleton",
         displayName = "Skeleton",
-        baseMaxHp = 185f,
-        baseContactDmg = 28f,
+        baseMaxHp = 680f,
+        baseContactDmg = 62f,
         moveSpeed = 74f,
         halfWidth = 14f,
         heightPx = 44f,
@@ -218,44 +245,77 @@ enum class HellEnemyKind(
     FIRE_WORM(
         actorId = "fire_worm",
         displayName = "Fire Worm",
-        baseMaxHp = 240f,
-        baseContactDmg = 34f,
+        baseMaxHp = 820f,
+        baseContactDmg = 72f,
         moveSpeed = 68f,
         halfWidth = 22f,
         heightPx = 46f,
         drawScale = 1.25f
     ),
+    MIMIC(
+        actorId = "mimic",
+        displayName = "Chest Mimic",
+        baseMaxHp = 950f,
+        baseContactDmg = 82f,
+        moveSpeed = 104f,
+        halfWidth = 24f,
+        heightPx = 56f,
+        drawScale = 1.28f
+    ),
     EVIL_WIZARD(
         actorId = "evil_wizard",
         displayName = "Evil Wizard",
-        baseMaxHp = 340f,
-        baseContactDmg = 42f,
+        baseMaxHp = 1150f,
+        baseContactDmg = 86f,
         moveSpeed = 90f,
-        halfWidth = 18f,
-        heightPx = 62f,
-        drawScale = 0.92f
+        halfWidth = 20f,
+        heightPx = 64f,
+        drawScale = 1.28f
     ),
     DEMON_LORD(
         actorId = "demon_lord",
         displayName = "DEMON LORD",
-        baseMaxHp = 1950f,
-        baseContactDmg = 78f,
+        baseMaxHp = 4800f,
+        baseContactDmg = 135f,
         moveSpeed = 86f,
         halfWidth = 48f,
         heightPx = 128f,
         drawScale = 1.32f
+    ),
+    UNDEAD_EXECUTIONER(
+        actorId = "undead_executioner",
+        displayName = "UNDEAD EXECUTIONER",
+        baseMaxHp = 6200f,
+        baseContactDmg = 155f,
+        moveSpeed = 98f,
+        halfWidth = 44f,
+        heightPx = 118f,
+        drawScale = 1.85f
+    ),
+    REAPER_WRAITH(
+        actorId = "reaper_wraith",
+        displayName = "Reaper Wraith",
+        baseMaxHp = 360f,
+        baseContactDmg = 58f,
+        moveSpeed = 112f,
+        halfWidth = 14f,
+        heightPx = 38f,
+        drawScale = 1.15f
     )
 }
 
-/** Fase AI musuh Hell agar animasi & telegraph terlihat hidup. */
+/** Fase AI musuh Hell agar animasi, ambush Mimic, summon, & telegraph terlihat hidup. */
 enum class HellEnemyAiState {
     IDLE,
     PATROL,
     REACT,
+    OPENING,
+    TRANSFORM,
     CHASE,
     JUMPING,
     TELEGRAPH,
     ATTACK,
+    SUMMON,
     BLINK,
     HURT,
     DEAD
@@ -299,6 +359,11 @@ class HellEnemyEntity(
     var burnTickAccumSec: Float = 0f,
     var armorShredRemainingSec: Float = 0f,
     var stunRemainingSec: Float = 0f,
+    var slowRemainingSec: Float = 0f,
+    var poisonRemainingSec: Float = 0f,
+    var poisonTickAccumSec: Float = 0f,
+    var isDisguisedChest: Boolean = false,
+    var isSummonedMinion: Boolean = false,
     var phaseTwoTriggered: Boolean = false,
     var bossAwakened: Boolean = false,
     var isProvoked: Boolean = false,
@@ -335,6 +400,12 @@ class HellActiveVfx(
     var hitRadius: Float = 36f,
     var delayBeforeHitSec: Float = 0f,
     var hasHit: Boolean = false,
+    var isPiercing: Boolean = false,
+    var hitEnemyBitmask: Long = 0L,
+    var hitPulseAccumSec: Float = 0f,
+    var applyBurn: Boolean = false,
+    var applyArmorShred: Boolean = false,
+    var stunSec: Float = 0f,
     var spawnsOnExpireStripId: String = "",
     var spawnsOnExpireDamage: Float = 0f,
     var spawnsOnExpireRadius: Float = 44f
@@ -361,23 +432,32 @@ data class HellBattleHudSnapshot(
     val difficulty: HellDifficulty = HellDifficulty.NORMAL,
     val currentSection: HellSection = HellSection.SEC_1_OUTSKIRTS,
     val inBossSanctum: Boolean = false,
-    val heroHp: Int = 750,
-    val heroMaxHp: Int = 750,
-    val heroSp: Int = 200,
-    val heroMaxSp: Int = 200,
+    val heroHp: Int = 2400,
+    val heroMaxHp: Int = 2400,
+    val heroSp: Int = 240,
+    val heroMaxSp: Int = 240,
     val dashCdRemainingSec: Float = 0f,
     val dashCdTotalSec: Float = 3.0f,
     val skillCdRemainingSec: Float = 0f,
-    val skillCdTotalSec: Float = 5.5f,
+    val skillCdTotalSec: Float = 5.0f,
+    val magicCdRemainingSec: Float = 0f,
+    val magicCdTotalSec: Float = 9.0f,
     val ultCdRemainingSec: Float = 0f,
     val ultCdTotalSec: Float = 18.0f,
     val morphCdRemainingSec: Float = 0f,
     val morphCdTotalSec: Float = 6.0f,
+    val heroShieldHp: Int = 0,
+    val heroComboStep: Int = 0,
     val bossAlive: Boolean = true,
     val bossName: String = "DEMON LORD",
     val bossPhaseTwo: Boolean = false,
     val bossHpFraction: Float = 1f,
     val bossRespawnRemainingSec: Int = 0,
+    val activeBossName: String = "DEMON LORD",
+    val activeBossAlive: Boolean = true,
+    val activeBossPhaseTwo: Boolean = false,
+    val activeBossHpFraction: Float = 1f,
+    val activeBossRespawnRemainingSec: Int = 0,
     val deathTimeoutRemainingSec: Int = 0,
     val isHealingAtYggdrasil: Boolean = false,
     val switchAnimProgress: Float = 0f,
@@ -385,6 +465,7 @@ data class HellBattleHudSnapshot(
     val isPaused: Boolean = false,
     val aliveSkeletons: Int = 0,
     val aliveFireWorms: Int = 0,
+    val aliveMimics: Int = 0,
     val aliveWizards: Int = 0
 )
 
@@ -412,7 +493,7 @@ data class HellStepEvents(
     val audioCues: HellCombatAudioCues = HellCombatAudioCues()
 )
 
-/** Hasil instan satu tombol aksi tempur (ATK / DASH / SKILL / ULT) untuk kamera & SFX langsung. */
+/** Hasil instan satu tombol aksi tempur (ATK / DASH / SKILL / MAGIC / ULT) untuk kamera & SFX langsung. */
 data class HellActionFeedback(
     val triggered: Boolean = false,
     val cameraTrauma: Float = 0f,

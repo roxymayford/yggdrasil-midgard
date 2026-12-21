@@ -281,6 +281,20 @@
       "frameHeight": 32,
       "frameCount": 6,
       "fps": 15.0
+    },
+    "wizard3_proj_move": {
+      "image": "wizard3_proj_move.png",
+      "frameWidth": 50,
+      "frameHeight": 50,
+      "frameCount": 4,
+      "fps": 14.0
+    },
+    "wizard3_proj_explode": {
+      "image": "wizard3_proj_explode.png",
+      "frameWidth": 50,
+      "frameHeight": 50,
+      "frameCount": 7,
+      "fps": 16.0
     }
   }
 }

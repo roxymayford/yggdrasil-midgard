@@ -147,7 +147,7 @@ class RoxSoundControllerTest {
     @Test
     fun `all SfxId entries have unique resources and valid bounds`() {
         val resIds = SfxId.entries.map { it.resId }.toSet()
-        assertEquals(36, SfxId.entries.size)
+        assertEquals(37, SfxId.entries.size)
         assertEquals(SfxId.entries.size, resIds.size)
         for (sfx in SfxId.entries) {
             assertTrue(sfx.baseVolume in 0.01f..1.0f, "Invalid baseVolume on ${sfx.name}")

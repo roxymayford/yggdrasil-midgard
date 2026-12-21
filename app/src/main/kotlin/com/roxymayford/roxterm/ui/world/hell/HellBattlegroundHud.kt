@@ -56,13 +56,13 @@ import com.roxymayford.roxterm.ui.world.render.LoadedHellActorsBundle
 import kotlin.math.ceil
 
 /**
- * HUD minimalis ARPG untuk **Hell Battleground** (sesuai referensi desain pengguna):
- * - **Kiri Atas:** Avatar kotak membulat (portrait NightBorne / Hell Knight) + nama + badge meta + bar HP & SP flat-gradient.
- * - **Tengah Atas:** Bar HP Boss (atau hitung mundur Respawn Boss) + indikator mode `EASY`/`NORMAL`/`HARD`.
+ * HUD minimalis ARPG untuk **Hell Battleground** 5-seksi:
+ * - **Kiri Atas:** Avatar portrait + nama + badge meta + combo counter + bar HP (dengan overlay Sanctuary Shield) & SP.
+ * - **Tengah Atas:** Bar HP Boss di **SEC 4 (Demon Lord)** maupun **SEC 5 (Undead Executioner)**, atau header seksi & hitungan mob.
  * - **Kanan Atas:** Tombol bulat Pause (`||`) untuk mengganti mode `EASY`/`NORMAL`/`HARD` atau keluar ke Bumi.
  * - **Kiri Bawah:** Grup kapsul tombol `<` dan `>` khusus gerak horizontal.
- * - **Kanan Bawah:** Tombol besar `ATK`, `JUMP` di sebelah kirinya, serta lengkungan `DASH`, `FLAME`/`VOID`, `ULT`,
- *   dan tombol swap wujud (`SHADOW`/`KNIGHT`) — semuanya dilengkapi sapuan cooldown radial & detik mundur!
+ * - **Kanan Bawah:** Tombol besar `ATK`, `JUMP`, serta lengkungan `DASH`, `MAGIC` (`SANCTUARY`/`HEX`), `SKILL` (`LANCE`/`VOLLEY`), `ULT`,
+ *   dan tombol swap wujud (`SHADOW`/`KNIGHT`) dengan sapuan cooldown radial!
  */
 @Composable
 fun HellBattlegroundHudOverlay(
@@ -74,6 +74,7 @@ fun HellBattlegroundHudOverlay(
     onAttackPressed: () -> Unit,
     onDashPressed: () -> Unit,
     onSkillPressed: () -> Unit,
+    onMagicPressed: () -> Unit = {},
     onUltPressed: () -> Unit,
     onSwapFormPressed: () -> Unit,
     onTogglePause: () -> Unit,
@@ -85,6 +86,10 @@ fun HellBattlegroundHudOverlay(
     val accent = Color(form.accentColorArgb)
     val otherForm = form.other()
     val otherAccent = Color(otherForm.accentColorArgb)
+    val inBossArena =
+        hud.currentSection == HellSection.SEC_4_BOSS_SANCTUM ||
+            hud.currentSection == HellSection.SEC_5_REAPER_CITADEL
+    val isReaperCitadel = hud.currentSection == HellSection.SEC_5_REAPER_CITADEL
 
     Box(
         modifier = modifier
@@ -92,7 +97,7 @@ fun HellBattlegroundHudOverlay(
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
-        // ── 1. KIRI ATAS: Portrait Medallion + Nama + Pill Meta + Bar HP & SP ──
+        // ── 1. KIRI ATAS: Portrait Medallion + Nama + Pill Meta + Combo + Bar HP (Shield) & SP ──
         Row(
             modifier = Modifier.align(Alignment.TopStart),
             verticalAlignment = Alignment.Top
@@ -128,16 +133,46 @@ fun HellBattlegroundHudOverlay(
                             color = accent
                         )
                     }
+                    if (hud.heroComboStep > 0) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(Color(0xCC2A1A0E))
+                                .border(1.dp, Color(0xFFFFD65A), RoundedCornerShape(5.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "${hud.heroComboStep}/3",
+                                fontFamily = RoxPixelDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                color = Color(0xFFFFE072)
+                            )
+                        }
+                    }
                 }
                 Spacer(modifier = Modifier.height(5.dp))
+                val hpRatio = (hud.heroHp.toFloat() / hud.heroMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val shieldRatio = if (hud.heroShieldHp > 0) {
+                    (hud.heroShieldHp.toFloat() / hud.heroMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val hpLabel = if (hud.heroShieldHp > 0) {
+                    "HP ${hud.heroHp} +${hud.heroShieldHp} / ${hud.heroMaxHp}"
+                } else {
+                    "HP ${hud.heroHp} / ${hud.heroMaxHp}"
+                }
                 FlatGradientBar(
-                    ratio = (hud.heroHp.toFloat() / hud.heroMaxHp.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    ratio = hpRatio,
                     leftColor = Color(0xFFD82A3E),
                     rightColor = Color(0xFFF65C6E),
                     bgColor = Color(0xFF38101A),
-                    label = "HP ${hud.heroHp} / ${hud.heroMaxHp}",
-                    width = 180.dp,
-                    height = 17.dp
+                    label = hpLabel,
+                    width = 186.dp,
+                    height = 17.dp,
+                    shieldRatio = shieldRatio
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 FlatGradientBar(
@@ -145,18 +180,18 @@ fun HellBattlegroundHudOverlay(
                     leftColor = Color(0xFF3A86E8),
                     rightColor = Color(0xFF6CC2FF),
                     bgColor = Color(0xFF121E36),
-                    label = "SP ${hud.heroSp}",
-                    width = 180.dp,
+                    label = "SP ${hud.heroSp} / ${hud.heroMaxSp}",
+                    width = 186.dp,
                     height = 15.dp
                 )
             }
         }
 
-        // ── 2. TENGAH ATAS: Header Seksi (SEC 1..3) atau Boss HP / Respawn di Ruang Boss (SEC 4) ──
+        // ── 2. TENGAH ATAS: Header Seksi (SEC 1..3) atau Boss HP / Respawn di SEC 4 & SEC 5 ──
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .width(276.dp),
+                .width(284.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -165,17 +200,19 @@ fun HellBattlegroundHudOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val title = when {
-                    hud.inBossSanctum && hud.bossAlive -> {
-                        if (hud.bossPhaseTwo) "${hud.bossName} · PHASE II" else hud.bossName
+                    inBossArena && hud.activeBossAlive -> {
+                        if (hud.activeBossPhaseTwo) "${hud.activeBossName} · PHASE II" else hud.activeBossName
                     }
-                    hud.inBossSanctum && !hud.bossAlive -> {
-                        "BOSS RESPAWN: ${formatMmSs(hud.bossRespawnRemainingSec)}"
+                    inBossArena && !hud.activeBossAlive -> {
+                        "BOSS RESPAWN: ${formatMmSs(hud.activeBossRespawnRemainingSec)}"
                     }
                     else -> hud.currentSection.title
                 }
                 val titleCol = when {
-                    hud.inBossSanctum && hud.bossAlive -> Color(0xFFFFCC74)
-                    hud.inBossSanctum -> Color(0xFF9AE6B4)
+                    inBossArena && hud.activeBossAlive -> {
+                        if (isReaperCitadel) Color(0xFF7CE8FF) else Color(0xFFFFCC74)
+                    }
+                    inBossArena -> Color(0xFF9AE6B4)
                     else -> Color(hud.currentSection.accentColorArgb)
                 }
                 Text(
@@ -199,46 +236,46 @@ fun HellBattlegroundHudOverlay(
                             .clickable(onClick = onTogglePause)
                             .padding(horizontal = 5.dp, vertical = 1.dp)
                     )
-                    if (hud.inBossSanctum && hud.bossAlive) {
+                    if (inBossArena && hud.activeBossAlive) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "${(hud.bossHpFraction * 100f).toInt()}%",
+                            text = "${(hud.activeBossHpFraction * 100f).toInt()}%",
                             fontFamily = RoxPixelDisplayFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = Color(0xFFFFCC74)
+                            color = if (isReaperCitadel) Color(0xFF7CE8FF) else Color(0xFFFFCC74)
                         )
                     }
                 }
             }
             Spacer(modifier = Modifier.height(4.dp))
-            if (hud.inBossSanctum && hud.bossAlive) {
+            if (inBossArena && hud.activeBossAlive) {
                 FlatGradientBar(
-                    ratio = hud.bossHpFraction,
-                    leftColor = Color(0xFFE2362A),
-                    rightColor = Color(0xFFFF8838),
-                    bgColor = Color(0xFF361216),
+                    ratio = hud.activeBossHpFraction,
+                    leftColor = if (isReaperCitadel) Color(0xFF3E68FF) else Color(0xFFE2362A),
+                    rightColor = if (isReaperCitadel) Color(0xFF7CE8FF) else Color(0xFFFF8838),
+                    bgColor = if (isReaperCitadel) Color(0xFF101830) else Color(0xFF361216),
                     label = "",
-                    width = 276.dp,
+                    width = 284.dp,
                     height = 14.dp
                 )
-            } else if (hud.inBossSanctum && !hud.bossAlive) {
+            } else if (inBossArena && !hud.activeBossAlive) {
                 val totalRespawn = hud.difficulty.bossRespawnSec.coerceAtLeast(1f)
-                val progress = 1f - (hud.bossRespawnRemainingSec / totalRespawn).coerceIn(0f, 1f)
+                val progress = 1f - (hud.activeBossRespawnRemainingSec / totalRespawn).coerceIn(0f, 1f)
                 FlatGradientBar(
                     ratio = progress,
                     leftColor = Color(0xFF2FA866),
                     rightColor = Color(0xFF8EF5AE),
                     bgColor = Color(0xFF14241C),
-                    label = "MENUNGGU DEMON LORD...",
-                    width = 276.dp,
+                    label = "MENUNGGU ${hud.activeBossName}...",
+                    width = 284.dp,
                     height = 15.dp
                 )
             } else {
                 val hint = if (hud.currentSection == HellSection.SEC_3_THRESHOLD) {
-                    "← MASUK KE KIRI: RUANG BOSS DEMON LORD!"
+                    "← MASUK KE KIRI: DEMON LORD & REAPER CITADEL!"
                 } else {
-                    "← KE KIRI KE RUANG BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · WIZ ${hud.aliveWizards}"
+                    "← KE KIRI KE BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · MIMIC ${hud.aliveMimics} · WIZ ${hud.aliveWizards}"
                 }
                 Box(
                     modifier = Modifier
@@ -293,11 +330,11 @@ fun HellBattlegroundHudOverlay(
             )
         }
 
-        // ── 5. KANAN BAWAH: Lengkungan Ergonomis (ATK + JUMP + DASH + SKILL + ULT + MORPH) ──
+        // ── 5. KANAN BAWAH: Lengkungan Ergonomis (ATK + JUMP + MAGIC + DASH + SKILL + ULT + MORPH) ──
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .size(width = 250.dp, height = 236.dp)
+                .size(width = 272.dp, height = 240.dp)
         ) {
             // Tombol besar ATK (pojok kanan bawah)
             CircleActionButton(
@@ -313,7 +350,7 @@ fun HellBattlegroundHudOverlay(
                 onTap = onAttackPressed
             )
 
-            // Tombol JUMP tepat di sebelah kiri ATK (mendukung tahan tombol agar lompatan penuh & tidak terpotong jumpCut!)
+            // Tombol JUMP tepat di sebelah kiri ATK
             HoldCircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -324,6 +361,26 @@ fun HellBattlegroundHudOverlay(
                 iconKind = HellBtnIcon.UP,
                 label = "JUMP",
                 onHeldChanged = onJumpHeldChanged
+            )
+
+            // MAGIC (SANCTUARY / HEX) — 25 SP + radial cooldown!
+            val magicRing = if (form == HellHeroForm.HELL_KNIGHT) Color(0xFFFFE066) else Color(0xFFA0FF72)
+            val magicFill = if (form == HellHeroForm.HELL_KNIGHT) Color(0xEB22180C) else Color(0xEB142014)
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-166).dp, y = (-68).dp),
+                size = 54.dp,
+                ringColor = magicRing,
+                fillColor = magicFill,
+                iconKind = HellBtnIcon.MAGIC,
+                label = form.magicName,
+                badge = "${form.magicSpCost.toInt()}",
+                badgeBg = Color(0xF0143056),
+                badgeBorder = magicRing,
+                cdRemainingSec = hud.magicCdRemainingSec,
+                cdTotalSec = hud.magicCdTotalSec,
+                onTap = onMagicPressed
             )
 
             // DASH (biru cyan) — dengan radial cooldown!
@@ -341,7 +398,7 @@ fun HellBattlegroundHudOverlay(
                 onTap = onDashPressed
             )
 
-            // SKILL UTAMA (FLAME / VOID) — badge 30 SP + radial cooldown!
+            // SKILL UTAMA (LANCE / VOLLEY) — badge 30 SP + radial cooldown!
             CircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -573,7 +630,7 @@ private fun HellPauseOverlay(
     ) {
         Column(
             modifier = Modifier
-                .width(360.dp)
+                .width(376.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Color(0xF5180E26))
                 .border(2.dp, Color(0xFFFF9244), RoundedCornerShape(14.dp))
@@ -621,13 +678,13 @@ private fun HellPauseOverlay(
                             color = col
                         )
                         Text(
-                            text = "${diff.skeletonCount}S·${diff.fireWormCount}F·${diff.wizardCount}W·1B",
+                            text = "${diff.skeletonCount}S·${diff.fireWormCount}F·${diff.mimicCount}M·${diff.wizardCount}W·2B",
                             fontFamily = RoxPixelDisplayFamily,
-                            fontSize = 9.sp,
+                            fontSize = 8.sp,
                             color = Color(0xFFE8E0F4)
                         )
                         Text(
-                            text = "${diff.skeletonGold}-${diff.bossGold}G",
+                            text = "${diff.skeletonGold}-${diff.lastBossGold}G",
                             fontFamily = RoxPixelDisplayFamily,
                             fontSize = 9.sp,
                             color = Color(0xFFFFDE6B)
@@ -637,9 +694,9 @@ private fun HellPauseOverlay(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "KNIGHT: HP 750 · Burn + Heal 6%  |  SHADOW: Speed +28% · Crit 35% + Blink",
+                text = "KNIGHT: HP 2400 · Lance + Sanctuary  |  SHADOW: HP 1650 · Blink + Volley + Hex",
                 fontFamily = RoxPixelDisplayFamily,
-                fontSize = 10.sp,
+                fontSize = 9.sp,
                 color = Color(0xFFC8BCE0)
             )
             Spacer(modifier = Modifier.height(14.dp))
@@ -735,14 +792,16 @@ private fun FlatGradientBar(
     bgColor: Color,
     label: String,
     width: Dp,
-    height: Dp
+    height: Dp,
+    shieldRatio: Float = 0f
 ) {
+    val borderColor = if (shieldRatio > 0.005f) Color(0xFFFFE066) else Color(0xFF08050E)
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
             .background(bgColor)
-            .border(1.5.dp, Color(0xFF08050E)),
+            .border(1.5.dp, borderColor),
         contentAlignment = Alignment.CenterStart
     ) {
         if (ratio > 0.005f) {
@@ -753,13 +812,26 @@ private fun FlatGradientBar(
                     .background(Brush.horizontalGradient(listOf(leftColor, rightColor)))
             )
         }
+        if (shieldRatio > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(shieldRatio.coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(Color(0x99FFE066), Color(0xCCFFF2A6))
+                        )
+                    )
+            )
+        }
         if (label.isNotEmpty()) {
             Text(
                 text = label,
                 fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = if (height >= 16.dp) 11.sp else 10.sp,
+                fontSize = if (height >= 16.dp) 10.sp else 9.sp,
                 color = Color.White,
+                maxLines = 1,
                 modifier = Modifier.padding(start = 6.dp)
             )
         }
@@ -767,7 +839,7 @@ private fun FlatGradientBar(
 }
 
 private enum class HellBtnIcon {
-    PAUSE, LEFT, RIGHT, UP, SWORD, DASH, FLAME, VOID, ULT, SWAP
+    PAUSE, LEFT, RIGHT, UP, SWORD, DASH, FLAME, VOID, MAGIC, ULT, SWAP
 }
 
 @Composable
@@ -924,12 +996,18 @@ private fun CircleActionButton(
                 )
             }
             if (label.isNotEmpty()) {
+                val labelSize = when {
+                    size >= 76.dp -> 11.sp
+                    label.length >= 8 -> 7.5.sp
+                    else -> 9.sp
+                }
                 Text(
                     text = label,
                     fontFamily = RoxPixelDisplayFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = if (size >= 76.dp) 11.sp else 9.sp,
+                    fontSize = labelSize,
                     color = Color(0xFFF6F2FF),
+                    maxLines = 1,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = if (size >= 76.dp) 9.dp else 5.dp)
@@ -1045,6 +1123,17 @@ private fun DrawScope.drawMinimalIcon(
         HellBtnIcon.VOID -> {
             drawCircle(color, radius = scale * 0.68f, center = c, style = stroke)
             drawCircle(color, radius = scale * 0.25f, center = c)
+        }
+        HellBtnIcon.MAGIC -> {
+            val p = Path().apply {
+                moveTo(c.x, c.y - scale * 0.82f)
+                lineTo(c.x + scale * 0.62f, c.y)
+                lineTo(c.x, c.y + scale * 0.82f)
+                lineTo(c.x - scale * 0.62f, c.y)
+                close()
+            }
+            drawPath(p, color, style = stroke)
+            drawCircle(color, radius = scale * 0.24f, center = c)
         }
         HellBtnIcon.ULT -> {
             val p = Path().apply {

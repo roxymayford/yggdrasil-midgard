@@ -1163,12 +1163,407 @@ def build_creative_tiles_qa() -> tuple[int, int]:
     return canvas.size
 
 
+NEW_BOSS_MOBS_QA_PATH = REPO_ROOT / "art" / "tmp" / "new_boss_and_mobs_qa.png"
+
+UNDEAD_DIR = EXTRACTED / "Undead executioner" / "Undead executioner puppet" / "png"
+MIMIC_DIR = EXTRACTED / "Monsters Creatures Fantasy 2" / "Monsters Creatures Fantasy 2" / "Mimic"
+WIZARD3_DIR = EXTRACTED / "Evil Wizard 3" / "Evil Wizard 3" / "Sprites"
+OBELISK_PATH = EXTRACTED / "FlyingObelisk_Simple" / "FlyingObelisk_no_lightnings_no_letter.png"
+
+
+def _scan_non_empty_grid(path: pathlib.Path, cw: int, ch: int) -> list[Image.Image]:
+    """Slice a grid in row-major order and return ONLY non-empty cells."""
+    im = Image.open(path).convert("RGBA")
+    assert im.width % cw == 0 and im.height % ch == 0, (
+        f"{path}: size {im.size} not divisible by {cw}x{ch}"
+    )
+    cols = im.width // cw
+    rows = im.height // ch
+    frames: list[Image.Image] = []
+    for r in range(rows):
+        for c in range(cols):
+            cell = im.crop((c * cw, r * ch, (c + 1) * cw, (r + 1) * ch))
+            if cell.getbbox() is not None:
+                frames.append(cell)
+    return frames
+
+
+def _pack_actor_rows(
+    actor_id: str,
+    out_filename: str,
+    fw: int,
+    fh: int,
+    max_cols: int,
+    clips: list[tuple[str, list[Image.Image], float, bool]],
+    foot_y_clip: str = "idle",
+) -> dict[str, Any]:
+    """Pack uniform-cell actor animation rows into a sprite sheet and register in hell_actors.json."""
+    OUT_ACTORS.mkdir(parents=True, exist_ok=True)
+    sheet = Image.new("RGBA", (max_cols * fw, len(clips) * fh), C_TRANS)
+    anims_meta: dict[str, dict[str, Any]] = {}
+    foot_bottoms: list[int] = []
+
+    for row_idx, (clip_name, frames, fps, loop) in enumerate(clips):
+        assert 1 <= len(frames) <= max_cols, (
+            f"{actor_id}.{clip_name}: {len(frames)} frames out of 1..{max_cols}"
+        )
+        for col_idx, frame in enumerate(frames):
+            assert frame.size == (fw, fh), (
+                f"{actor_id}.{clip_name}[{col_idx}]: expected {(fw, fh)}, got {frame.size}"
+            )
+            bb = frame.getbbox()
+            if clip_name == foot_y_clip and bb is not None:
+                foot_bottoms.append(bb[3])
+            sheet.paste(frame, (col_idx * fw, row_idx * fh))
+        anims_meta[clip_name] = {
+            "row": row_idx,
+            "frameCount": len(frames),
+            "fps": fps,
+            "loop": loop,
+        }
+
+    assert foot_bottoms, f"{actor_id}: no non-empty frames in {foot_y_clip}"
+    foot_y = max(foot_bottoms)
+    sheet.save(OUT_ACTORS / out_filename, format="PNG", optimize=True)
+
+    actors_json_path = OUT_ACTORS / "hell_actors.json"
+    actors_manifest = json.loads(actors_json_path.read_text(encoding="utf-8"))
+    entry = {
+        "image": out_filename,
+        "frameWidth": fw,
+        "frameHeight": fh,
+        "footY": foot_y,
+        "animations": anims_meta,
+    }
+    actors_manifest["actors"][actor_id] = entry
+    actors_json_path.write_text(json.dumps(actors_manifest, indent=2) + "\n", encoding="utf-8")
+    return {"size": sheet.size, "footY": foot_y, "meta": entry}
+
+
+def build_undead_executioner_and_wraith() -> dict[str, Any]:
+    """Unpack Undead Executioner (1800x600, 100x100) and Reaper Wraith (300x150, 50x50)."""
+    ue_specs = [
+        ("idle", "idle.png", 4, 8.0, True),
+        ("idle2", "idle2.png", 8, 10.0, True),
+        ("attack", "attacking.png", 13, 14.0, False),
+        ("skill", "skill1.png", 12, 14.0, False),
+        ("summon", "summon.png", 5, 11.0, False),
+        ("death", "death.png", 18, 12.0, False),
+    ]
+    ue_clips: list[tuple[str, list[Image.Image], float, bool]] = []
+    for clip_name, fname, expected_count, fps, loop in ue_specs:
+        frames = _scan_non_empty_grid(UNDEAD_DIR / fname, 100, 100)
+        assert len(frames) == expected_count, (
+            f"undead_executioner.{clip_name} ({fname}): expected {expected_count}, got {len(frames)}"
+        )
+        ue_clips.append((clip_name, frames, fps, loop))
+    ue_info = _pack_actor_rows(
+        "undead_executioner",
+        "undead_executioner.png",
+        fw=100,
+        fh=100,
+        max_cols=18,
+        clips=ue_clips,
+        foot_y_clip="idle",
+    )
+
+    rw_specs = [
+        ("appear", "summonAppear.png", 6, 12.0, False),
+        ("idle", "summonIdle.png", 4, 10.0, True),
+        ("death", "summonDeath.png", 5, 12.0, False),
+    ]
+    rw_clips: list[tuple[str, list[Image.Image], float, bool]] = []
+    for clip_name, fname, expected_count, fps, loop in rw_specs:
+        frames = _scan_non_empty_grid(UNDEAD_DIR / fname, 50, 50)
+        assert len(frames) == expected_count, (
+            f"reaper_wraith.{clip_name} ({fname}): expected {expected_count}, got {len(frames)}"
+        )
+        rw_clips.append((clip_name, frames, fps, loop))
+    rw_info = _pack_actor_rows(
+        "reaper_wraith",
+        "reaper_wraith.png",
+        fw=50,
+        fh=50,
+        max_cols=6,
+        clips=rw_clips,
+        foot_y_clip="idle",
+    )
+    return {"undead_executioner": ue_info, "reaper_wraith": rw_info}
+
+
+def build_mimic_actor() -> dict[str, Any]:
+    """Pack Mimic (2044x1314, 14 cols x 9 rows of 146x146) and register in hell_actors.json."""
+    mimic_specs = [
+        ("idle_closed", "Idle_closed.png", 1, 4.0, True),
+        ("opening", "opening.png", 6, 12.0, False),
+        ("transform", "transform.png", 7, 13.0, False),
+        ("idle", "idle_transformed.png", 9, 10.0, True),
+        ("walk", "walk.png", 6, 11.0, True),
+        ("attack1", "attack_1.png", 14, 15.0, False),
+        ("attack2", "attack_2.png", 13, 15.0, False),
+        ("hurt", "hurt.png", 3, 12.0, False),
+        ("death", "death.png", 6, 11.0, False),
+    ]
+    clips: list[tuple[str, list[Image.Image], float, bool]] = []
+    for clip_name, fname, expected_count, fps, loop in mimic_specs:
+        frames = _scan_non_empty_grid(MIMIC_DIR / fname, 146, 146)
+        assert len(frames) == expected_count, (
+            f"mimic.{clip_name} ({fname}): expected {expected_count}, got {len(frames)}"
+        )
+        clips.append((clip_name, frames, fps, loop))
+    return _pack_actor_rows(
+        "mimic",
+        "mimic.png",
+        fw=146,
+        fh=146,
+        max_cols=14,
+        clips=clips,
+        foot_y_clip="idle",
+    )
+
+
+def build_evil_wizard_3_actor() -> dict[str, Any]:
+    """Upgrade evil_wizard in-place using Evil Wizard 3 (2520x1120, 18 cols x 8 rows of 140x140)."""
+    ew_specs = [
+        ("idle", "Idle.png", 10, 10.0, True),
+        ("run", "Run.png", 8, 12.0, True),
+        ("jump", "Jump.png", 3, 10.0, False),
+        ("fall", "Fall.png", 3, 10.0, True),
+        ("attack1", "Attack.png", 13, 15.0, False),
+        ("attack2", "Attack.png", 13, 15.0, False),
+        ("hurt", "Get hit.png", 3, 12.0, False),
+        ("death", "Death.png", 18, 13.0, False),
+    ]
+    clips: list[tuple[str, list[Image.Image], float, bool]] = []
+    for clip_name, fname, expected_count, fps, loop in ew_specs:
+        frames = _scan_non_empty_grid(WIZARD3_DIR / fname, 140, 140)
+        assert len(frames) == expected_count, (
+            f"evil_wizard.{clip_name} ({fname}): expected {expected_count}, got {len(frames)}"
+        )
+        clips.append((clip_name, frames, fps, loop))
+    return _pack_actor_rows(
+        "evil_wizard",
+        "evil_wizard.png",
+        fw=140,
+        fh=140,
+        max_cols=18,
+        clips=clips,
+        foot_y_clip="idle",
+    )
+
+
+def build_wizard3_pvfx() -> dict[str, Any]:
+    """Pack Evil Wizard 3 projectile strips (move & explode) and register in pvfx_pack.json."""
+    OUT_PVFX.mkdir(parents=True, exist_ok=True)
+    pvfx_json_path = OUT_PVFX / "pvfx_pack.json"
+    manifest = json.loads(pvfx_json_path.read_text(encoding="utf-8"))
+    effects: dict[str, Any] = manifest["effects"]
+
+    proj_dir = WIZARD3_DIR / "Projectile"
+    move_frames = _scan_non_empty_grid(proj_dir / "Moving.png", 50, 50)
+    explode_frames = _scan_non_empty_grid(proj_dir / "Explode.png", 50, 50)
+    assert len(move_frames) == 4, f"Moving.png expected 4 frames, got {len(move_frames)}"
+    assert len(explode_frames) == 7, f"Explode.png expected 7 frames, got {len(explode_frames)}"
+
+    new_effects = {
+        "wizard3_proj_move": _save_strip("wizard3_proj_move", move_frames, 50, 50, 14.0),
+        "wizard3_proj_explode": _save_strip("wizard3_proj_explode", explode_frames, 50, 50, 16.0),
+    }
+    effects.update(new_effects)
+    manifest["effects"] = effects
+    pvfx_json_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return {"totalEffects": len(effects), "newEffects": new_effects}
+
+
+def build_flying_obelisk_prop() -> dict[str, Any]:
+    """Copy Flying Obelisk strip (2600x400, 13 frames of 200x400) & register in stringstar_props.json."""
+    OUT_PROPS.mkdir(parents=True, exist_ok=True)
+    src = Image.open(OBELISK_PATH).convert("RGBA")
+    assert src.size == (2600, 400), f"Flying Obelisk expected 2600x400, got {src.size}"
+    out_path = OUT_PROPS / "flying_obelisk.png"
+    src.save(out_path, format="PNG", optimize=True)
+
+    props_json_path = OUT_PROPS / "stringstar_props.json"
+    manifest = json.loads(props_json_path.read_text(encoding="utf-8"))
+    entry = {
+        "image": "flying_obelisk.png",
+        "width": 200,
+        "height": 400,
+        "anchorX": 100,
+        "anchorY": 386,
+    }
+    manifest["props"]["flying_obelisk"] = entry
+    props_json_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    return {"totalProps": len(manifest["props"]), "flying_obelisk": entry}
+
+
+def build_new_boss_and_mobs_qa() -> tuple[int, int]:
+    """Render art/tmp/new_boss_and_mobs_qa.png over checkerboard with footY/anchor guides."""
+    W, H = 1280, 1000
+    canvas = Image.new("RGBA", (W, H), (16, 18, 28, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    def draw_checker(x0: int, y0: int, w: int, h: int, cell: int = 8) -> None:
+        for cy in range(0, h, cell):
+            for cx in range(0, w, cell):
+                c = (52, 56, 72, 255) if ((cx // cell + cy // cell) % 2 == 0) else (38, 42, 56, 255)
+                draw.rectangle(
+                    [x0 + cx, y0 + cy, min(x0 + w - 1, x0 + cx + cell - 1), min(y0 + h - 1, y0 + cy + cell - 1)],
+                    fill=c,
+                )
+
+    def panel(x: int, y: int, w: int, h: int, title: str) -> None:
+        draw.rectangle([x, y, x + w - 1, y + h - 1], fill=(22, 26, 40, 255), outline=(78, 108, 148, 255), width=1)
+        draw.text((x + 8, y + 5), title, fill=(240, 215, 145, 255))
+
+    actors_manifest = json.loads((OUT_ACTORS / "hell_actors.json").read_text(encoding="utf-8"))["actors"]
+    pvfx_manifest = json.loads((OUT_PVFX / "pvfx_pack.json").read_text(encoding="utf-8"))["effects"]
+    props_manifest = json.loads((OUT_PROPS / "stringstar_props.json").read_text(encoding="utf-8"))["props"]
+
+    # 1. Undead Executioner (100x100)
+    ue_meta = actors_manifest["undead_executioner"]
+    ue_img = Image.open(OUT_ACTORS / ue_meta["image"]).convert("RGBA")
+    panel(10, 10, 620, 285, f"1. UNDEAD EXECUTIONER (1800x600, 100x100, footY={ue_meta['footY']}, native=RIGHT)")
+    ue_samples = [
+        ("idle[0]", 0, 0),
+        ("idle2[3]", 1, 3),
+        ("attack[3]", 2, 3),
+        ("attack[10]", 2, 10),
+        ("skill[6]", 3, 6),
+        ("summon[2]", 4, 2),
+        ("death[8]", 5, 8),
+    ]
+    for idx, (lbl, r, c) in enumerate(ue_samples):
+        col_i = idx % 5
+        row_i = idx // 5
+        bx = 22 + col_i * 116
+        by = 34 + row_i * 124
+        draw_checker(bx, by, 100, 100)
+        fr = ue_img.crop((c * 100, r * 100, (c + 1) * 100, (r + 1) * 100))
+        canvas.alpha_composite(fr, (bx, by))
+        draw.line([(bx, by + ue_meta["footY"]), (bx + 99, by + ue_meta["footY"])], fill=(255, 85, 85, 220), width=1)
+        draw.text((bx, by + 103), lbl, fill=(190, 215, 235, 255))
+
+    # 2. Reaper Wraith (50x50 -> 2x nearest = 100x100)
+    rw_meta = actors_manifest["reaper_wraith"]
+    rw_img = Image.open(OUT_ACTORS / rw_meta["image"]).convert("RGBA")
+    panel(640, 10, 630, 285, f"2. REAPER WRAITH (300x150, 50x50 @ 2x, footY={rw_meta['footY']})")
+    rw_samples = [
+        ("appear[0]", 0, 0),
+        ("appear[3]", 0, 3),
+        ("appear[5]", 0, 5),
+        ("idle[0]", 1, 0),
+        ("idle[2]", 1, 2),
+        ("death[1]", 2, 1),
+        ("death[4]", 2, 4),
+    ]
+    for idx, (lbl, r, c) in enumerate(rw_samples):
+        col_i = idx % 5
+        row_i = idx // 5
+        bx = 652 + col_i * 116
+        by = 34 + row_i * 124
+        draw_checker(bx, by, 100, 100)
+        fr = rw_img.crop((c * 50, r * 50, (c + 1) * 50, (r + 1) * 50)).resize((100, 100), Image.Resampling.NEAREST)
+        canvas.alpha_composite(fr, (bx, by))
+        draw.line([(bx, by + rw_meta["footY"] * 2), (bx + 99, by + rw_meta["footY"] * 2)], fill=(255, 85, 85, 220), width=1)
+        draw.text((bx, by + 103), lbl, fill=(190, 215, 235, 255))
+
+    # 3. Mimic (146x146 full 1x cells)
+    mm_meta = actors_manifest["mimic"]
+    mm_img = Image.open(OUT_ACTORS / mm_meta["image"]).convert("RGBA")
+    panel(10, 305, 830, 365, f"3. MIMIC (2044x1314, 146x146, footY={mm_meta['footY']}, native=RIGHT)")
+    mm_samples = [
+        ("idle_closed", 0, 0),
+        ("opening[3]", 1, 3),
+        ("transform[4]", 2, 4),
+        ("idle[0]", 3, 0),
+        ("walk[2]", 4, 2),
+        ("attack1[3]", 5, 3),
+        ("attack1[10]", 5, 10),
+        ("attack2[6]", 6, 6),
+        ("hurt[1]", 7, 1),
+        ("death[3]", 8, 3),
+    ]
+    for idx, (lbl, r, c) in enumerate(mm_samples):
+        col_i = idx % 5
+        row_i = idx // 5
+        bx = 22 + col_i * 160
+        by = 328 + row_i * 166
+        draw_checker(bx, by, 146, 146)
+        fr = mm_img.crop((c * 146, r * 146, (c + 1) * 146, (r + 1) * 146))
+        canvas.alpha_composite(fr, (bx, by))
+        draw.line([(bx, by + mm_meta["footY"]), (bx + 145, by + mm_meta["footY"])], fill=(255, 85, 85, 220), width=1)
+        draw.text((bx, by + 149), lbl, fill=(190, 215, 235, 255))
+
+    # 4. Flying Obelisk (200x400 -> 3 frames)
+    ob_meta = props_manifest["flying_obelisk"]
+    ob_img = Image.open(OUT_PROPS / ob_meta["image"]).convert("RGBA")
+    panel(850, 305, 420, 685, "5. FLYING OBELISK (2600x400, 13f of 200x400, anchor=100,386)")
+    for idx, fi in enumerate([0, 6, 12]):
+        bx = 860 + idx * 134
+        by = 348
+        fr = ob_img.crop((fi * 200 + 35, 0, fi * 200 + 165, 400))
+        draw_checker(bx, by, 130, 400)
+        canvas.alpha_composite(fr, (bx, by))
+        ax = bx + (ob_meta["anchorX"] - 35)
+        ay = by + ob_meta["anchorY"]
+        draw.line([(ax - 10, ay), (ax + 10, ay)], fill=(255, 80, 120, 255), width=2)
+        draw.line([(ax, ay - 10), (ax, ay + 10)], fill=(255, 80, 120, 255), width=2)
+        draw.text((bx + 35, by + 408), f"frame {fi}", fill=(190, 215, 235, 255))
+
+    # 5. Evil Wizard 3 + Projectiles
+    ew_meta = actors_manifest["evil_wizard"]
+    ew_img = Image.open(OUT_ACTORS / ew_meta["image"]).convert("RGBA")
+    panel(10, 680, 830, 310, f"4. EVIL WIZARD 3 (2520x1120, 140x140, footY={ew_meta['footY']}, native=RIGHT) + PVFX")
+    ew_samples = [
+        ("idle[0]", 0, 0),
+        ("run[3]", 1, 3),
+        ("jump[1]", 2, 1),
+        ("attack1[8]", 4, 8),
+        ("death[10]", 7, 10),
+    ]
+    for idx, (lbl, r, c) in enumerate(ew_samples):
+        bx = 22 + idx * 158
+        by = 704
+        draw_checker(bx, by, 140, 140)
+        fr = ew_img.crop((c * 140, r * 140, (c + 1) * 140, (r + 1) * 140))
+        canvas.alpha_composite(fr, (bx, by))
+        draw.line([(bx, by + ew_meta["footY"]), (bx + 139, by + ew_meta["footY"])], fill=(255, 85, 85, 220), width=1)
+        draw.text((bx, by + 144), lbl, fill=(190, 215, 235, 255))
+
+    pm_meta = pvfx_manifest["wizard3_proj_move"]
+    pe_meta = pvfx_manifest["wizard3_proj_explode"]
+    pm_img = Image.open(OUT_PVFX / pm_meta["image"]).convert("RGBA")
+    pe_img = Image.open(OUT_PVFX / pe_meta["image"]).convert("RGBA")
+    draw.text((22, 872), "wizard3_proj_move (200x50, 4f @ 14fps):", fill=(210, 225, 245, 255))
+    for i in range(4):
+        bx = 22 + i * 58
+        by = 892
+        draw_checker(bx, by, 50, 50)
+        canvas.alpha_composite(pm_img.crop((i * 50, 0, (i + 1) * 50, 50)), (bx, by))
+    draw.text((310, 872), "wizard3_proj_explode (350x50, 7f @ 16fps):", fill=(210, 225, 245, 255))
+    for i in range(7):
+        bx = 310 + i * 58
+        by = 892
+        draw_checker(bx, by, 50, 50)
+        canvas.alpha_composite(pe_img.crop((i * 50, 0, (i + 1) * 50, 50)), (bx, by))
+
+    NEW_BOSS_MOBS_QA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(NEW_BOSS_MOBS_QA_PATH, format="PNG", optimize=True)
+    return canvas.size
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--tiles-only",
         action="store_true",
         help="Only update Hell indices in realm_tiles_sheet.png and render creative tiles QA image.",
+    )
+    parser.add_argument(
+        "--new-bosses-only",
+        action="store_true",
+        help="Only pack Undead Executioner, Reaper Wraith, Mimic, Evil Wizard 3 (+proj), and Flying Obelisk.",
     )
     args = parser.parse_args()
 
@@ -1178,25 +1573,61 @@ def main() -> None:
         print(json.dumps({"tiles": tile_info, "creative_tiles_qa": qa_size}, indent=2))
         return
 
+    if args.new_bosses_only:
+        ue_rw = build_undead_executioner_and_wraith()
+        mimic = build_mimic_actor()
+        ew3 = build_evil_wizard_3_actor()
+        w3_pvfx = build_wizard3_pvfx()
+        obelisk = build_flying_obelisk_prop()
+        qa_size = build_new_boss_and_mobs_qa()
+        print(
+            json.dumps(
+                {
+                    "undead_executioner": {"sheetSize": ue_rw["undead_executioner"]["size"], "footY": ue_rw["undead_executioner"]["footY"]},
+                    "reaper_wraith": {"sheetSize": ue_rw["reaper_wraith"]["size"], "footY": ue_rw["reaper_wraith"]["footY"]},
+                    "mimic": {"sheetSize": mimic["size"], "footY": mimic["footY"]},
+                    "evil_wizard": {"sheetSize": ew3["size"], "footY": ew3["footY"]},
+                    "pvfx": w3_pvfx,
+                    "flying_obelisk": obelisk,
+                    "qa_preview": qa_size,
+                },
+                indent=2,
+            )
+        )
+        return
+
     bg_info = build_backgrounds()
     tile_info = update_hell_tiles()
     props_meta = build_stringstar_props()
+    obelisk = build_flying_obelisk_prop()
     worm_info = build_fire_worm_actor()
+    ue_rw = build_undead_executioner_and_wraith()
+    mimic = build_mimic_actor()
+    ew3 = build_evil_wizard_3_actor()
     pvfx_info = build_new_pvfx()
+    w3_pvfx = build_wizard3_pvfx()
     preview_size = build_preview_qa_sheet(props_meta, worm_info, pvfx_info)
     qa_size = build_creative_tiles_qa()
+    new_qa_size = build_new_boss_and_mobs_qa()
 
     summary = {
         "backgrounds": bg_info,
         "tiles": tile_info,
         "props": props_meta,
+        "flying_obelisk": obelisk,
         "fire_worm": {
             "sheetSize": worm_info["size"],
             "footY": worm_info["footY"],
         },
+        "undead_executioner": {"sheetSize": ue_rw["undead_executioner"]["size"], "footY": ue_rw["undead_executioner"]["footY"]},
+        "reaper_wraith": {"sheetSize": ue_rw["reaper_wraith"]["size"], "footY": ue_rw["reaper_wraith"]["footY"]},
+        "mimic": {"sheetSize": mimic["size"], "footY": mimic["footY"]},
+        "evil_wizard": {"sheetSize": ew3["size"], "footY": ew3["footY"]},
         "pvfx": pvfx_info,
+        "wizard3_pvfx": w3_pvfx,
         "preview": preview_size,
         "creative_tiles_qa": qa_size,
+        "new_boss_and_mobs_qa": new_qa_size,
     }
     print(json.dumps(summary, indent=2))
 

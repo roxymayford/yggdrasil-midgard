@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
@@ -24,8 +25,9 @@ import kotlin.math.sin
 
 /**
  * Perender 60 Hz bebas alokasi heap untuk **Hell Battleground**:
- * - Wujud tempur hero (**NightBorne** / **Hell Knight**) + ledakan partikel **Pixel Explode Morph**,
- * - Seluruh 3 tier musuh (**Skeleton**, **Evil Wizard 2**, **Demon Lord**) dengan animasi & mini HP bar,
+ * - Wujud tempur hero (**NightBorne** / **Hell Knight** + aura **Sanctuary Shield**) + **Pixel Explode Morph**,
+ * - Seluruh 7 jenis entitas musuh (**Skeleton**, **Fire Worm**, **Mimic**, **Evil Wizard 3**, **Demon Lord**,
+ *   **Undead Executioner**, & **Reaper Wraith**) beserta cincin **Hex Slow** & mini HP bar,
  * - Seluruh efek & telegraph **PVFX Foundry**,
  * - Segel merah gerbang Neraka saat timeout kematian `180s`,
  * - Aura pemulihan hijau-emas saat Devil berdiri di dekat **Pohon Yggdrasil** di Bumi!
@@ -53,8 +55,16 @@ object HellBattlegroundRenderer {
     private val yggHealGold = Color(0xFFFFDE6B)
     private val barrierCrimson = Color(0xFFFF4658)
     private val barrierDark = Color(0xFF3A0A16)
+    private val sanctuaryGoldFill = Color(0x28FFD85C)
+    private val sanctuaryGoldRing = Color(0xCCFFE378)
+    private val sanctuaryGoldInner = Color(0x88FFF2B2)
+    private val hexSlowFill = Color(0x2EB66EFF)
+    private val hexSlowRing = Color(0xD6C87CFF)
+    private val hexPoisonRing = Color(0xB88CE858)
+    private val auraStrokeThin = Stroke(width = 2.5f)
+    private val auraStrokeThick = Stroke(width = 4.0f)
 
-    /** Menggambar wujud tempur hero (`NightBorne` atau `Hell Knight`) di posisi pemain saat Battle Mode aktif. */
+    /** Menggambar wujud tempur hero (`NightBorne` atau `Hell Knight`) dan aura golden Sanctuary Shield bila aktif. */
     fun drawHellBattleHero(
         drawScope: DrawScope,
         controller: HellBattlegroundController,
@@ -90,9 +100,35 @@ object HellBattlegroundRenderer {
             worldScale = worldScale,
             alpha = blinkAlpha
         )
+
+        // Aura golden Sanctuary Shield saat heroShieldHp aktif
+        if (controller.heroShieldHp > 0f && controller.heroShieldRemainingSec > 0f) {
+            val tSec = controller.heroAnimElapsedMs * 0.001f
+            val pulse = 1f + 0.08f * sin((tSec * 6.5f).toDouble()).toFloat()
+            val cx = (playerX - cameraOriginX) * worldScale
+            val cy = (playerY - 26f - cameraOriginY) * worldScale
+            val radius = 25f * pulse * worldScale
+            drawScope.drawCircle(
+                color = sanctuaryGoldFill,
+                radius = radius,
+                center = Offset(cx, cy)
+            )
+            drawScope.drawCircle(
+                color = sanctuaryGoldRing,
+                radius = radius,
+                center = Offset(cx, cy),
+                style = auraStrokeThick
+            )
+            drawScope.drawCircle(
+                color = sanctuaryGoldInner,
+                radius = radius * 0.82f,
+                center = Offset(cx, cy),
+                style = auraStrokeThin
+            )
+        }
     }
 
-    /** Menggambar seluruh musuh (Skeleton, Evil Wizard, Demon Lord), efek PVFX, Pixel Explode, & angka damage! */
+    /** Menggambar seluruh musuh, cincin Hex Slow, efek PVFX, Pixel Explode, & angka damage! */
     fun drawHellEnemiesAndVfx(
         drawScope: DrawScope,
         controller: HellBattlegroundController,
@@ -107,7 +143,6 @@ object HellBattlegroundRenderer {
         if (hellActors != null) {
             for (i in controller.enemies.indices) {
                 val e = controller.enemies[i]
-                // Tampilkan animasi death singkat (1.1 detik pertama), lalu sembunyikan sampai respawn.
                 if (e.aiState == HellEnemyAiState.DEAD && e.animElapsedMs > 1_250L) continue
                 if (e.aiState == HellEnemyAiState.BLINK) continue
 
@@ -121,7 +156,23 @@ object HellBattlegroundRenderer {
                     1f
                 }
 
-                // Demon Lord native sprite menghadap KIRI secara bawaan; flip saat facingRight!
+                // Cincin ungu Hex Slow (dan aksen racun hijau bila aktif) di bawah kaki musuh yang terkena Hex!
+                if (e.isAlive && e.slowRemainingSec > 0f) {
+                    drawHexSlowRing(
+                        drawScope = drawScope,
+                        worldX = e.x,
+                        worldFootY = e.y,
+                        halfWidth = e.kind.halfWidth,
+                        hasPoison = e.poisonRemainingSec > 0f,
+                        cameraOriginX = cameraOriginX,
+                        cameraOriginY = cameraOriginY,
+                        worldScale = worldScale,
+                        elapsedMs = elapsedMs
+                    )
+                }
+
+                // Demon Lord native sprite menghadap KIRI; Skeleton, Fire Worm, Mimic, Wizard 3,
+                // Undead Executioner, & Reaper Wraith menghadap KANAN.
                 val flipVisual = if (e.kind == HellEnemyKind.DEMON_LORD) !e.facingRight else e.facingRight
 
                 drawActorFrame(
@@ -139,8 +190,13 @@ object HellBattlegroundRenderer {
                     alpha = alpha
                 )
 
-                // Mini HP bar di atas Skeleton, Fire Worm, & Evil Wizard yang sedang bertarung
-                if (e.isAlive && e.kind != HellEnemyKind.DEMON_LORD && e.hp < e.maxHp) {
+                // Mini HP bar di atas mob non-boss yang sudah terbuka dan terluka
+                if (e.isAlive &&
+                    !e.isDisguisedChest &&
+                    e.kind != HellEnemyKind.DEMON_LORD &&
+                    e.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
+                    e.hp < e.maxHp
+                ) {
                     drawMiniHpBar(
                         drawScope = drawScope,
                         worldX = e.x,
@@ -148,7 +204,9 @@ object HellBattlegroundRenderer {
                         ratio = (e.hp / e.maxHp).coerceIn(0f, 1f),
                         widthWorld = when (e.kind) {
                             HellEnemyKind.EVIL_WIZARD -> 42f
+                            HellEnemyKind.MIMIC -> 40f
                             HellEnemyKind.FIRE_WORM -> 38f
+                            HellEnemyKind.REAPER_WRAITH -> 28f
                             else -> 30f
                         },
                         cameraOriginX = cameraOriginX,
@@ -192,7 +250,7 @@ object HellBattlegroundRenderer {
             }
         }
 
-        // Angka damage / CRIT / BURN / +GOLD / +HP melayang
+        // Angka damage / CRIT / BURN / HEX / +GOLD / +HP melayang
         drawFloatingTexts(
             drawScope = drawScope,
             controller = controller,
@@ -223,7 +281,6 @@ object HellBattlegroundRenderer {
         val footSy = (playerY - cameraOriginY) * worldScale
         val px = maxOf(2f, 2f * worldScale)
 
-        // Cincin lembut di bawah kaki Devil
         val ringW = (34f + sin((tSec * 5f).toDouble()).toFloat() * 4f) * worldScale
         val ringH = 8f * worldScale
         drawScope.drawOval(
@@ -231,7 +288,6 @@ object HellBattlegroundRenderer {
             topLeft = Offset(cx - ringW * 0.5f, footSy - ringH * 0.5f),
             size = Size(ringW, ringH)
         )
-        // 8 butir cahaya naik menyembuhkan Devil
         for (i in 0 until 8) {
             val phase = ((tSec * 0.9f + i * 0.125f) % 1f)
             val angle = i * (PI.toFloat() * 0.25f) + tSec * 2.2f
@@ -278,6 +334,39 @@ object HellBattlegroundRenderer {
         )
     }
 
+    private fun drawHexSlowRing(
+        drawScope: DrawScope,
+        worldX: Float,
+        worldFootY: Float,
+        halfWidth: Float,
+        hasPoison: Boolean,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float,
+        elapsedMs: Long
+    ) {
+        val sx = (worldX - cameraOriginX) * worldScale
+        val footSy = (worldFootY - cameraOriginY) * worldScale
+        val pulse = 1f + 0.07f * sin((elapsedMs * 0.007)).toFloat()
+        val ringW = maxOf(30f, halfWidth * 2.2f) * pulse * worldScale
+        val ringH = 10f * pulse * worldScale
+        if (sx + ringW < -16f || sx - ringW > drawScope.size.width + 16f) return
+        val topLeft = Offset(sx - ringW * 0.5f, footSy - ringH * 0.5f)
+        val ringSize = Size(ringW, ringH)
+        drawScope.drawOval(color = hexSlowFill, topLeft = topLeft, size = ringSize)
+        drawScope.drawOval(color = hexSlowRing, topLeft = topLeft, size = ringSize, style = auraStrokeThin)
+        if (hasPoison) {
+            val innerW = ringW * 0.70f
+            val innerH = ringH * 0.65f
+            drawScope.drawOval(
+                color = hexPoisonRing,
+                topLeft = Offset(sx - innerW * 0.5f, footSy - innerH * 0.5f),
+                size = Size(innerW, innerH),
+                style = auraStrokeThin
+            )
+        }
+    }
+
     private fun resolveEnemyClipName(enemy: HellEnemyEntity): String = when (enemy.kind) {
         HellEnemyKind.SKELETON -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
@@ -294,6 +383,16 @@ object HellBattlegroundRenderer {
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL, HellEnemyAiState.JUMPING -> "walk"
             else -> "idle"
         }
+        HellEnemyKind.MIMIC -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.OPENING -> "opening"
+            HellEnemyAiState.TRANSFORM -> "transform"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "attack2" else "attack1"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL, HellEnemyAiState.JUMPING -> "walk"
+            HellEnemyAiState.IDLE -> if (enemy.isDisguisedChest) "idle_closed" else "idle"
+            else -> "idle"
+        }
         HellEnemyKind.EVIL_WIZARD -> when {
             enemy.aiState == HellEnemyAiState.DEAD -> "death"
             enemy.aiState == HellEnemyAiState.HURT -> "hurt"
@@ -308,6 +407,18 @@ object HellBattlegroundRenderer {
             HellEnemyAiState.HURT -> "hurt"
             HellEnemyAiState.ATTACK -> "cleave"
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.UNDEAD_EXECUTIONER -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.SUMMON -> "summon"
+            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "skill" else "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL, HellEnemyAiState.TELEGRAPH -> "idle2"
+            else -> "idle"
+        }
+        HellEnemyKind.REAPER_WRAITH -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.REACT -> "appear"
             else -> "idle"
         }
     }
@@ -431,7 +542,6 @@ object HellBattlegroundRenderer {
         worldScale: Float
     ) {
         val norm = 1f - (controller.morphAnimRemainingSec / controller.morphAnimTotalSec.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
-        // 0..0.5 meledak keluar -> 0.5..1.0 menyatu kembali membentuk karakter baru!
         val spread = if (norm < 0.5f) norm * 2f else (1f - norm) * 2f
         val cx = (controller.morphBurstX - cameraOriginX) * worldScale
         val cy = (controller.morphBurstY - 26f - cameraOriginY) * worldScale

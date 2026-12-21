@@ -46,7 +46,8 @@ enum class SfxId(
     HELL_ULT_IMPACT(R.raw.sfx_hell_ult_impact, 1.00f, 400L),
     HELL_MORPH(R.raw.sfx_hell_morph, 0.95f, 350L),
     HELL_BOSS_SLAM(R.raw.sfx_hell_boss_slam, 1.00f, 260L),
-    HELL_HERO_HURT(R.raw.sfx_hell_hero_hurt, 0.95f, 180L);
+    HELL_HERO_HURT(R.raw.sfx_hell_hero_hurt, 0.95f, 180L),
+    HELL_MAGIC_SPELL(R.raw.sfx_hell_magic_spell, 0.95f, 240L);
 
     /** Durasi auto-ducking BGM Boss (ms) agar auman, gigitan, dan cipratan Boss tidak pernah kalah suara. */
     val bossDuckDurationMs: Long

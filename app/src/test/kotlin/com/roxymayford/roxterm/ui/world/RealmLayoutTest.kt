@@ -22,36 +22,42 @@ import org.junit.jupiter.api.Test
 class RealmLayoutTest {
 
     @Test
-    fun `base build creates 256x24 three-zone open-air world with 96-tile stringstar fields and earth lake`() {
+    fun `base build creates 288x24 three-zone open-air world with 128-tile stringstar fields and earth lake`() {
         val world = RealmLayout.build(agentCount = 5)
         val map = world.tileMap
         val bounds = world.zoneBounds
 
-        assertEquals(256, map.width)
+        assertEquals(288, map.width)
         assertEquals(24, map.height)
         assertEquals(32, map.tileSize)
-        assertEquals(8192f, map.worldWidthPx)
+        assertEquals(9216f, map.worldWidthPx)
         assertEquals(768f, map.worldHeightPx)
         assertEquals(12, world.booths.size)
 
-        // Stringstar/Hell tetap 96 tile (tx 0..95) dengan 13 platform arena & 0 bilik agen,
-        // Bumi tx 96..168 (73 tile, center 145), Surga tx 169..255 (87 tile, 10 bilik dasar).
-        assertEquals(145, bounds.centerTileX)
-        assertEquals(95, bounds.hellEndTileX)
-        assertEquals(169, bounds.heavenStartTileX)
-        assertEquals(93, world.lavaStartTileX)
+        // Stringstar/Hell 128 tile (5 section: tx 0..127) dengan 16 platform arena & 0 bilik agen,
+        // Bumi tx 128..200 (73 tile, center 177), Surga tx 201..287 (87 tile, 10 bilik dasar).
+        assertEquals(177, bounds.centerTileX)
+        assertEquals(127, bounds.hellEndTileX)
+        assertEquals(201, bounds.heavenStartTileX)
+        assertEquals(125, world.lavaStartTileX)
         val hellTiles = bounds.hellEndTileX + 1
         val earthTiles = bounds.heavenStartTileX - bounds.hellEndTileX - 1
         val heavenTiles = map.width - bounds.heavenStartTileX
-        assertEquals(96, hellTiles)
+        assertEquals(128, hellTiles)
         assertEquals(73, earthTiles)
         assertEquals(87, heavenTiles)
 
-        assertEquals(13, world.hellBattlePlatforms.size)
+        assertEquals(32 * 32f, world.hellLastBossRightX)
+        assertEquals(62 * 32f, world.hellBossSanctumRightX)
+        assertEquals(72 * 32f, world.hellThresholdRightX)
+        assertEquals(100 * 32f, world.hellArcaneHallsRightX)
+
+        assertEquals(16, world.hellBattlePlatforms.size)
         val sec1Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 1 }
         val sec2Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 2 }
         val sec3Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 3 }
         val sec4Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 4 }
+        val sec5Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 5 }
         assertEquals(3, sec1Plats.size)
         assertEquals(1, sec1Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
         assertEquals(7, sec2Plats.size)
@@ -59,12 +65,15 @@ class RealmLayoutTest {
         assertEquals(0, sec3Plats.size)
         assertEquals(3, sec4Plats.size)
         assertEquals(1, sec4Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
+        assertEquals(3, sec5Plats.size)
+        assertEquals(1, sec5Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
 
         assertEquals(WorldZone.HELL, bounds.zoneAtTile(95))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(96))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(145))
-        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(168))
-        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(169))
+        assertEquals(WorldZone.HELL, bounds.zoneAtTile(127))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(128))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(177))
+        assertEquals(WorldZone.EARTH, bounds.zoneAtTile(200))
+        assertEquals(WorldZone.HEAVEN, bounds.zoneAtTile(201))
 
         // Posisi spawn & White Door di pusat Bumi di atas Bedrock, dengan blok Dirt Lock solid di row 18.
         val centerTx = bounds.centerTileX
@@ -116,16 +125,16 @@ class RealmLayoutTest {
         assertEquals(TileType.OBSIDIAN_BRICK, map.tileAt(0, 0))
         assertEquals(TileType.MARBLE_BRICK, map.tileAt(map.width - 1, 0))
 
-        // Sungai alang-alang koral 2 tile di perbatasan Stringstar (tx 93..94), lembah alang-alang Twilight Bridge (tx 32..37),
+        // Sungai alang-alang koral 2 tile di perbatasan Stringstar (tx 125..126), lembah alang-alang Twilight Bridge (tx 64..69),
         // serta awan+marmer di zona Surga.
         assertEquals(TileType.LAVA, map.tileAt(world.lavaStartTileX, 20))
         assertEquals(TileType.LAVA, map.tileAt(world.lavaStartTileX + 1, 20))
         assertEquals(TileType.OBSIDIAN_TOP, map.tileAt(world.lavaStartTileX - 1, 20))
         assertEquals(TileType.OBSIDIAN_TOP, map.tileAt(world.lavaStartTileX + 2, 20))
-        for (tx in 32..37) {
+        for (tx in 64..69) {
             assertEquals(TileType.LAVA, map.tileAt(tx, 20))
         }
-        for (tx in 31..38) {
+        for (tx in 63..70) {
             assertEquals(TileType.ONE_WAY_HELL, map.tileAt(tx, RealmLayout.LOWER_BOOTH_ROW))
         }
         assertEquals(TileType.CLOUD_TOP, map.tileAt(bounds.heavenStartTileX, 20))
@@ -148,25 +157,25 @@ class RealmLayoutTest {
     @Test
     fun `world expands strictly in heaven beyond twelve agents without overlapping booths`() {
         val world14 = RealmLayout.build(agentCount = 14)
-        assertEquals(272, world14.tileMap.width)
-        assertEquals(95, world14.zoneBounds.hellEndTileX)
+        assertEquals(304, world14.tileMap.width)
+        assertEquals(127, world14.zoneBounds.hellEndTileX)
         assertEquals(14, world14.booths.size)
         assertEquals(2, world14.booths.count { it.zone == WorldZone.EARTH })
         assertEquals(0, world14.booths.count { it.zone == WorldZone.HELL })
         assertEquals(12, world14.booths.count { it.zone == WorldZone.HEAVEN })
 
         val world16 = RealmLayout.build(agentCount = 16)
-        assertEquals(288, world16.tileMap.width)
-        assertEquals(95, world16.zoneBounds.hellEndTileX)
+        assertEquals(320, world16.tileMap.width)
+        assertEquals(127, world16.zoneBounds.hellEndTileX)
         assertEquals(16, world16.booths.size)
         assertEquals(2, world16.booths.count { it.zone == WorldZone.EARTH })
         assertEquals(0, world16.booths.count { it.zone == WorldZone.HELL })
         assertEquals(14, world16.booths.count { it.zone == WorldZone.HEAVEN })
 
-        // Zona Stringstar/Hell tetap 96 tile, sementara Surga meluas menampung bilik tambahan & White Door tetap di offset Bumi.
+        // Zona Stringstar/Hell tetap 128 tile, sementara Surga meluas menampung bilik tambahan & White Door tetap di offset Bumi.
         val hellWidth16 = world16.zoneBounds.hellEndTileX + 1
         val heavenWidth16 = world16.tileMap.width - world16.zoneBounds.heavenStartTileX
-        assertEquals(96, hellWidth16)
+        assertEquals(128, hellWidth16)
         assertEquals(119, heavenWidth16)
         assertEquals(hellWidth16 + RealmLayout.EARTH_LEFT_RADIUS_TILES, world16.zoneBounds.centerTileX)
 
@@ -218,8 +227,8 @@ class RealmLayoutTest {
             }
         }
 
-        // Seluruh 13 platform battleground Stringstar: 5 pulau langit padat 2-ubin & 8 balkon/cantilever terakota one-way.
-        assertEquals(13, world.hellBattlePlatforms.size)
+        // Seluruh 16 platform battleground Stringstar: 5 pulau langit padat 2-ubin & 11 balkon/cantilever terakota one-way.
+        assertEquals(16, world.hellBattlePlatforms.size)
         for (plat in world.hellBattlePlatforms) {
             val platRow = (plat.surfaceY / map.tileSize).toInt()
             val startTx = (plat.leftX / map.tileSize).toInt()
@@ -249,8 +258,8 @@ class RealmLayoutTest {
         val row19Y = 19f * RealmLayout.TILE_SIZE
         val row20Y = 20f * RealmLayout.TILE_SIZE
 
-        // Bukit berundak row 19 (termasuk tx 52 & tx 78 yang memiliki pulau langit di atasnya pada row 12..15).
-        for (tx in listOf(4, 26, 30, 39, 52, 78)) {
+        // Bukit berundak row 19 di Sec 5..Sec 1 (termasuk tx 84 & tx 110 yang memiliki pulau langit di atasnya).
+        for (tx in listOf(4, 29, 36, 58, 62, 71, 84, 110)) {
             val wx = tx * RealmLayout.TILE_SIZE + 16f
             assertEquals(
                 row19Y,
@@ -260,8 +269,8 @@ class RealmLayoutTest {
             )
         }
 
-        // Padang rumput & lantai arena row 20 (termasuk tx 15 di bawah pulau langit Sanctum row 14..15).
-        for (tx in listOf(15, 70, 88)) {
+        // Padang rumput & lantai arena row 20 (termasuk tx 16 Reaper's Citadel & tx 47 Sanctum di bawah pulau langit row 14..15).
+        for (tx in listOf(16, 47, 102, 120)) {
             val wx = tx * RealmLayout.TILE_SIZE + 16f
             assertEquals(
                 row20Y,
@@ -320,7 +329,7 @@ class RealmLayoutTest {
         }
         assertTrue(landedOnDirtLock, "Pemain harus bisa melompat & memijak blok solid Dirt Lock di row 18")
 
-        // 4. Melompati sungai alang-alang koral Stringstar 2 ubin (tx 93..94) menuju padang rumput kiri.
+        // 4. Melompati sungai alang-alang koral Stringstar 2 ubin (tx 125..126) menuju padang rumput kiri.
         val lavaRunner = PlayerBody(
             posX = (world.lavaStartTileX + 2) * 32f + 16f,
             posY = 20f * 32f,
@@ -348,11 +357,11 @@ class RealmLayoutTest {
         assertTrue(lavaRunner.posX < world.lavaStartTileX * 32f, "Pemain harus mendarat di sisi kiri sungai alang-alang")
         assertTrue(lavaRunner.grounded && lavaRunner.posY <= 20f * 32f)
 
-        // 5. Melompat/naik dari padang rumput row 20 ke bukit berundak Starlit Meadow row 19 (tx 74..83).
-        val hillClimber = PlayerBody(posX = 85f * 32f + 16f, posY = 20f * 32f, grounded = true)
+        // 5. Melompat/naik dari padang rumput row 20 ke bukit berundak Starlit Meadow row 19 (tx 106..115).
+        val hillClimber = PlayerBody(posX = 117f * 32f + 16f, posY = 20f * 32f, grounded = true)
         var reachedHilltop = false
         for (t in 1..90) {
-            val shouldJump = hillClimber.grounded && hillClimber.posX <= 84.6f * 32f
+            val shouldJump = hillClimber.grounded && hillClimber.posX <= 116.6f * 32f
             PlatformerPhysics.step(
                 body = hillClimber,
                 input = InputState(left = true, jumpPressed = shouldJump, jumpHeld = true),
@@ -361,7 +370,7 @@ class RealmLayoutTest {
             )
             if (hillClimber.grounded &&
                 abs(hillClimber.posY - 19f * 32f) < 0.5f &&
-                hillClimber.posX in (74f * 32f)..(84f * 32f)
+                hillClimber.posX in (106f * 32f)..(116f * 32f)
             ) {
                 reachedHilltop = true
                 break
@@ -369,8 +378,8 @@ class RealmLayoutTest {
         }
         assertTrue(reachedHilltop, "Pemain harus bisa naik ke puncak bukit berundak Starlit Meadow row 19")
 
-        // 6. Menyeberangi Twilight Bridge (row 18, tx 31..38) di atas lembah alang-alang tx 32..37 tanpa jatuh.
-        val bridgeCrosser = PlayerBody(posX = 39f * 32f + 16f, posY = 19f * 32f, grounded = true)
+        // 6. Menyeberangi Twilight Bridge (row 18, tx 63..70) di atas lembah alang-alang tx 64..69 tanpa jatuh.
+        val bridgeCrosser = PlayerBody(posX = 71f * 32f + 16f, posY = 19f * 32f, grounded = true)
         var fellIntoValley = false
         var crossedBridge = false
         for (t in 1..180) {
@@ -380,12 +389,12 @@ class RealmLayoutTest {
                 tileMap = world.tileMap,
                 tuning = tuning
             )
-            if (bridgeCrosser.posX in (32f * 32f)..(38f * 32f) && bridgeCrosser.posY > 19f * 32f) {
+            if (bridgeCrosser.posX in (64f * 32f)..(70f * 32f) && bridgeCrosser.posY > 19f * 32f) {
                 fellIntoValley = true
             }
             if (bridgeCrosser.grounded &&
                 abs(bridgeCrosser.posY - 18f * 32f) < 0.5f &&
-                bridgeCrosser.posX <= 32f * 32f
+                bridgeCrosser.posX <= 64f * 32f
             ) {
                 crossedBridge = true
                 break
@@ -462,6 +471,111 @@ class RealmLayoutTest {
             }
         }
         assertTrue(reachedSec2HighSpire, "Pemain harus bisa melompat dari balkon terakota row 14 ke High Starlight Spire row 12")
+
+        // 8. Section 5 Reaper's Citadel: teras berundak (tx 4 & tx 29 row 19) dan Sky-Island (tx 14..18 row 14) terjangkau!
+        val sec5EastTerraceClimber = PlayerBody(posX = 27f * 32f + 16f, posY = 20f * 32f, grounded = true)
+        var reachedSec5EastTerrace = false
+        for (t in 1..90) {
+            val jumpNow = sec5EastTerraceClimber.grounded && sec5EastTerraceClimber.posX >= 27.3f * 32f
+            PlatformerPhysics.step(
+                body = sec5EastTerraceClimber,
+                input = InputState(right = true, jumpPressed = jumpNow, jumpHeld = true),
+                tileMap = world.tileMap,
+                tuning = tuning
+            )
+            if (sec5EastTerraceClimber.grounded &&
+                abs(sec5EastTerraceClimber.posY - 19f * 32f) < 0.5f &&
+                sec5EastTerraceClimber.posX in (29f * 32f)..(30f * 32f)
+            ) {
+                reachedSec5EastTerrace = true
+                break
+            }
+        }
+        assertTrue(reachedSec5EastTerrace, "Pemain harus dapat mencapai teras timur Section 5 (tx 29, row 19)")
+
+        val sec5WestTerraceClimber = PlayerBody(posX = 5f * 32f + 16f, posY = 20f * 32f, grounded = true)
+        var reachedSec5WestTerrace = false
+        for (t in 1..90) {
+            val jumpNow = sec5WestTerraceClimber.grounded && sec5WestTerraceClimber.posX <= 5.7f * 32f
+            PlatformerPhysics.step(
+                body = sec5WestTerraceClimber,
+                input = InputState(left = true, jumpPressed = jumpNow, jumpHeld = true),
+                tileMap = world.tileMap,
+                tuning = tuning
+            )
+            if (sec5WestTerraceClimber.grounded &&
+                abs(sec5WestTerraceClimber.posY - 19f * 32f) < 0.5f &&
+                sec5WestTerraceClimber.posX in (3f * 32f)..(5f * 32f)
+            ) {
+                reachedSec5WestTerrace = true
+                break
+            }
+        }
+        assertTrue(reachedSec5WestTerrace, "Pemain harus dapat mencapai teras barat Section 5 (tx 4, row 19)")
+
+        val sec5RightLedge = world.hellBattlePlatforms.first {
+            it.sectionIndex == 5 && !it.isFloatingIsland && it.leftX > 16f * 32f
+        }
+        val sec5SkyIsland = world.hellBattlePlatforms.first {
+            it.sectionIndex == 5 && it.isFloatingIsland
+        }
+        val sec5LedgeClimber = PlayerBody(
+            posX = 28f * 32f + 16f,
+            posY = 19f * 32f,
+            grounded = true
+        )
+        var reachedSec5Ledge = false
+        for (t in 1..90) {
+            PlatformerPhysics.step(
+                body = sec5LedgeClimber,
+                input = InputState(left = true, jumpPressed = (t == 1), jumpHeld = true),
+                tileMap = world.tileMap,
+                tuning = tuning
+            )
+            if (sec5LedgeClimber.grounded &&
+                abs(sec5LedgeClimber.posY - sec5RightLedge.surfaceY) < 0.5f &&
+                sec5LedgeClimber.posX in sec5RightLedge.leftX..sec5RightLedge.rightX
+            ) {
+                reachedSec5Ledge = true
+                break
+            }
+        }
+        assertTrue(reachedSec5Ledge, "Pemain harus dapat melompat ke cantilever Section 5 (row 17)")
+
+        val sec5IslandClimber = PlayerBody(
+            posX = sec5RightLedge.leftX + 16f,
+            posY = sec5RightLedge.surfaceY,
+            grounded = true
+        )
+        var reachedSec5Island = false
+        var usedDoubleJump = false
+        for (t in 1..120) {
+            val wantDoubleJump = !usedDoubleJump &&
+                !sec5IslandClimber.grounded &&
+                sec5IslandClimber.airJumpsRemaining > 0 &&
+                sec5IslandClimber.vy >= -20f
+            if (wantDoubleJump) usedDoubleJump = true
+            val moveLeft = sec5IslandClimber.posX > (sec5SkyIsland.leftX + sec5SkyIsland.rightX) * 0.5f
+            PlatformerPhysics.step(
+                body = sec5IslandClimber,
+                input = InputState(
+                    left = moveLeft,
+                    jumpPressed = (t == 1) || wantDoubleJump,
+                    jumpHeld = true
+                ),
+                tileMap = world.tileMap,
+                tuning = tuning
+            )
+            if (sec5IslandClimber.grounded &&
+                abs(sec5IslandClimber.posY - sec5SkyIsland.surfaceY) < 0.5f &&
+                sec5IslandClimber.posX in sec5SkyIsland.leftX..sec5SkyIsland.rightX
+            ) {
+                reachedSec5Island = true
+                break
+            }
+        }
+        assertTrue(reachedSec5Island, "Pemain harus dapat mencapai Sky-Island Section 5 (tx 14..18, row 14)")
+
         val earthBooth = world.booths[0]
         val earthClimber = PlayerBody(posX = earthBooth.doorX - 48f, posY = 20f * 32f, grounded = true)
         var reachedEarthBooth = false

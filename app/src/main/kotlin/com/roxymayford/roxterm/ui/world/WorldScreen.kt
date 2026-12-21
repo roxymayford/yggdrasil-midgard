@@ -198,6 +198,8 @@ interface WorldSfxSink {
 
     fun onHellSkill(isShadow: Boolean) = Unit
 
+    fun onHellMagicSpell() = Unit
+
     fun onHellUlt() = Unit
 
     fun onHellMorph() = Unit
@@ -555,6 +557,7 @@ class WorldSimulationState {
                 } else {
                     0f
                 }
+                val prevPlayerX = playerBody.posX
                 PlatformerPhysics.step(
                     body = playerBody,
                     input = tickInput,
@@ -576,6 +579,21 @@ class WorldSimulationState {
                             playerBody.posX += playerBody.vx * extraSpeed * PlatformerPhysics.FIXED_DT
                         }
                     }
+                    val blinkX = hellBattleController.consumePendingHeroTeleportX()
+                    val blinkFacing = hellBattleController.consumePendingHeroBlinkFacing()
+                    if (blinkX != null) {
+                        playerBody.posX = blinkX.coerceIn(
+                            RealmLayout.TILE_SIZE * 2f,
+                            world.zoneBounds.hellEndWorldX - 12f
+                        )
+                        playerBody.vx = 0f
+                        playerBody.facingRight = blinkFacing ?: when {
+                            blinkX > prevPlayerX -> false
+                            blinkX < prevPlayerX -> true
+                            else -> playerBody.facingRight
+                        }
+                    }
+                    hellBattleController.resolvePlayerBodyCollision(playerBody, prevPlayerX)
                 }
                 // Segel Gerbang Neraka saat pemain masih dalam Timeout Kematian 180 detik!
                 if (hellBattleController.deathTimeoutRemainingSec > 0f &&
@@ -2135,6 +2153,20 @@ fun WorldScreen(
                         )
                         if (res.triggered) {
                             simulation.sfxSink.onHellSkill(isShadow = isShadow)
+                            if (res.landedCrit) simulation.sfxSink.onHellCritHit()
+                            if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
+                    },
+                    onMagicPressed = {
+                        val res = simulation.hellBattleController.triggerMagicSpell(
+                            playerX = simulation.playerBody.posX,
+                            playerY = simulation.playerBody.posY,
+                            facingRight = simulation.playerBody.facingRight
+                        )
+                        if (res.triggered) {
+                            simulation.sfxSink.onHellMagicSpell()
                             if (res.landedCrit) simulation.sfxSink.onHellCritHit()
                             if (res.cameraTrauma > 0f) simulation.addTrauma(res.cameraTrauma, uiState.reduceCameraShake)
                             simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()

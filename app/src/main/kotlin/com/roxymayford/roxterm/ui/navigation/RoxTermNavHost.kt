@@ -239,6 +239,10 @@ fun RoxTermNavHost(
                 )
             }
 
+            override fun onHellMagicSpell() {
+                deps.soundController.play(SfxId.HELL_MAGIC_SPELL, gain = 1.25f)
+            }
+
             override fun onHellUlt() {
                 deps.soundController.play(SfxId.HELL_ULT_IMPACT, gain = 1.35f)
             }

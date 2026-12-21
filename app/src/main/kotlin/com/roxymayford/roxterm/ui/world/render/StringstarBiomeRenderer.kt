@@ -22,10 +22,10 @@ import kotlin.math.sin
  */
 object StringstarBiomeRenderer {
 
-    private val TREE_BIG_TILE_XS = intArrayOf(2, 27, 52, 80)
-    private val TREE_SMALL_TILE_XS = intArrayOf(30, 39, 69, 91)
-    private val MOSS_ROCK_TILE_XS = intArrayOf(19, 29, 40, 55, 66, 72, 76, 85)
-    private val MOSS_BUSH_TILE_XS = intArrayOf(9, 26, 45, 61, 64, 70, 75, 88)
+    private val TREE_BIG_TILE_XS = intArrayOf(2, 29, 34, 59, 84, 112)
+    private val TREE_SMALL_TILE_XS = intArrayOf(62, 71, 101, 123)
+    private val MOSS_ROCK_TILE_XS = intArrayOf(3, 30, 51, 61, 72, 87, 98, 104, 108, 117)
+    private val MOSS_BUSH_TILE_XS = intArrayOf(1, 27, 41, 58, 77, 93, 96, 102, 107, 120)
 
     // Koordinat relatif (dari titik jangkar prop) ujung bintang gantung pada sprite `hanging_stars`, `tree_big`, `tree_small`.
     private val HANGING_STAR_TIP_DX = floatArrayOf(-41f, -25f, 7f, 32f)
@@ -52,18 +52,22 @@ object StringstarBiomeRenderer {
     private val MIST_MID_COLOR = Color(0xFF4F547C)
     private val MIST_WARM_COLOR = Color(0xFF8C6274)
 
-    private const val REED_VALLEY_START_TX = 32
-    private const val REED_VALLEY_END_TX = 38
+    private const val REED_VALLEY_START_TX = 64
+    private const val REED_VALLEY_END_TX = 70
+    private const val FLYING_OBELISK_TILE_X = 16
+    private const val FLYING_OBELISK_WORLD_Y = 18f * RealmLayout.TILE_SIZE
+    private const val FLYING_OBELISK_FPS = 8L
     private const val TWO_PI = (PI * 2.0).toFloat()
 
     /**
      * Menggambar seluruh prop biome Stringstar beserta efek atmosfer senja yang terlihat di viewport:
+     * - Monumen melayang (`flying_obelisk`) di tengah arena *Reaper's Citadel* (`tx 16`).
      * - Pohon cahaya bintang koral (`tree_big`, `tree_small`) tegak tepat di atas permukaan tanah berundak `hellGroundSurfaceYAt(wx)`.
      * - Batu & semak berlumut memahkotai permukaan atas setiap pulau langit (`plat.isFloatingIsland`) serta padang rumput/bukit.
      * - Rangkaian bintang gantung (`hanging_stars`) di bawah pulau langit (`plat.surfaceY + thicknessTiles * 32f - 4f`)
      *   dan jembatan terakota tipis (`plat.surfaceY + 10f`) dengan ayunan horizontal 1 px halus.
      * - Halo bintang keemasan, 3 bintang jatuh senja, kelopak koral melayang, kunang-kunang cahaya bintang,
-     *   serta kabut lembah alang-alang *Twilight Bridge* (`tx 32..37`).
+     *   serta kabut lembah alang-alang *Twilight Bridge* (`tx 64..69`).
      */
     fun drawStringstarProps(
         drawScope: DrawScope,
@@ -100,6 +104,30 @@ object StringstarBiomeRenderer {
         val platforms = world.hellBattlePlatforms
 
         if (propsBundle != null) {
+            // 1b. Monumen obelisk melayang di tengah arena Reaper's Citadel
+            // (`tx 16`, 13 frame horizontal 200x400 @ 8 fps).
+            val flyingObelisk = propsBundle["flying_obelisk"]
+            if (flyingObelisk != null) {
+                val frameCount = maxOf(1, flyingObelisk.bitmap.width / flyingObelisk.spec.width)
+                val frameIdx = if (reduceFlashing || frameCount <= 1) {
+                    0
+                } else {
+                    ((elapsedMs.coerceAtLeast(0L) * FLYING_OBELISK_FPS / 1000L) % frameCount).toInt()
+                }
+                drawPropAt(
+                    drawScope = drawScope,
+                    prop = flyingObelisk,
+                    worldX = FLYING_OBELISK_TILE_X * tileSize + 16f,
+                    worldY = FLYING_OBELISK_WORLD_Y,
+                    cameraOriginX = cameraOriginX,
+                    cameraOriginY = cameraOriginY,
+                    camRight = camRight,
+                    camBottom = camBottom,
+                    worldScale = worldScale,
+                    frameIdx = frameIdx
+                )
+            }
+
             // 2. Batu & semak berlumut di permukaan padang rumput & bukit berundak Stringstar.
             val mossBush = propsBundle["moss_bush"]
             if (mossBush != null) {
@@ -350,7 +378,7 @@ object StringstarBiomeRenderer {
             }
         }
 
-        // 6. Kabut senja tembus pandang di atas lembah alang-alang Twilight Bridge (`tx 32..37`).
+        // 6. Kabut senja tembus pandang di atas lembah alang-alang Twilight Bridge (`tx 64..69`).
         drawReedValleyTwilightMist(
             drawScope = drawScope,
             tileSize = tileSize,
@@ -751,7 +779,8 @@ object StringstarBiomeRenderer {
         cameraOriginY: Float,
         camRight: Float,
         camBottom: Float,
-        worldScale: Float
+        worldScale: Float,
+        frameIdx: Int = 0
     ) {
         val leftWorld = worldX - prop.spec.anchorX
         val topWorld = worldY - prop.spec.anchorY
@@ -768,9 +797,13 @@ object StringstarBiomeRenderer {
         val dstY = ((topWorld - cameraOriginY) * worldScale).roundToInt()
         val dstW = (prop.spec.width * worldScale).roundToInt().coerceAtLeast(1)
         val dstH = (prop.spec.height * worldScale).roundToInt().coerceAtLeast(1)
+        val maxSrcX = (prop.bitmap.width - prop.spec.width).coerceAtLeast(0)
+        val srcX = (frameIdx * prop.spec.width).coerceIn(0, maxSrcX)
 
         drawScope.drawImage(
             image = prop.bitmap,
+            srcOffset = IntOffset(srcX, 0),
+            srcSize = IntSize(prop.spec.width, prop.spec.height),
             dstOffset = IntOffset(dstX, dstY),
             dstSize = IntSize(dstW, dstH),
             filterQuality = FilterQuality.None

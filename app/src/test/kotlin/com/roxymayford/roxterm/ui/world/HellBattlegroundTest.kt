@@ -6,6 +6,7 @@ import com.roxymayford.roxterm.ui.world.hell.HellEnemyAiState
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyKind
 import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
 import com.roxymayford.roxterm.ui.world.hell.HellSection
+import com.roxymayford.roxterm.ui.world.physics.PlayerBody
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import java.io.File
 import kotlin.math.abs
@@ -46,13 +47,13 @@ class HellBattlegroundTest {
         assertTrue(pvfxManifest.isFile, "pvfx_pack.json must exist")
         val pvfxJson = Json.parseToJsonElement(pvfxManifest.readText()).jsonObject
         val effects = pvfxJson["effects"]?.jsonObject ?: error("effects missing")
-        assertEquals(40, effects.size, "Expected 40 PVFX strips (Jormungandr + Leviathan + Hell + Stringstar)")
+        assertEquals(42, effects.size, "Expected 42 PVFX strips (Jormungandr + Leviathan + Hell + Stringstar + Wizard3)")
         for ((id, elem) in effects) {
             val obj = elem.jsonObject
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             val frames = obj["frameCount"]?.jsonPrimitive?.int ?: 0
             assertTrue(File(pvfxDir, img).isFile, "Missing PVFX strip for $id: $img")
-            assertTrue(frames >= 6, "PVFX strip $id should have >= 6 frames")
+            assertTrue(frames >= 4, "PVFX strip $id should have >= 4 frames")
         }
 
         val actorsDir = File(root, "app/src/main/assets/hell/actors")
@@ -60,7 +61,19 @@ class HellBattlegroundTest {
         assertTrue(actorsManifest.isFile, "hell_actors.json must exist")
         val actorsJson = Json.parseToJsonElement(actorsManifest.readText()).jsonObject
         val actors = actorsJson["actors"]?.jsonObject ?: error("actors missing")
-        for (req in listOf("nightborne", "hell_knight", "skeleton", "fire_worm", "evil_wizard", "demon_lord")) {
+        assertEquals(9, actors.size, "Expected 9 actors in hell_actors.json")
+        val requiredActors = listOf(
+            "nightborne",
+            "hell_knight",
+            "skeleton",
+            "fire_worm",
+            "evil_wizard",
+            "demon_lord",
+            "undead_executioner",
+            "reaper_wraith",
+            "mimic"
+        )
+        for (req in requiredActors) {
             val obj = actors[req]?.jsonObject ?: error("Missing actor $req")
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             assertTrue(File(actorsDir, img).isFile, "Missing sheet PNG for $req: $img")
@@ -71,14 +84,22 @@ class HellBattlegroundTest {
         assertTrue(propsManifest.isFile, "stringstar_props.json must exist")
         val propsJson = Json.parseToJsonElement(propsManifest.readText()).jsonObject
         val props = propsJson["props"]?.jsonObject ?: error("props missing")
-        assertEquals(5, props.size, "Expected 5 Stringstar props in stringstar_props.json")
-        for (reqProp in listOf("tree_big", "tree_small", "hanging_stars", "moss_rock", "moss_bush")) {
+        assertEquals(6, props.size, "Expected 6 Stringstar props in stringstar_props.json")
+        val requiredProps = listOf(
+            "tree_big",
+            "tree_small",
+            "hanging_stars",
+            "moss_rock",
+            "moss_bush",
+            "flying_obelisk"
+        )
+        for (reqProp in requiredProps) {
             val obj = props[reqProp]?.jsonObject ?: error("Missing Stringstar prop $reqProp")
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             assertTrue(File(propsDir, img).isFile, "Missing Stringstar prop PNG for $reqProp: $img")
         }
 
-        // Pastikan seluruh 10 SFX combat & boss Hell tersedia di res/raw/
+        // Pastikan seluruh 11 SFX combat, magic, & boss Hell tersedia di res/raw/
         val rawDir = File(root, "app/src/main/res/raw")
         val requiredSfx = listOf(
             "sfx_hell_sword_slash.wav",
@@ -90,36 +111,47 @@ class HellBattlegroundTest {
             "sfx_hell_ult_impact.wav",
             "sfx_hell_morph.wav",
             "sfx_hell_boss_slam.wav",
-            "sfx_hell_hero_hurt.wav"
+            "sfx_hell_hero_hurt.wav",
+            "sfx_hell_magic_spell.wav"
         )
+        assertEquals(11, requiredSfx.size)
         for (wav in requiredSfx) {
             assertTrue(File(rawDir, wav).isFile, "Missing Hell combat SFX: $wav")
         }
     }
 
     @Test
-    fun `hero and boss scales are heroic and four hell sections isolate boss sanctum`() {
+    fun `hero and boss scales are heroic and five hell sections isolate boss sanctums`() {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
 
         assertTrue(HellHeroForm.HELL_KNIGHT.drawScale >= 1.4f, "Hell Knight must be heroic scale (not tiny)")
         assertTrue(HellHeroForm.NIGHTBORNE.drawScale >= 1.4f, "NightBorne must be heroic scale (not tiny)")
+        assertTrue(HellHeroForm.HELL_KNIGHT.maxHp >= 1600f, "Hero Knight must have thick HP")
+        assertTrue(HellHeroForm.NIGHTBORNE.maxHp >= 1600f, "Hero NightBorne must have thick HP")
+        assertTrue(HellEnemyKind.SKELETON.baseMaxHp >= 600f, "Skeleton must have thick HP")
+        assertTrue(HellEnemyKind.DEMON_LORD.baseMaxHp >= 4500f, "Demon Lord must have thick boss HP")
+        assertTrue(HellEnemyKind.UNDEAD_EXECUTIONER.baseMaxHp >= 5000f, "Undead Executioner must have >= 5000 HP")
         assertTrue(HellEnemyKind.DEMON_LORD.drawScale >= 1.25f, "Demon Lord boss must tower over hero")
+        assertTrue(HellEnemyKind.UNDEAD_EXECUTIONER.drawScale >= 1.6f, "Undead Executioner must tower as Last Boss")
         assertTrue(
             HellDifficulty.EASY.wizardSpawnChance < HellDifficulty.NORMAL.wizardSpawnChance &&
                 HellDifficulty.NORMAL.wizardSpawnChance < HellDifficulty.HARD.wizardSpawnChance,
             "Wizard spawn chance should scale with difficulty"
         )
 
-        // Boss selalu berada di Section 4 (Ruang Boss Khusus), Section 3 (Threshold) bebas mob!
+        // Demon Lord di Section 4 (tx 32..61), Undead Executioner di Section 5 (tx 1..31), Section 3 bebas mob!
         val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
-        assertEquals(4, boss.sectionIndex, "Demon Lord must inhabit private Section 4 Boss Sanctum")
-        assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Threshold must stay mob-free")
+        val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
+        assertEquals(4, boss.sectionIndex, "Demon Lord must inhabit Section 4 Boss Sanctum")
         assertTrue(
-            HellEnemyKind.DEMON_LORD.baseMaxHp * HellDifficulty.EASY.bossHpMult in 1400f..2200f,
-            "Demon Lord relies on smart tactical AI rather than bloated bullet-sponge HP on EASY"
+            boss.homeX in world.hellLastBossRightX..world.hellBossSanctumRightX,
+            "Demon Lord must spawn within tx 32..61"
         )
+        assertEquals(5, exec.sectionIndex, "Undead Executioner must inhabit Section 5 Reaper's Citadel")
+        assertTrue(exec.homeX < world.hellLastBossRightX, "Undead Executioner must spawn within tx 1..31")
+        assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Threshold must stay mob-free")
 
         // Saat pemain baru masuk pintu Sanctum tapi masih jauh (> 275 px), Boss menunggu tenang (tidak langsung nyerang)!
         val farDoorX = world.hellBossSanctumRightX - 24f
@@ -168,10 +200,13 @@ class HellBattlegroundTest {
             ctrl.ensureArenaInitialized(world, forceReset = true)
             val skels = ctrl.enemies.filter { it.kind == HellEnemyKind.SKELETON }
             val fireWorms = ctrl.enemies.filter { it.kind == HellEnemyKind.FIRE_WORM }
+            val mimics = ctrl.enemies.filter { it.kind == HellEnemyKind.MIMIC }
             val wizards = ctrl.enemies.filter { it.kind == HellEnemyKind.EVIL_WIZARD }
             val bosses = ctrl.enemies.filter { it.kind == HellEnemyKind.DEMON_LORD }
+            val execs = ctrl.enemies.filter { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
 
             assertTrue(skels.size > wizards.size, "Skeletons (${skels.size}) must outnumber Wizards (${wizards.size}) on $diff")
+            assertEquals(diff.mimicCount, mimics.size, "Mimic count mismatch on $diff")
             val firstSec1Skel = skels.first { it.sectionIndex == 1 }
             assertEquals(world.hellGroundSurfaceYAt(firstSec1Skel.homeX), firstSec1Skel.homeY, 0.01f)
             assertTrue(
@@ -203,7 +238,12 @@ class HellBattlegroundTest {
             )
             assertEquals(1, bosses.size, "Boss count must always be exactly 1 on $diff")
             assertEquals(4, bosses.first().sectionIndex, "Demon Lord must spawn in Section 4")
+            assertTrue(bosses.first().homeX in world.hellLastBossRightX..world.hellBossSanctumRightX)
             assertEquals(world.hellGroundSurfaceYAt(bosses.first().homeX), bosses.first().homeY, 0.01f)
+            assertEquals(1, execs.size, "Last Boss Undead Executioner count must be 1 on $diff")
+            assertEquals(5, execs.first().sectionIndex, "Undead Executioner must spawn in Section 5")
+            assertTrue(execs.first().homeX < world.hellLastBossRightX)
+            assertEquals(world.hellGroundSurfaceYAt(execs.first().homeX), execs.first().homeY, 0.01f)
 
             for (kind in HellEnemyKind.entries) {
                 val gold = ctrl.goldRewardFor(kind, diff)
@@ -234,9 +274,14 @@ class HellBattlegroundTest {
         assertFalse(ctrl.isBattleModeActive)
         assertFalse(initEvents.enteredBattleModeNow)
         assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
-        assertEquals(13, ctrl.platforms.size)
+        assertEquals(16, ctrl.platforms.size)
 
-        val patrollingMobs = ctrl.enemies.filter { it.kind != HellEnemyKind.DEMON_LORD && it.isAlive }
+        val patrollingMobs = ctrl.enemies.filter {
+            it.kind != HellEnemyKind.DEMON_LORD &&
+                it.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
+                it.kind != HellEnemyKind.MIMIC &&
+                it.isAlive
+        }
         assertTrue(patrollingMobs.isNotEmpty())
         val initialPositions = patrollingMobs.associate { it.slotId to it.x }
 
@@ -259,8 +304,11 @@ class HellBattlegroundTest {
             "Non-boss mobs must run ambient patrol for Earth-side visibility even when !isBattleModeActive"
         )
         val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
         assertEquals(HellEnemyAiState.IDLE, boss.aiState)
         assertFalse(boss.bossAwakened)
+        assertEquals(HellEnemyAiState.IDLE, exec.aiState)
+        assertFalse(exec.bossAwakened)
     }
 
     @Test
@@ -273,18 +321,25 @@ class HellBattlegroundTest {
         assertTrue(ctrl.tryEnterBattleMode(hellX, floorY, world))
         assertTrue(ctrl.isBattleModeActive)
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
-        assertEquals("HOLY", HellHeroForm.HELL_KNIGHT.skillName)
+        assertEquals("LANCE", HellHeroForm.HELL_KNIGHT.skillName)
+        assertEquals("SANCTUARY", HellHeroForm.HELL_KNIGHT.magicName)
+        assertEquals("VOLLEY", HellHeroForm.NIGHTBORNE.skillName)
+        assertEquals("HEX", HellHeroForm.NIGHTBORNE.magicName)
         assertTrue(HellHeroForm.HELL_KNIGHT.maxHp > HellHeroForm.NIGHTBORNE.maxHp)
         assertTrue(HellHeroForm.NIGHTBORNE.moveSpeedMult > HellHeroForm.HELL_KNIGHT.moveSpeedMult)
         assertTrue(HellHeroForm.NIGHTBORNE.critChance > HellHeroForm.HELL_KNIGHT.critChance)
 
-        // Skill HOLY milik HELL_KNIGHT memicu holy_vfx_02_pillar & holy_vfx_01_impact (uji di controller terpisah agar cooldown NIGHTBORNE bersih).
+        // Skill LANCE & Magic SANCTUARY milik HELL_KNIGHT memicu holy_vfx_01_beam & holy_vfx_02_pillar.
         val holyCtrl = HellBattlegroundController()
         assertTrue(holyCtrl.tryEnterBattleMode(hellX, floorY, world))
-        val holyFeedback = holyCtrl.triggerSkill(hellX, floorY, facingRight = true)
-        assertTrue(holyFeedback.triggered)
-        assertTrue(holyCtrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
+        val lanceFeedback = holyCtrl.triggerSkill(hellX, floorY, facingRight = true)
+        assertTrue(lanceFeedback.triggered)
+        assertTrue(holyCtrl.activeVfx.any { it.active && it.stripId == "holy_vfx_01_beam" })
         assertTrue(holyCtrl.activeVfx.any { it.active && it.stripId == "holy_vfx_01_impact" })
+        val sanctuaryFeedback = holyCtrl.triggerMagicSpell(hellX, floorY, facingRight = true)
+        assertTrue(sanctuaryFeedback.triggered)
+        assertTrue(holyCtrl.heroShieldHp > 0f)
+        assertTrue(holyCtrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
 
         // Swap form -> NIGHTBORNE memicu cooldown 6 detik dan menolak spam swap langsung!
         assertTrue(ctrl.requestSwapForm(hellX, floorY))
@@ -297,11 +352,11 @@ class HellBattlegroundTest {
         assertTrue(ctrl.heroGuaranteedCrit)
         assertTrue(ctrl.dashCdSec >= 1.9f)
 
-        // Skill VOID mengurangi 30 SP dan memicu cooldown 5.0s
+        // Skill VOLLEY mengurangi 30 SP dan memicu cooldown 4.5s
         val spBefore = ctrl.heroSp
         ctrl.triggerSkill(hellX, floorY, facingRight = true)
         assertEquals(spBefore - 30f, ctrl.heroSp, 0.5f)
-        assertTrue(ctrl.skillCdSec >= 4.9f)
+        assertTrue(ctrl.skillCdSec >= 4.4f)
     }
 
     @Test
@@ -405,20 +460,20 @@ class HellBattlegroundTest {
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
 
-        // 1. Mob berjalan dari padang rumput row 20 (tx 84) menuju bukit berundak Starlit Meadow row 19 (tx 83)
+        // 1. Mob berjalan dari padang rumput row 20 (tx 116) menuju bukit berundak Starlit Meadow row 19 (tx 115)
         //    selama ambient patrol harus melangkah naik mulus ke 19 * 32f tanpa clipping.
         val sec1Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
         val row19Y = 19f * RealmLayout.TILE_SIZE
         val row20Y = 20f * RealmLayout.TILE_SIZE
-        sec1Skel.homeX = 83.5f * RealmLayout.TILE_SIZE
-        sec1Skel.x = 84f * RealmLayout.TILE_SIZE + 6f
+        sec1Skel.homeX = 115.5f * RealmLayout.TILE_SIZE
+        sec1Skel.x = 116f * RealmLayout.TILE_SIZE + 6f
         sec1Skel.y = row20Y
         sec1Skel.vy = 0f
         sec1Skel.patrolDir = -1f
         var steppedOntoHill = false
         repeat(20) {
             ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
-            if (sec1Skel.x <= 84f * RealmLayout.TILE_SIZE - 2f &&
+            if (sec1Skel.x <= 116f * RealmLayout.TILE_SIZE - 2f &&
                 abs(sec1Skel.y - row19Y) < 0.5f &&
                 sec1Skel.vy == 0f
             ) {
@@ -427,11 +482,11 @@ class HellBattlegroundTest {
         }
         assertTrue(steppedOntoHill, "Enemy must smoothly step up onto row 19 Starlit Meadow hill")
 
-        // 2. Mob berjalan keluar tepi Pulau Langit Section 2 (tx 60..64, row 15 => y = 480 px) ke celah tx 59
+        // 2. Mob berjalan keluar tepi Pulau Langit Section 2 (tx 92..96, row 15 => y = 480 px) ke celah tx 91
         //    harus jatuh dengan gravitasi nyata ke dasar row 20 (640 px) tanpa clipping atau melayang!
         val sec2Island = world.hellBattlePlatforms.first {
             it.sectionIndex == 2 && it.isFloatingIsland && abs(it.surfaceY - 15f * RealmLayout.TILE_SIZE) < 0.5f &&
-                it.leftX >= 60f * RealmLayout.TILE_SIZE
+                it.leftX >= 92f * RealmLayout.TILE_SIZE
         }
         val sec2Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 2 }
         sec2Skel.x = sec2Island.leftX + 10f
@@ -466,6 +521,7 @@ class HellBattlegroundTest {
         val safeBridgeX = world.hellThresholdRightX - 160f
         val safeBridgeY = 18f * 32f
         assertTrue(ctrl.tryEnterBattleMode(safeBridgeX, safeBridgeY, world))
+        assertEquals(HellSection.SEC_3_THRESHOLD, ctrl.currentSection)
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
 
         // Baru masuk / baru menyerang -> lari memakai sprite run normal, diam memegang pedang (idle_armed)!
@@ -485,5 +541,154 @@ class HellBattlegroundTest {
         // Begitu menyerang lagi -> langsung cabut pedang!
         ctrl.triggerBasicAttack(safeBridgeX, safeBridgeY, facingRight = true)
         assertTrue(ctrl.knightWeaponArmedSec >= 5.0f)
+    }
+
+    @Test
+    fun `solid body collision blocks walking through awake enemy while dash passes through cleanly`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        assertTrue(ctrl.tryEnterBattleMode(skel.x - 40f, skel.y, world))
+        skel.isProvoked = true
+
+        // 1. Berjalan biasa mencoba menembus langsung melewati posisi musuh -> tertahan di jarak >= halfWidth + 10f!
+        val prevX = skel.x - (skel.kind.halfWidth + 24f)
+        val walkBody = PlayerBody(posX = skel.x, posY = skel.y, vx = 152f, grounded = true)
+        ctrl.resolvePlayerBodyCollision(walkBody, prevX)
+        assertTrue(
+            abs(walkBody.posX - skel.x) >= skel.kind.halfWidth + 10f - 0.01f,
+            "Player walking normally must be blocked by awake enemy solid body"
+        )
+        assertEquals(0f, walkBody.vx, 0.01f)
+
+        // 2. Saat Dash aktif (`heroDashTimeSec > 0f`) -> bebas menembus musuh tanpa tertahan!
+        val dashFeedback = ctrl.triggerDash(prevX, skel.y, facingRight = true)
+        assertTrue(dashFeedback.triggered)
+        assertTrue(ctrl.heroDashTimeSec > 0f)
+        val dashTargetX = skel.x
+        val dashBody = PlayerBody(posX = dashTargetX, posY = skel.y, vx = ctrl.heroDashVelocityX, grounded = true)
+        ctrl.resolvePlayerBodyCollision(dashBody, prevX)
+        assertEquals(dashTargetX, dashBody.posX, 0.01f, "Dashing hero must pass cleanly through enemy body")
+    }
+
+    @Test
+    fun `distinct knight lance sanctuary and nightborne blink volley hex kits work end to end`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val target = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        target.facingRight = true
+        val heroX = target.x - 64f
+        val heroY = target.y
+        assertTrue(ctrl.tryEnterBattleMode(heroX, heroY, world))
+
+        // 1. Hell Knight: LANCE memicu piercing holy_vfx_01_beam; SANCTUARY memulihkan HP & memberi heroShieldHp > 0f.
+        ctrl.applyDirectHeroDamageForTest(600f)
+        val woundedHp = ctrl.heroHp
+        val lanceRes = ctrl.triggerSkill(heroX, heroY, facingRight = true)
+        assertTrue(lanceRes.triggered)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_01_beam" && it.isPiercing })
+
+        val sanctuaryRes = ctrl.triggerMagicSpell(heroX, heroY, facingRight = true)
+        assertTrue(sanctuaryRes.triggered)
+        assertTrue(ctrl.heroHp > woundedHp, "Knight SANCTUARY must heal wounded hero")
+        assertTrue(ctrl.heroShieldHp > 0f, "Knight SANCTUARY must grant heroShieldHp > 0f")
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
+
+        // 2. Swap ke NightBorne: DASH (Phantom Blink) menetapkan teleport ke belakang target, VOLLEY menembak 3 bolt, HEX debuff + +20 SP!
+        assertTrue(ctrl.requestSwapForm(heroX, heroY))
+        assertEquals(HellHeroForm.NIGHTBORNE, ctrl.activeForm)
+        val dashRes = ctrl.triggerDash(heroX, heroY, facingRight = true)
+        assertTrue(dashRes.triggered)
+        val blinkX = ctrl.consumePendingHeroTeleportX()
+        val blinkFacing = ctrl.consumePendingHeroBlinkFacing()
+        assertTrue(blinkX != null && blinkX < target.x, "NightBorne Phantom Blink must teleport behind target facing right")
+        assertEquals(true, blinkFacing)
+
+        val volleyRes = ctrl.triggerSkill(heroX, heroY, facingRight = true)
+        assertTrue(volleyRes.triggered)
+        val volleyBolts = ctrl.activeVfx.count { it.active && it.stripId == "dark_vfx_01_bolt" }
+        assertEquals(3, volleyBolts, "NightBorne VOLLEY must spawn 3 dark_vfx_01_bolt projectiles")
+
+        // HEX harus mengunci target hidup terdekat, memberi slow + poison, & memulihkan +20 SP!
+        val hexCastX = target.x - 16f
+        val spBeforeHex = ctrl.heroSp
+        val hexRes = ctrl.triggerMagicSpell(hexCastX, target.y, facingRight = true)
+        assertTrue(hexRes.triggered)
+        assertTrue(target.slowRemainingSec > 0f, "NightBorne HEX must apply slowRemainingSec > 0f")
+        assertTrue(target.poisonRemainingSec > 0f, "NightBorne HEX must apply poisonRemainingSec > 0f")
+        assertEquals(
+            spBeforeHex - HellHeroForm.NIGHTBORNE.magicSpCost + 20f,
+            ctrl.heroSp,
+            1.0f,
+            "NightBorne HEX must spend 25 SP and restore +20 SP on hit"
+        )
+    }
+
+    @Test
+    fun `undead executioner in section 5 awakens within 300px summons reaper wraiths and enables boss bgm`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
+        assertEquals(5, exec.sectionIndex)
+        assertTrue(exec.maxHp >= 5000f * HellDifficulty.EASY.bossHpMult)
+
+        // Masuk Sec 5 masih jauh (> 300 px) -> Undead Executioner belum bangun dan bossBgmActive masih false
+        val farSec5X = world.hellLastBossRightX - 24f
+        assertTrue(ctrl.tryEnterBattleMode(farSec5X, world.spawnY, world))
+        val farEv = ctrl.step(0.05f, world, farSec5X, world.spawnY, 0f, 0f, true, false)
+        assertEquals(HellSection.SEC_5_REAPER_CITADEL, ctrl.currentSection)
+        if (abs(farSec5X - exec.x) > HellBattlegroundController.LAST_BOSS_ENGAGE_DIST_PX) {
+            assertFalse(exec.bossAwakened)
+            assertFalse(farEv.audioCues.bossBgmActive)
+        }
+
+        // Mendekat <= 300 px -> langsung bangun + bossBgmActive menyala!
+        val closeEv = ctrl.step(0.05f, world, exec.x + 140f, exec.y, 0f, 0f, true, false)
+        assertTrue(exec.bossAwakened)
+        assertTrue(closeEv.audioCues.bossBgmActive)
+        assertEquals("UNDEAD EXECUTIONER", ctrl.buildHudSnapshot().activeBossName)
+
+        // Pastikan ia memanggil Reaper Wraith (`isSummonedMinion == true`)!
+        exec.specialCooldownSec = 0f
+        repeat(45) {
+            ctrl.step(0.05f, world, exec.x + 140f, exec.y, 0f, 0f, true, false)
+        }
+        val aliveWraiths = ctrl.enemies.filter {
+            it.kind == HellEnemyKind.REAPER_WRAITH && it.isAlive && it.isSummonedMinion
+        }
+        assertTrue(aliveWraiths.isNotEmpty(), "Undead Executioner must summon live Reaper Wraith minions")
+    }
+
+    @Test
+    fun `mimic starts as disguised chest and opens to transform when approached within 96px`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val mimic = ctrl.enemies.first { it.kind == HellEnemyKind.MIMIC && it.sectionIndex == 1 }
+        assertTrue(mimic.isDisguisedChest, "Mimic must start disguised as chest")
+        assertEquals(HellEnemyAiState.IDLE, mimic.aiState)
+
+        // Jauh dari Mimic (> 96 px) -> tetap menyamar IDLE
+        assertTrue(ctrl.tryEnterBattleMode(mimic.x + 150f, mimic.y, world))
+        ctrl.step(0.05f, world, mimic.x + 150f, mimic.y, 0f, 0f, true, false)
+        assertTrue(mimic.isDisguisedChest, "Mimic must stay disguised when player is > 96 px away")
+
+        // Mendekat < 96 px -> langsung OPENING lalu TRANSFORM menjadi petarung CHASE!
+        ctrl.step(0.05f, world, mimic.x + 70f, mimic.y, 0f, 0f, true, false)
+        assertFalse(mimic.isDisguisedChest, "Mimic must reveal itself when player approaches < 96 px")
+        assertEquals(HellEnemyAiState.OPENING, mimic.aiState)
+
+        var sawTransform = false
+        var sawChase = false
+        repeat(35) {
+            ctrl.step(0.05f, world, mimic.x + 70f, mimic.y, 0f, 0f, true, false)
+            if (mimic.aiState == HellEnemyAiState.TRANSFORM) sawTransform = true
+            if (mimic.aiState == HellEnemyAiState.CHASE) sawChase = true
+        }
+        assertTrue(sawTransform, "Mimic must transition through TRANSFORM state")
+        assertTrue(sawChase, "Mimic must enter CHASE combat state after transforming")
     }
 }
