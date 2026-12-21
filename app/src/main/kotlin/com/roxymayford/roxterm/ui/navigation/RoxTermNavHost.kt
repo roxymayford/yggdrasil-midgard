@@ -409,7 +409,8 @@ fun RoxTermNavHost(
             onScheduleUploadWork = { deps.uploadManager.schedulePendingWork() },
             onScheduleDownloadWork = { deps.downloadManager.schedulePendingWork() },
             resolveHomeRealPath = deps.outboxBrowser::resolveHomeRealPath,
-            dispatchers = deps.dispatchers
+            dispatchers = deps.dispatchers,
+            serverMonitorManager = deps.serverMonitorScriptManager
         )
     }
 

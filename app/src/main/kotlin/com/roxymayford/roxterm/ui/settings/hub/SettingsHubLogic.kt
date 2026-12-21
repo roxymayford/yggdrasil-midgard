@@ -18,6 +18,7 @@ enum class SettingsTab(
     SUARA(storageName = "SUARA", label = "SUARA", shortLabel = "Suara"),
     KONTROL(storageName = "KONTROL", label = "KONTROL", shortLabel = "Kontrol"),
     FILE(storageName = "FILE", label = "FILE", shortLabel = "File"),
+    SERVER(storageName = "SERVER", label = "SERVER", shortLabel = "Server"),
     SISTEM(storageName = "SISTEM", label = "SISTEM", shortLabel = "Sistem");
 
     companion object {

@@ -65,6 +65,7 @@ import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
 import com.roxymayford.roxterm.domain.model.UploadNetworkPolicy
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
 import com.roxymayford.roxterm.ui.theme.GrowtopiaBubbleWhite
+import com.roxymayford.roxterm.ui.theme.GrowtopiaEmeraldOnline
 import com.roxymayford.roxterm.ui.theme.GrowtopiaGoldBorder
 import com.roxymayford.roxterm.ui.theme.GrowtopiaGoldTrim
 import com.roxymayford.roxterm.ui.theme.GrowtopiaOutline
@@ -123,6 +124,11 @@ sealed interface SettingsHubEvent {
     data class ToggleWakeLock(val enabled: Boolean) : SettingsHubEvent
     data object RequestIgnoreBatteryOptimizations : SettingsHubEvent
     data object OpenSandbox : SettingsHubEvent
+    data object CheckServerMonitorStatus : SettingsHubEvent
+    data object InstallServerMonitor : SettingsHubEvent
+    data object RefreshServerMonitor : SettingsHubEvent
+    data object UninstallServerMonitor : SettingsHubEvent
+    data object ToggleMaskServerIp : SettingsHubEvent
 }
 
 /**
@@ -180,6 +186,11 @@ fun SettingsHubRoute(
                 is SettingsHubEvent.ToggleWakeLock -> viewModel.setWakeLockEnabled(event.enabled)
                 SettingsHubEvent.RequestIgnoreBatteryOptimizations -> onRequestIgnoreBatteryOptimizations()
                 SettingsHubEvent.OpenSandbox -> onOpenSandbox()
+                SettingsHubEvent.CheckServerMonitorStatus -> viewModel.checkServerMonitorStatus()
+                SettingsHubEvent.InstallServerMonitor -> viewModel.installServerMonitor()
+                SettingsHubEvent.RefreshServerMonitor -> viewModel.refreshServerMonitor()
+                SettingsHubEvent.UninstallServerMonitor -> viewModel.uninstallServerMonitor()
+                SettingsHubEvent.ToggleMaskServerIp -> viewModel.toggleMaskServerIp()
             }
         },
         modifier = modifier
@@ -187,8 +198,8 @@ fun SettingsHubRoute(
 }
 
 /**
- * Konten stateless & preview-friendly layar **Pengaturan Hub** dengan 5 tab (`GRAFIK`, `SUARA`,
- * `KONTROL`, `FILE`, `SISTEM`), dukungan geser `HorizontalPager` di potret, dan sidebar di lanskap.
+ * Konten stateless & preview-friendly layar **Pengaturan Hub** dengan 6 tab (`GRAFIK`, `SUARA`,
+ * `KONTROL`, `FILE`, `SERVER`, `SISTEM`), dukungan geser `HorizontalPager` di potret, dan sidebar di lanskap.
  */
 @Composable
 fun SettingsHubContent(
@@ -346,6 +357,10 @@ private fun SettingsHubTabPage(
             uiState = uiState,
             onEvent = onEvent
         )
+        SettingsTab.SERVER -> ServerSettingsTab(
+            uiState = uiState,
+            onEvent = onEvent
+        )
         SettingsTab.SISTEM -> SystemSettingsTab(
             uiState = uiState,
             onEvent = onEvent
@@ -414,8 +429,8 @@ private fun GrowtopiaPixelTabRow(
             .fillMaxWidth()
             .background(GrowtopiaPanelBg)
             .border(width = 1.dp, color = GrowtopiaOutline)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(horizontal = 3.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         for (tab in tabs) {
             val isSelected = tab == selectedTab
@@ -433,7 +448,7 @@ private fun GrowtopiaPixelTabRow(
                         contentDescription = "Tab ${tab.label}"
                     }
                     .clickable(role = Role.Tab) { onSelectTab(tab) }
-                    .padding(horizontal = 2.dp, vertical = 6.dp),
+                    .padding(horizontal = 2.dp, vertical = 5.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)
             ) {
@@ -449,8 +464,9 @@ private fun GrowtopiaPixelTabRow(
                     color = if (isSelected) GrowtopiaGoldTrim else RoxTextSecondary,
                     fontFamily = RoxPixelDisplayFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
+                    fontSize = 9.sp,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis
                 )
                 Box(
@@ -590,6 +606,16 @@ private fun DrawScope.drawSettingsTabPixelIcon(
             px(0, 1, 3, 1)
             px(0, 2, 7, 4)
             px(1, 3, 5, 1, outlineColor)
+        }
+        SettingsTab.SERVER -> {
+            // Ikon rak server 2U piksel 7x7 dengan 2 LED menyala
+            px(0, 0, 7, 3)
+            px(1, 1, 3, 1, outlineColor)
+            px(5, 1, 1, 1, GrowtopiaEmeraldOnline)
+            px(0, 3, 7, 1, outlineColor)
+            px(0, 4, 7, 3)
+            px(1, 5, 3, 1, outlineColor)
+            px(5, 5, 1, 1, GrowtopiaGoldTrim)
         }
         SettingsTab.SISTEM -> {
             // Ikon roda gigi piksel

@@ -14,6 +14,7 @@ import com.roxymayford.roxterm.data.local.ExportPreferencesDataStore
 import com.roxymayford.roxterm.data.local.UploadPreferencesDataStore
 import com.roxymayford.roxterm.data.local.WorldPreferencesDataStore
 import com.roxymayford.roxterm.data.local.WorldPreferencesSnapshot
+import com.roxymayford.roxterm.data.monitor.ServerMonitorScriptManager
 import com.roxymayford.roxterm.domain.model.AgentUploadPreset
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.DownloadNetworkPolicy
@@ -21,19 +22,25 @@ import com.roxymayford.roxterm.domain.model.ExportPreferencesState
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.PowerDowngradeReason
 import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
+import com.roxymayford.roxterm.domain.model.ServerMonitorInstallState
+import com.roxymayford.roxterm.domain.model.ServerMonitorUiState
 import com.roxymayford.roxterm.domain.model.UploadNetworkPolicy
 import com.roxymayford.roxterm.domain.model.UploadPreferencesState
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
 import com.roxymayford.roxterm.domain.model.WorldSeason
 import com.roxymayford.roxterm.domain.model.WorldSeasonCalendar
 import com.roxymayford.roxterm.ui.world.PlayerNamePolicy
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
@@ -58,7 +65,8 @@ data class SettingsHubUiState(
     val uploadPreferences: UploadPreferencesState = UploadPreferencesState(),
     val exportPreferences: ExportPreferencesState = ExportPreferencesState(),
     val exportAllowlistFeedback: String? = null,
-    val selectedTab: SettingsTab = SettingsTab.GRAFIK
+    val selectedTab: SettingsTab = SettingsTab.GRAFIK,
+    val serverMonitor: ServerMonitorUiState = ServerMonitorUiState()
 )
 
 private data class AudioAndControlSettingsBundle(
@@ -93,7 +101,7 @@ class SettingsHubViewModel(
     wakeLockEnabledFlow: StateFlow<Boolean>,
     isIgnoringBatteryOptimizationsFlow: StateFlow<Boolean>,
     customPlayerNameFlow: StateFlow<String>,
-    connectionStateFlow: StateFlow<ConnectionState>,
+    private val connectionStateFlow: StateFlow<ConnectionState>,
     private val configuredHostLabelProvider: suspend () -> String?,
     private val onSetHaptics: (Boolean) -> Unit,
     private val onSetSfx: (Boolean) -> Unit,
@@ -105,11 +113,14 @@ class SettingsHubViewModel(
     private val onScheduleDownloadWork: suspend () -> Unit,
     private val resolveHomeRealPath: suspend () -> SshResult<String>,
     private val nowEpochMsProvider: () -> Long = { System.currentTimeMillis() },
-    private val dispatchers: AppDispatchers = DefaultAppDispatchers
+    private val dispatchers: AppDispatchers = DefaultAppDispatchers,
+    private val serverMonitorManager: ServerMonitorScriptManager? = null
 ) : ViewModel() {
 
     private val _exportAllowlistFeedback = MutableStateFlow<String?>(null)
     private val _selectedTabOverride = MutableStateFlow<SettingsTab?>(null)
+    private val _serverMonitorState = MutableStateFlow(ServerMonitorUiState())
+    private var serverMonitorJob: Job? = null
 
     private val audioAndControlBundleFlow: Flow<AudioAndControlSettingsBundle> = combine(
         hapticsEnabledFlow,
@@ -164,13 +175,21 @@ class SettingsHubViewModel(
             Triple(worldPrefs, uploadPrefs, exportPrefs)
         }
 
+    private val serverMonitorBundleFlow: Flow<ServerMonitorUiState> = combine(
+        _serverMonitorState,
+        connectionStateFlow
+    ) { monitorState, connState ->
+        monitorState.copy(isConnected = connState is ConnectionState.Connected)
+    }
+
     /** Aliran state UI tunggal yang reaktif dan siap dikoleksi memakai `collectAsStateWithLifecycle()`. */
     val uiState: StateFlow<SettingsHubUiState> = combine(
         coreDataStoresFlow,
         powerConstraintFlow,
         audioAndControlBundleFlow,
-        systemAndIdentityBundleFlow
-    ) { (worldPrefs, uploadPrefs, exportPrefs), powerConstraint, audioControl, sysIdentity ->
+        systemAndIdentityBundleFlow,
+        serverMonitorBundleFlow
+    ) { (worldPrefs, uploadPrefs, exportPrefs), powerConstraint, audioControl, sysIdentity, monitorState ->
         val nowMs = nowEpochMsProvider()
         val anchor = if (worldPrefs.seasonAnchorEpochMs > 0L) worldPrefs.seasonAnchorEpochMs else nowMs
         val seasonStatus = WorldSeasonCalendar.resolveStatus(
@@ -204,7 +223,8 @@ class SettingsHubViewModel(
             uploadPreferences = uploadPrefs,
             exportPreferences = exportPrefs,
             exportAllowlistFeedback = sysIdentity.exportAllowlistFeedback,
-            selectedTab = activeTab
+            selectedTab = activeTab,
+            serverMonitor = monitorState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -218,8 +238,38 @@ class SettingsHubViewModel(
             if (current.seasonAnchorEpochMs <= 0L) {
                 worldPreferencesDataStore.ensureSeasonAnchorInitialized(nowEpochMsProvider())
             }
+            if (SettingsTab.fromStoredName(current.settingsLastTab) == SettingsTab.SERVER &&
+                isSshConnected() &&
+                _serverMonitorState.value.installState == ServerMonitorInstallState.UNKNOWN
+            ) {
+                checkServerMonitorStatus()
+            }
+        }
+        viewModelScope.launch(dispatchers.io) {
+            connectionStateFlow
+                .map { it is ConnectionState.Connected }
+                .distinctUntilChanged()
+                .collect { connected ->
+                    if (connected) {
+                        val activeTab = _selectedTabOverride.value
+                            ?: SettingsTab.fromStoredName(
+                                worldPreferencesDataStore.preferencesFlow.first().settingsLastTab
+                            )
+                        val state = _serverMonitorState.value.installState
+                        if (activeTab == SettingsTab.SERVER &&
+                            (state == ServerMonitorInstallState.UNKNOWN ||
+                                state == ServerMonitorInstallState.ERROR)
+                        ) {
+                            checkServerMonitorStatus()
+                        }
+                    } else {
+                        _serverMonitorState.update { it.copy(isRefreshing = false) }
+                    }
+                }
         }
     }
+
+    private fun isSshConnected(): Boolean = connectionStateFlow.value is ConnectionState.Connected
 
     /** Memilih tab aktif dan menyimpannya ke DataStore agar diingat saat halaman dibuka kembali. */
     fun setSelectedTab(tab: SettingsTab) {
@@ -227,6 +277,280 @@ class SettingsHubViewModel(
         viewModelScope.launch(dispatchers.io) {
             worldPreferencesDataStore.setSettingsLastTab(tab.storageName)
         }
+        if (tab == SettingsTab.SERVER && isSshConnected()) {
+            val state = _serverMonitorState.value.installState
+            if (state == ServerMonitorInstallState.UNKNOWN || state == ServerMonitorInstallState.ERROR) {
+                checkServerMonitorStatus()
+            } else if (state == ServerMonitorInstallState.INSTALLED &&
+                _serverMonitorState.value.snapshot == null &&
+                !_serverMonitorState.value.isRefreshing
+            ) {
+                refreshServerMonitor()
+            }
+        }
+    }
+
+    /**
+     * Memeriksa apakah skrip monitor terpasang & cocok versinya tanpa melakukan pemasangan otomatis.
+     * Bila sudah terpasang (`INSTALLED`), langsung memuat snapshot awal.
+     */
+    fun checkServerMonitorStatus() {
+        val manager = serverMonitorManager ?: return
+        if (!isSshConnected()) {
+            _serverMonitorState.update {
+                it.copy(
+                    isRefreshing = false,
+                    errorMessage = "Hubungkan SSH terlebih dahulu untuk memeriksa monitor server."
+                )
+            }
+            return
+        }
+        val currentState = _serverMonitorState.value.installState
+        if (currentState == ServerMonitorInstallState.INSTALLING ||
+            currentState == ServerMonitorInstallState.UNINSTALLING
+        ) {
+            return
+        }
+        serverMonitorJob?.cancel()
+        serverMonitorJob = viewModelScope.launch(dispatchers.io) {
+            _serverMonitorState.update {
+                it.copy(
+                    isRefreshing = true,
+                    feedbackMessage = null,
+                    errorMessage = null
+                )
+            }
+            when (val statusRes = manager.checkStatus()) {
+                is SshResult.Failure -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = ServerMonitorInstallState.ERROR,
+                            isRefreshing = false,
+                            errorMessage = statusRes.message
+                        )
+                    }
+                }
+                is SshResult.Success -> {
+                    val info = statusRes.data
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = info.state,
+                            installedVersion = info.installedVersion,
+                            expectedVersion = info.expectedVersion,
+                            errorMessage = null
+                        )
+                    }
+                    if (info.state == ServerMonitorInstallState.INSTALLED) {
+                        when (val snapRes = manager.fetchSnapshot()) {
+                            is SshResult.Success -> {
+                                _serverMonitorState.update {
+                                    it.copy(
+                                        isRefreshing = false,
+                                        snapshot = snapRes.data,
+                                        errorMessage = null
+                                    )
+                                }
+                            }
+                            is SshResult.Failure -> {
+                                _serverMonitorState.update {
+                                    it.copy(
+                                        isRefreshing = false,
+                                        errorMessage = snapRes.message
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        _serverMonitorState.update {
+                            it.copy(
+                                isRefreshing = false,
+                                snapshot = if (info.state == ServerMonitorInstallState.NOT_INSTALLED) {
+                                    null
+                                } else {
+                                    it.snapshot
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Memasang atau memperbarui skrip monitor ke server secara eksplisit lalu mengambil snapshot perdana. */
+    fun installServerMonitor() {
+        val manager = serverMonitorManager ?: return
+        if (!isSshConnected()) {
+            _serverMonitorState.update {
+                it.copy(errorMessage = "Hubungkan SSH terlebih dahulu untuk memasang skrip monitor.")
+            }
+            return
+        }
+        val currentState = _serverMonitorState.value.installState
+        if (currentState == ServerMonitorInstallState.INSTALLING ||
+            currentState == ServerMonitorInstallState.UNINSTALLING
+        ) {
+            return
+        }
+        serverMonitorJob?.cancel()
+        serverMonitorJob = viewModelScope.launch(dispatchers.io) {
+            _serverMonitorState.update {
+                it.copy(
+                    installState = ServerMonitorInstallState.INSTALLING,
+                    isRefreshing = true,
+                    feedbackMessage = null,
+                    errorMessage = null
+                )
+            }
+            when (val installRes = manager.installOrUpdateScript()) {
+                is SshResult.Failure -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = ServerMonitorInstallState.ERROR,
+                            isRefreshing = false,
+                            errorMessage = installRes.message
+                        )
+                    }
+                }
+                is SshResult.Success -> {
+                    val installedVer = installRes.data
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = ServerMonitorInstallState.INSTALLED,
+                            installedVersion = installedVer,
+                            feedbackMessage = "Skrip monitor v$installedVer terpasang di ~/.local/lib/roxterm/.",
+                            errorMessage = null
+                        )
+                    }
+                    when (val snapRes = manager.fetchSnapshot()) {
+                        is SshResult.Success -> {
+                            _serverMonitorState.update {
+                                it.copy(
+                                    isRefreshing = false,
+                                    snapshot = snapRes.data,
+                                    errorMessage = null
+                                )
+                            }
+                        }
+                        is SshResult.Failure -> {
+                            _serverMonitorState.update {
+                                it.copy(
+                                    isRefreshing = false,
+                                    errorMessage = snapRes.message
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Memuat ulang snapshot keamanan 24 jam dan metrik sumber daya server secara on-demand. */
+    fun refreshServerMonitor() {
+        val manager = serverMonitorManager ?: return
+        if (!isSshConnected()) {
+            _serverMonitorState.update {
+                it.copy(
+                    isRefreshing = false,
+                    errorMessage = "Hubungkan SSH terlebih dahulu untuk memuat ulang data server."
+                )
+            }
+            return
+        }
+        val currentState = _serverMonitorState.value.installState
+        if (currentState == ServerMonitorInstallState.INSTALLING ||
+            currentState == ServerMonitorInstallState.UNINSTALLING
+        ) {
+            return
+        }
+        serverMonitorJob?.cancel()
+        serverMonitorJob = viewModelScope.launch(dispatchers.io) {
+            _serverMonitorState.update {
+                it.copy(
+                    isRefreshing = true,
+                    feedbackMessage = null,
+                    errorMessage = null
+                )
+            }
+            when (val snapRes = manager.fetchSnapshot()) {
+                is SshResult.Success -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = ServerMonitorInstallState.INSTALLED,
+                            isRefreshing = false,
+                            snapshot = snapRes.data,
+                            feedbackMessage = "Snapshot keamanan & server diperbarui.",
+                            errorMessage = null
+                        )
+                    }
+                }
+                is SshResult.Failure -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            isRefreshing = false,
+                            errorMessage = snapRes.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Menghapus skrip monitor dari server dan mengosongkan snapshot di UI. */
+    fun uninstallServerMonitor() {
+        val manager = serverMonitorManager ?: return
+        if (!isSshConnected()) {
+            _serverMonitorState.update {
+                it.copy(errorMessage = "Hubungkan SSH terlebih dahulu untuk menghapus skrip monitor.")
+            }
+            return
+        }
+        val currentState = _serverMonitorState.value.installState
+        if (currentState == ServerMonitorInstallState.INSTALLING ||
+            currentState == ServerMonitorInstallState.UNINSTALLING
+        ) {
+            return
+        }
+        serverMonitorJob?.cancel()
+        serverMonitorJob = viewModelScope.launch(dispatchers.io) {
+            _serverMonitorState.update {
+                it.copy(
+                    installState = ServerMonitorInstallState.UNINSTALLING,
+                    isRefreshing = true,
+                    feedbackMessage = null,
+                    errorMessage = null
+                )
+            }
+            when (val uninstallRes = manager.uninstallScript()) {
+                is SshResult.Success -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = ServerMonitorInstallState.NOT_INSTALLED,
+                            installedVersion = "",
+                            isRefreshing = false,
+                            snapshot = null,
+                            feedbackMessage = "Skrip monitor dihapus dari server.",
+                            errorMessage = null
+                        )
+                    }
+                }
+                is SshResult.Failure -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            installState = ServerMonitorInstallState.ERROR,
+                            isRefreshing = false,
+                            errorMessage = uninstallRes.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Mengubah sensor/tampilan alamat IP server pada kartu ringkasan keamanan 24 jam. */
+    fun toggleMaskServerIp() {
+        _serverMonitorState.update { it.copy(maskServerIp = !it.maskServerIp) }
     }
 
     /** Mengubah tingkat HD Shader secara langsung (`Off .. Max`). */
@@ -450,7 +774,8 @@ class SettingsHubViewModel(
             onScheduleUploadWork: suspend () -> Unit,
             onScheduleDownloadWork: suspend () -> Unit,
             resolveHomeRealPath: suspend () -> SshResult<String>,
-            dispatchers: AppDispatchers = DefaultAppDispatchers
+            dispatchers: AppDispatchers = DefaultAppDispatchers,
+            serverMonitorManager: ServerMonitorScriptManager? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -477,7 +802,8 @@ class SettingsHubViewModel(
                     onScheduleUploadWork = onScheduleUploadWork,
                     onScheduleDownloadWork = onScheduleDownloadWork,
                     resolveHomeRealPath = resolveHomeRealPath,
-                    dispatchers = dispatchers
+                    dispatchers = dispatchers,
+                    serverMonitorManager = serverMonitorManager
                 ) as T
             }
         }

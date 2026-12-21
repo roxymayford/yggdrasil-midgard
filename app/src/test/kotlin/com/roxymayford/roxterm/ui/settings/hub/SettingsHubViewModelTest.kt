@@ -8,20 +8,29 @@ import com.roxymayford.roxterm.core.power.PowerShaderConstraint
 import com.roxymayford.roxterm.data.local.ExportPreferencesDataStore
 import com.roxymayford.roxterm.data.local.UploadPreferencesDataStore
 import com.roxymayford.roxterm.data.local.WorldPreferencesDataStore
+import com.roxymayford.roxterm.data.monitor.ServerMonitorScriptManager
 import com.roxymayford.roxterm.domain.model.AgentUploadPreset
 import com.roxymayford.roxterm.domain.model.ConnectionState
 import com.roxymayford.roxterm.domain.model.DownloadNetworkPolicy
 import com.roxymayford.roxterm.domain.model.HdShaderLevel
 import com.roxymayford.roxterm.domain.model.PowerDowngradeReason
 import com.roxymayford.roxterm.domain.model.SeasonOverrideMode
+import com.roxymayford.roxterm.domain.model.ServerMonitorInstallState
+import com.roxymayford.roxterm.domain.model.SshProfile
 import com.roxymayford.roxterm.domain.model.UploadNetworkPolicy
 import com.roxymayford.roxterm.domain.model.WeatherOverrideMode
 import com.roxymayford.roxterm.domain.model.WorldSeason
+import com.roxymayford.roxterm.domain.repository.RemoteDirEntry
+import com.roxymayford.roxterm.domain.repository.RemoteStatInfo
+import com.roxymayford.roxterm.domain.repository.SftpBrowseChannel
+import com.roxymayford.roxterm.domain.repository.SshPtySession
+import com.roxymayford.roxterm.domain.repository.SshRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.resetMain
@@ -29,10 +38,13 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
+import java.security.MessageDigest
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsHubViewModelTest {
@@ -245,6 +257,243 @@ class SettingsHubViewModelTest {
         } finally {
             vm.viewModelScope.cancel()
             Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `server monitor tab checks without auto-install, installs on button, toggles IP mask, and uninstalls`() =
+        runTest {
+            Dispatchers.setMain(Dispatchers.Unconfined)
+
+            val worldStore = WorldPreferencesDataStore(
+                produceFile = { tempDir.resolve("srv_world.preferences_pb").toFile() },
+                dispatchers = testDispatchers,
+                scope = backgroundScope
+            )
+            val uploadStore = UploadPreferencesDataStore(
+                dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+                    tempDir.resolve("srv_upload.preferences_pb").toFile()
+                },
+                dispatchers = testDispatchers
+            )
+            val exportStore = ExportPreferencesDataStore(
+                dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+                    tempDir.resolve("srv_export.preferences_pb").toFile()
+                },
+                dispatchers = testDispatchers
+            )
+
+            val scriptBytes = "#!/usr/bin/env python3\nprint('ok')\n".toByteArray(Charsets.UTF_8)
+            val expectedSha = MessageDigest.getInstance("SHA-256")
+                .digest(scriptBytes)
+                .joinToString("") { "%02x".format(it) }
+
+            val fakeSshRepo = FakeHubServerSshRepository(expectedSha256 = expectedSha)
+            val monitorManager = ServerMonitorScriptManager(
+                sshRepository = fakeSshRepo,
+                dispatchers = testDispatchers,
+                scriptBytesProvider = { scriptBytes }
+            )
+
+            val powerFlow = MutableStateFlow(PowerShaderConstraint.NONE)
+            val boolTrueFlow = MutableStateFlow(true)
+            val boolFalseFlow = MutableStateFlow(false)
+            val sfxVolFlow = MutableStateFlow(80)
+            val customNameFlow = MutableStateFlow("")
+            val connectionFlow = MutableStateFlow<ConnectionState>(
+                ConnectionState.Connected("ubuntu@100.64.12.34:22", 12L)
+            )
+
+            val vm = SettingsHubViewModel(
+                worldPreferencesDataStore = worldStore,
+                uploadPreferencesDataStore = uploadStore,
+                exportPreferencesDataStore = exportStore,
+                powerConstraintFlow = powerFlow,
+                hapticsEnabledFlow = boolTrueFlow,
+                sfxEnabledFlow = boolTrueFlow,
+                sfxVolumePercentFlow = sfxVolFlow,
+                reducedMotionEnabledFlow = boolFalseFlow,
+                wakeLockEnabledFlow = boolFalseFlow,
+                isIgnoringBatteryOptimizationsFlow = boolTrueFlow,
+                customPlayerNameFlow = customNameFlow,
+                connectionStateFlow = connectionFlow,
+                configuredHostLabelProvider = { "ubuntu@100.64.12.34:22" },
+                onSetHaptics = {},
+                onSetSfx = {},
+                onSetSfxVolume = {},
+                onSetReducedMotion = {},
+                onSetWakeLock = {},
+                onSetCustomPlayerName = {},
+                onScheduleUploadWork = {},
+                onScheduleDownloadWork = {},
+                resolveHomeRealPath = { SshResult.Success("/home/ubuntu") },
+                nowEpochMsProvider = { 1_750_000_000_000L },
+                dispatchers = testDispatchers,
+                serverMonitorManager = monitorManager
+            )
+
+            try {
+                val collectJob = backgroundScope.launch(Dispatchers.Unconfined) {
+                    vm.uiState.collect {}
+                }
+
+                vm.uiState.first { it.isInitialized }
+
+                // 1. Memilih tab SERVER saat terhubung hanya mengecek status TANPA auto-install.
+                vm.setSelectedTab(SettingsTab.SERVER)
+                val notInstalledState = vm.uiState.first {
+                    it.selectedTab == SettingsTab.SERVER &&
+                        it.serverMonitor.installState == ServerMonitorInstallState.NOT_INSTALLED &&
+                        !it.serverMonitor.isRefreshing
+                }
+                assertEquals(ServerMonitorInstallState.NOT_INSTALLED, notInstalledState.serverMonitor.installState)
+                assertNull(notInstalledState.serverMonitor.snapshot)
+                assertEquals(0, fakeSshRepo.sftpWriteCount)
+                assertTrue(notInstalledState.serverMonitor.isConnected)
+                assertTrue(notInstalledState.serverMonitor.maskServerIp)
+
+                // 2. Menekan tombol pasang -> SFTP upload + verifikasi + ambil snapshot awal.
+                vm.installServerMonitor()
+                val installedState = vm.uiState.first {
+                    it.serverMonitor.installState == ServerMonitorInstallState.INSTALLED &&
+                        it.serverMonitor.snapshot != null &&
+                        !it.serverMonitor.isRefreshing
+                }
+                assertEquals(1, fakeSshRepo.sftpWriteCount)
+                assertEquals("1.0.0", installedState.serverMonitor.installedVersion)
+                assertTrue(installedState.serverMonitor.feedbackMessage?.contains("terpasang") == true)
+                val snapshot = installedState.serverMonitor.snapshot
+                assertNotNull(snapshot)
+                assertEquals("vps-prod", snapshot?.security?.hostname)
+                assertEquals("active", snapshot?.security?.fail2banStatus)
+                assertEquals(37, snapshot?.security?.failedLoginAttempts24h)
+                assertEquals(5, snapshot?.security?.bannedLast24h)
+                assertEquals(2, snapshot?.security?.currentlyBanned)
+                assertEquals(19, snapshot?.security?.totalBanned)
+
+                // 3. Toggle sensor IP membalik maskServerIp.
+                vm.toggleMaskServerIp()
+                val unmaskedState = vm.uiState.first { !it.serverMonitor.maskServerIp }
+                assertFalse(unmaskedState.serverMonitor.maskServerIp)
+
+                vm.toggleMaskServerIp()
+                val remaskedState = vm.uiState.first { it.serverMonitor.maskServerIp }
+                assertTrue(remaskedState.serverMonitor.maskServerIp)
+
+                // 4. Hapus agen -> rm -f skrip di server, state kembali NOT_INSTALLED, snapshot kosong.
+                vm.uninstallServerMonitor()
+                val uninstalledState = vm.uiState.first {
+                    it.serverMonitor.installState == ServerMonitorInstallState.NOT_INSTALLED &&
+                        it.serverMonitor.snapshot == null &&
+                        !it.serverMonitor.isRefreshing
+                }
+                assertEquals(ServerMonitorInstallState.NOT_INSTALLED, uninstalledState.serverMonitor.installState)
+                assertNull(uninstalledState.serverMonitor.snapshot)
+                assertEquals("", uninstalledState.serverMonitor.installedVersion)
+                assertTrue(uninstalledState.serverMonitor.feedbackMessage?.contains("dihapus") == true)
+                assertTrue(
+                    fakeSshRepo.executedCommands.any {
+                        it == """rm -f -- "${'$'}HOME/.local/lib/roxterm/roxterm-monitor.py""""
+                    }
+                )
+
+                collectJob.cancel()
+            } finally {
+                vm.viewModelScope.cancel()
+                Dispatchers.resetMain()
+            }
+        }
+
+    private class FakeHubServerSshRepository(
+        private val expectedSha256: String
+    ) : SshRepository {
+        override val connectionState: StateFlow<ConnectionState> =
+            MutableStateFlow(ConnectionState.Connected("ubuntu@100.64.12.34:22", 12L))
+
+        val executedCommands = mutableListOf<String>()
+        var sftpWriteCount: Int = 0
+        private var installedOnServer: Boolean = false
+
+        override suspend fun connect(profile: SshProfile): SshResult<Unit> = SshResult.Success(Unit)
+
+        override suspend fun disconnect() = Unit
+
+        override suspend fun execCommand(command: String, timeoutSeconds: Long): SshResult<String> {
+            executedCommands += command
+            return when {
+                command.startsWith("rm -f --") -> {
+                    installedOnServer = false
+                    SshResult.Success("")
+                }
+                command.contains(" version") -> {
+                    if (!installedOnServer) {
+                        SshResult.Success("__ROXTERM_MONITOR_NOT_INSTALLED__\n")
+                    } else {
+                        SshResult.Success("""{"status":"OK","version":"1.0.0","sha256":"$expectedSha256"}""")
+                    }
+                }
+                command.contains(" snapshot") -> {
+                    val snapshotJson = "{" +
+                        "\"status\":\"OK\",\"version\":\"1.0.0\",\"hostname\":\"vps-prod\"," +
+                        "\"serverIp\":\"100.64.12.34\",\"reportDate\":\"20 Dec 2026\"," +
+                        "\"reportTime\":\"23.07\",\"uptimeSec\":86400,\"cpuCores\":2," +
+                        "\"cpuPercent\":14.0,\"load1\":0.30,\"load5\":0.25,\"load15\":0.20," +
+                        "\"memUsedMb\":850,\"memTotalMb\":1945,\"swapUsedMb\":32," +
+                        "\"swapTotalMb\":512,\"diskUsedGb\":12.4,\"diskTotalGb\":40.0," +
+                        "\"tmuxSessionCount\":2,\"sshClientCount\":1,\"fail2banStatus\":\"active\"," +
+                        "\"failedLoginAttempts24h\":37,\"bannedLast24h\":5,\"currentlyBanned\":2," +
+                        "\"totalBanned\":19,\"topAggressiveIps\":[{\"ip\":\"45.148.10.92\"," +
+                        "\"attempts\":18}],\"successfulExternalLogins\":[{\"ip\":\"100.64.12.34\"," +
+                        "\"user\":\"ubuntu\",\"count\":1}],\"permissionNote\":\"\"}"
+                    SshResult.Success(snapshotJson)
+                }
+                else -> SshResult.Success("")
+            }
+        }
+
+        override suspend fun openTmuxPtySession(
+            sessionName: String,
+            cols: Int,
+            rows: Int,
+            widthPx: Int,
+            heightPx: Int
+        ): SshResult<SshPtySession> = SshResult.Failure.CommandRejected("unused")
+
+        override suspend fun openBrowseSftpChannel(): SshResult<SftpBrowseChannel> {
+            return SshResult.Success(
+                object : SftpBrowseChannel {
+                    override suspend fun canonicalize(remotePath: String): SshResult<String> {
+                        return SshResult.Success("/home/ubuntu")
+                    }
+
+                    override suspend fun lstatOrNull(remotePath: String): SshResult<RemoteStatInfo?> {
+                        return SshResult.Success(null)
+                    }
+
+                    override suspend fun mkdirWithPermissions(
+                        remotePath: String,
+                        permissionsMode: Int
+                    ): SshResult<Unit> = SshResult.Success(Unit)
+
+                    override suspend fun listDirectory(remotePath: String): SshResult<List<RemoteDirEntry>> {
+                        return SshResult.Success(emptyList())
+                    }
+
+                    override suspend fun writeScriptFileWithPermissions(
+                        remoteDirChain: List<String>,
+                        remoteFilePath: String,
+                        contentBytes: ByteArray,
+                        dirPermissions: Int,
+                        filePermissions: Int
+                    ): SshResult<Unit> {
+                        sftpWriteCount += 1
+                        installedOnServer = true
+                        return SshResult.Success(Unit)
+                    }
+
+                    override fun close() = Unit
+                }
+            )
         }
     }
 }

@@ -41,6 +41,7 @@ import com.roxymayford.roxterm.data.local.room.ButlerDatabase
 import com.roxymayford.roxterm.data.local.UploadPreferencesDataStore
 import com.roxymayford.roxterm.data.local.UploadQueueDataStore
 import com.roxymayford.roxterm.data.local.WorldPreferencesDataStore
+import com.roxymayford.roxterm.data.monitor.ServerMonitorScriptManager
 import com.roxymayford.roxterm.midgard.kernel.KernelClient
 import com.roxymayford.roxterm.midgard.kernel.KernelStatus
 import com.roxymayford.roxterm.midgard.kernel.MidgardMemoryGuard
@@ -186,6 +187,11 @@ class AppDependencies private constructor(
     val homeDirectoryBrowser: HomeDirectoryBrowser = HomeDirectoryBrowser(sshRepository, dispatchers)
     val exportLruCache: ExportLruCache = ExportLruCache(appContext, dispatchers = dispatchers)
     val serverExportScriptManager: ServerExportScriptManager = ServerExportScriptManager(
+        context = appContext,
+        sshRepository = sshRepository,
+        dispatchers = dispatchers
+    )
+    val serverMonitorScriptManager: ServerMonitorScriptManager = ServerMonitorScriptManager(
         context = appContext,
         sshRepository = sshRepository,
         dispatchers = dispatchers

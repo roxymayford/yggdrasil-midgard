@@ -18,11 +18,29 @@ import org.junit.jupiter.api.Test
 class SettingsHubLogicTest {
 
     @Test
+    fun `SettingsTab contains 6 ordered tabs including SERVER`() {
+        assertEquals(6, SettingsTab.entries.size)
+        assertEquals(
+            listOf(
+                SettingsTab.GRAFIK,
+                SettingsTab.SUARA,
+                SettingsTab.KONTROL,
+                SettingsTab.FILE,
+                SettingsTab.SERVER,
+                SettingsTab.SISTEM
+            ),
+            SettingsTab.entries
+        )
+    }
+
+    @Test
     fun `SettingsTab parses stored names case-insensitively and falls back to GRAFIK`() {
         assertEquals(SettingsTab.GRAFIK, SettingsTab.fromStoredName("GRAFIK"))
         assertEquals(SettingsTab.SUARA, SettingsTab.fromStoredName("suara"))
         assertEquals(SettingsTab.KONTROL, SettingsTab.fromStoredName(" Kontrol "))
         assertEquals(SettingsTab.FILE, SettingsTab.fromStoredName("FILE"))
+        assertEquals(SettingsTab.SERVER, SettingsTab.fromStoredName("SERVER"))
+        assertEquals(SettingsTab.SERVER, SettingsTab.fromStoredName("server"))
         assertEquals(SettingsTab.SISTEM, SettingsTab.fromStoredName("SISTEM"))
         assertEquals(SettingsTab.GRAFIK, SettingsTab.fromStoredName(null))
         assertEquals(SettingsTab.GRAFIK, SettingsTab.fromStoredName("UNKNOWN_TAB"))
