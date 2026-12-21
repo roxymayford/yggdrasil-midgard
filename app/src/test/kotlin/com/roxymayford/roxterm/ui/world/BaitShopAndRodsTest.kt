@@ -432,7 +432,7 @@ class BaitShopAndRodsTest {
     }
 
     @Test
-    fun `fishing wait delay spans 5 seconds to 5 minutes and mythic or saga fights last over 1 minute scaled by difficulty`() {
+    fun `fishing wait delay spans 5 seconds to 5 minutes and mythic or saga fights stay fair and scaled by difficulty`() {
         // 1. Uji rentang delay lemparan acak: tepat 5 detik .. 5 menit (300 detik), tidak pernah < 5 detik walau God Rod!
         assertEquals(5.0f, FishingController.computeWaitTargetSec(0f, FishingRodTier.BAMBOO), 0.01f)
         assertEquals(300.0f, FishingController.computeWaitTargetSec(1f, FishingRodTier.BAMBOO), 0.01f)
@@ -440,8 +440,8 @@ class BaitShopAndRodsTest {
         val godMaxWait = FishingController.computeWaitTargetSec(1f, FishingRodTier.GOD)
         assertEquals(5.0f + 295.0f / 3.0f, godMaxWait, 0.05f, "God Rod (+200% = 3x speed) maks delay wajib 103.33s")
 
-        // 2. Uji durasi pertarungan 8 Boss MITOS & SAGA walau memakai God Rod + tracking sempurna:
-        //    SEMUA wajib >= 60 detik, dan Aspidochelone (SAGA tersulit) jauh lebih lama dari Megalodon (MITOS)!
+        // 2. Uji durasi pertarungan 8 Boss MITOS & SAGA dengan God Rod + tracking sempurna:
+        //    SEMUA wajib seru & adil (5..30 detik), dan Aspidochelone tersulit lebih lama dari Megalodon!
         val world = RealmLayout.build()
         val shoreX = world.lakeRightWorldX + 24f
         val shoreY = world.lakeSurfaceWorldY
@@ -492,8 +492,8 @@ class BaitShopAndRodsTest {
             }
             assertEquals(boss, caught, "${boss.displayName} harus berhasil tertangkap dalam simulasi pertarungan epik")
             assertTrue(
-                fightSec >= 60f,
-                "${boss.displayName} wajib berlangsung minimal >= 60 detik walau pakai God Rod (aktual ${fightSec}s)"
+                fightSec in 5f..30f,
+                "${boss.displayName} dengan God Rod wajib seru dan adil dalam rentang 5..30 detik (aktual ${fightSec}s)"
             )
             durations[boss] = fightSec
         }

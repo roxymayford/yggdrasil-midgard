@@ -974,13 +974,15 @@ class RealmLayoutTest {
         val map = world.tileMap
         val tuning = PlatformerTuning()
 
-        // 1. Air jump sets justAirJumped = true alongside justDoubleJumped.
-        val jumper = PlayerBody(posX = world.spawnX, posY = world.spawnY, grounded = true)
+        // 1. Air jump sets justAirJumped = true alongside justDoubleJumped
+        //    (use open sky away from WORLD_LOCK at spawnX).
+        val jumper = PlayerBody(posX = world.spawnX + 64f, posY = world.spawnY, grounded = true)
         PlatformerPhysics.step(jumper, InputState(jumpPressed = true, jumpHeld = true), map, tuning)
         assertFalse(jumper.justAirJumped, "Initial ground jump must not set justAirJumped")
         repeat(8) {
             PlatformerPhysics.step(jumper, InputState(jumpHeld = true), map, tuning)
         }
+        assertFalse(jumper.grounded, "Player must remain airborne in open sky before double jump")
         PlatformerPhysics.step(jumper, InputState(jumpPressed = true, jumpHeld = true), map, tuning)
         assertTrue(jumper.justDoubleJumped, "Second jump in mid-air must set justDoubleJumped")
         assertTrue(jumper.justAirJumped, "Second jump in mid-air must set justAirJumped")
