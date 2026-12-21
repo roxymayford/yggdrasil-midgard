@@ -56,7 +56,7 @@ class HellBattlegroundController {
     var heroComboWindowSec: Float = 0f
         private set
     var heroGuaranteedCrit: Boolean = false
-        private set
+        internal set
     var heroHurtFlashSec: Float = 0f
         private set
     var heroDashVelocityX: Float = 0f
