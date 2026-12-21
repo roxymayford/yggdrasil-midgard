@@ -278,11 +278,13 @@ class HellBattlegroundTest {
         assertTrue(HellHeroForm.NIGHTBORNE.moveSpeedMult > HellHeroForm.HELL_KNIGHT.moveSpeedMult)
         assertTrue(HellHeroForm.NIGHTBORNE.critChance > HellHeroForm.HELL_KNIGHT.critChance)
 
-        // Skill HOLY milik HELL_KNIGHT memicu holy_vfx_02_pillar & holy_vfx_01_impact!
-        val holyFeedback = ctrl.triggerSkill(hellX, floorY, facingRight = true)
+        // Skill HOLY milik HELL_KNIGHT memicu holy_vfx_02_pillar & holy_vfx_01_impact (uji di controller terpisah agar cooldown NIGHTBORNE bersih).
+        val holyCtrl = HellBattlegroundController()
+        assertTrue(holyCtrl.tryEnterBattleMode(hellX, floorY, world))
+        val holyFeedback = holyCtrl.triggerSkill(hellX, floorY, facingRight = true)
         assertTrue(holyFeedback.triggered)
-        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
-        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_01_impact" })
+        assertTrue(holyCtrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
+        assertTrue(holyCtrl.activeVfx.any { it.active && it.stripId == "holy_vfx_01_impact" })
 
         // Swap form -> NIGHTBORNE memicu cooldown 6 detik dan menolak spam swap langsung!
         assertTrue(ctrl.requestSwapForm(hellX, floorY))
@@ -461,26 +463,27 @@ class HellBattlegroundTest {
     fun `hell knight holds sword during combat and sheathes after 5_5s idle`() {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
-        val hellX = world.zoneBounds.hellEndWorldX - 180f
-        assertTrue(ctrl.tryEnterBattleMode(hellX, world.spawnY, world))
+        val safeBridgeX = world.hellThresholdRightX - 160f
+        val safeBridgeY = 18f * 32f
+        assertTrue(ctrl.tryEnterBattleMode(safeBridgeX, safeBridgeY, world))
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
 
         // Baru masuk / baru menyerang -> lari memakai sprite run normal, diam memegang pedang (idle_armed)!
-        ctrl.step(0.05f, world, hellX, world.spawnY, 80f, 0f, true, false)
+        ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 80f, 0f, true, false)
         assertEquals("run", ctrl.heroAnimClip)
-        ctrl.step(0.05f, world, hellX, world.spawnY, 0f, 0f, true, false)
+        ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false)
         assertEquals("idle_armed", ctrl.heroAnimClip)
 
         // Setelah diam ~6 detik (rentang 4-7 detik) tanpa menyerang -> sarungkan pedang balik ke idle biasa!
         repeat(125) {
-            ctrl.step(0.05f, world, hellX, world.spawnY, 0f, 0f, true, false)
+            ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false)
         }
         assertEquals("idle", ctrl.heroAnimClip, "Knight should sheathe sword back to unarmed idle after 4-7s idle")
-        ctrl.step(0.05f, world, hellX, world.spawnY, 80f, 0f, true, false)
+        ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 80f, 0f, true, false)
         assertEquals("run", ctrl.heroAnimClip, "Knight stays unarmed when running until next attack/skill")
 
         // Begitu menyerang lagi -> langsung cabut pedang!
-        ctrl.triggerBasicAttack(hellX, world.spawnY, facingRight = true)
+        ctrl.triggerBasicAttack(safeBridgeX, safeBridgeY, facingRight = true)
         assertTrue(ctrl.knightWeaponArmedSec >= 5.0f)
     }
 }

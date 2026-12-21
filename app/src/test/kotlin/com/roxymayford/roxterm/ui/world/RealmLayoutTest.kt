@@ -374,12 +374,9 @@ class RealmLayoutTest {
         var fellIntoValley = false
         var crossedBridge = false
         for (t in 1..180) {
-            val jumpOntoBridge = bridgeCrosser.grounded &&
-                abs(bridgeCrosser.posY - 19f * 32f) < 0.5f &&
-                bridgeCrosser.posX > 38f * 32f
             PlatformerPhysics.step(
                 body = bridgeCrosser,
-                input = InputState(left = true, jumpPressed = jumpOntoBridge, jumpHeld = jumpOntoBridge),
+                input = InputState(left = true, jumpPressed = (t == 1), jumpHeld = (t <= 15)),
                 tileMap = world.tileMap,
                 tuning = tuning
             )

@@ -633,7 +633,7 @@ class HellBattlegroundController {
         for (i in enemies.indices) {
             val enemy = enemies[i]
             val result = stepEnemy(enemy, dt, playerX, playerY, playerVx, currentSection.index)
-            if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.isAlive) {
+            if (enemy.kind == HellEnemyKind.DEMON_LORD && enemy.isAlive && enemy.bossAwakened) {
                 bossAliveNow = true
             }
             if (result.gold > 0) {
