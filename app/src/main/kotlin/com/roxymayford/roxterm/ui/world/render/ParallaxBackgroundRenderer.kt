@@ -469,18 +469,19 @@ object ParallaxBackgroundRenderer {
 
     private const val BG_WORLD_TOP_Y = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE - 264f
 
-    private val hellZenithColor = Color(0xFF284B7A)
+    private val hellZenithColor = Color(0xFF2E5A89)
     private val earthZenithColor = Color(0xFF265BB8)
     private val heavenZenithColor = Color(0xFF54A8FF)
 
-    private val hellUpperCapColor = Color(0xFF1A345C)
+    private val hellUpperCapColor = Color(0xFF29466E)
+    private val hellHorizonFillColor = Color(0xFF34355F)
     private val earthSpringUpperCapColor = Color(0xFF121E48)
     private val earthSummerUpperCapColor = Color(0xFF0E235C)
     private val earthAutumnUpperCapColor = Color(0xFF171E38)
     private val earthWinterUpperCapColor = Color(0xFF0D1B36)
     private val heavenUpperCapColor = Color(0xFF1D4494)
 
-    private val hellFallbackMid = Color(0xFF4778B4)
+    private val hellFallbackMid = Color(0xFF4E89C6)
     private val earthFallbackMid = Color(0xFF6AC0EE)
     private val earthSummerZenithColor = Color(0xFF1C4BA8)
     private val earthSummerFallbackMid = Color(0xFF67C6F5)
@@ -617,6 +618,7 @@ object ParallaxBackgroundRenderer {
                 zoneBg = backgrounds.hell,
                 upperCapColor = hellUpperCapColor,
                 isEarthZone = false,
+                isHellZone = true,
                 activeSeason = activeSeason,
                 zoneBounds = zoneBounds,
                 celestialSun = backgrounds.celestialSun,
@@ -778,14 +780,30 @@ object ParallaxBackgroundRenderer {
         speeds: ParallaxSpeeds,
         daySeconds: Float,
         elapsedMs: Long,
-        reduceFlashing: Boolean
+        reduceFlashing: Boolean,
+        isHellZone: Boolean = false
     ) {
         if (rightPx <= leftPx) return
+        val zoneBgTop = if (isHellZone) {
+            bgScreenTop - (64f * worldScale).roundToInt()
+        } else {
+            bgScreenTop
+        }
         drawScope.clipRect(left = leftPx, top = 0f, right = rightPx, bottom = viewportH) {
-            if (bgScreenTop > 0) {
+            if (isHellZone) {
+                val bottomY = (zoneBgTop + scaledBgH).toFloat()
+                if (bottomY < viewportH) {
+                    drawScope.drawRect(
+                        color = hellHorizonFillColor,
+                        topLeft = Offset(leftPx, bottomY.coerceAtLeast(0f)),
+                        size = Size(rightPx - leftPx, viewportH - bottomY.coerceAtLeast(0f))
+                    )
+                }
+            }
+            if (zoneBgTop > 0) {
                 val upperH = zoneBg.upperSky.height
                 val scaledUpperH = (upperH * worldScale).roundToInt().coerceAtLeast(1)
-                val upperTop = ParallaxBackgroundMath.computeUpperSkyTop(bgScreenTop, scaledUpperH)
+                val upperTop = ParallaxBackgroundMath.computeUpperSkyTop(zoneBgTop, scaledUpperH)
                 if (upperTop > 0) {
                     drawScope.drawRect(
                         color = upperCapColor,
@@ -812,7 +830,7 @@ object ParallaxBackgroundRenderer {
                 bitmap = zoneBg.sky,
                 spanLeft = leftPx,
                 spanRight = rightPx,
-                dstY = bgScreenTop,
+                dstY = zoneBgTop,
                 srcW = bgW,
                 srcH = bgH,
                 scaledW = scaledBgW,
@@ -941,7 +959,7 @@ object ParallaxBackgroundRenderer {
                 bitmap = zoneBg.far,
                 spanLeft = leftPx,
                 spanRight = rightPx,
-                dstY = bgScreenTop,
+                dstY = zoneBgTop,
                 srcW = bgW,
                 srcH = bgH,
                 scaledW = scaledBgW,
@@ -954,7 +972,7 @@ object ParallaxBackgroundRenderer {
                 bitmap = zoneBg.near,
                 spanLeft = leftPx,
                 spanRight = rightPx,
-                dstY = bgScreenTop,
+                dstY = zoneBgTop,
                 srcW = bgW,
                 srcH = bgH,
                 scaledW = scaledBgW,

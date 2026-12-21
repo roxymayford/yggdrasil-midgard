@@ -236,8 +236,10 @@ object TileMapRenderer {
      */
     fun bake(
         tileMap: TileMap,
-        tileset: LoadedTilesetAtlas?
+        tileset: LoadedTilesetAtlas?,
+        hellEndTileX: Int = -1
     ): BakedTileMap {
+        val detectedHellEndTx = if (hellEndTileX >= 0) hellEndTileX else detectHellEndTileX(tileMap)
         val tileSize = tileMap.tileSize
         val chunkSizePx = CHUNK_TILES * tileSize
         val chunksX = ceil(tileMap.width.toDouble() / CHUNK_TILES).toInt().coerceAtLeast(1)
@@ -334,7 +336,8 @@ object TileMapRenderer {
                             srcRect = srcRect,
                             dstRect = dstRect,
                             tx = tx,
-                            ty = ty
+                            ty = ty,
+                            isHellZone = tx <= detectedHellEndTx
                         )
                     }
 
@@ -369,7 +372,8 @@ object TileMapRenderer {
                             srcRect = srcRect,
                             dstRect = dstRect,
                             tx = tx,
-                            ty = ty
+                            ty = ty,
+                            isHellZone = tx <= detectedHellEndTx
                         )
                     }
                 }
@@ -1016,6 +1020,101 @@ object TileMapRenderer {
         }
     }
 
+    private fun detectHellEndTileX(tileMap: TileMap): Int {
+        for (tx in 0 until tileMap.width) {
+            for (ty in 0 until tileMap.height) {
+                val tile = tileMap.tileAt(tx, ty)
+                if (tile == TileType.GRASS_TOP || tile == TileType.DIRT ||
+                    tile == TileType.WATER || tile == TileType.WATER_DEEP ||
+                    tile == TileType.CLOUD_TOP || tile == TileType.MARBLE_BRICK
+                ) {
+                    return tx - 1
+                }
+            }
+        }
+        return -1
+    }
+
+    private fun drawHellBedrockTile(
+        canvas: Canvas,
+        paint: Paint,
+        x: Int,
+        y: Int,
+        s: Int,
+        tx: Int,
+        ty: Int
+    ) {
+        // Dasar teal-pinus abisal mulus (#051417) agar menyatu alami tanpa pola kotak grid atau bintik ungu.
+        paint.color = 0xFF051417.toInt()
+        canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
+        val h = ((tx * 73856093) xor (ty * 19349663)) and 0x7FFFFFFF
+        val variant = h % 5
+        if (variant == 0 || variant == 2) {
+            paint.color = 0xFF0B2226.toInt()
+            val ox = (h shr 3) % 18
+            val oy = (h shr 7) % 18
+            canvas.drawRect(x + ox.toFloat(), y + oy.toFloat(), x + ox + 6f, y + oy + 3f, paint)
+        }
+        if (variant == 1 || variant == 3) {
+            paint.color = 0xFF081B1F.toInt()
+            val ox = (h shr 5) % 20
+            val oy = (h shr 9) % 20
+            canvas.drawRect(x + ox.toFloat(), y + oy.toFloat(), x + ox + 8f, y + oy + 2f, paint)
+        }
+        if (variant == 4) {
+            paint.color = 0xFF0B2226.toInt()
+            val ox = (h shr 4) % 22
+            val oy = (h shr 8) % 22
+            canvas.drawRect(x + ox.toFloat(), y + oy.toFloat(), x + ox + 4f, y + oy + 2f, paint)
+        }
+    }
+
+    private fun enrichHellMossySilhouette(
+        canvas: Canvas,
+        paint: Paint,
+        autotileMask: Int,
+        x: Int,
+        y: Int,
+        s: Int,
+        tx: Int,
+        ty: Int
+    ) {
+        val exposedNorth = (autotileMask and TileMap.MASK_NORTH) == 0
+        val exposedSouth = (autotileMask and TileMap.MASK_SOUTH) == 0
+        val seed = (tx * 29 + ty * 13) and 7
+
+        // Variasi lumut & bintik teal halus agar blok obsidian tebal tidak terlihat rata.
+        paint.color = 0xFF0B2226.toInt()
+        canvas.drawRect(x + 4f + (seed and 3) * 2f, y + 14f, x + 12f + (seed and 3) * 2f, y + 17f, paint)
+        if ((tx + ty) % 2 == 0) {
+            paint.color = 0xFF001B23.toInt()
+            canvas.drawRect(x + 18f - (seed and 3), y + 22f, x + 24f - (seed and 3), y + 25f, paint)
+        }
+
+        if (exposedNorth) {
+            paint.color = 0xFF1A3D34.toInt()
+            canvas.drawRect(x + (seed % 5) * 2f, y - 1f, x + 6f + (seed % 5) * 2f, y + 2f, paint)
+            paint.color = 0xFF2B5B47.toInt()
+            canvas.drawRect(x + 12f + (seed % 4), y - 2f, x + 18f + (seed % 4), y + 1f, paint)
+            if (seed % 3 == 0) {
+                paint.color = 0xFFE88868.toInt()
+                canvas.drawRect(x + 8f + (seed and 3), y + 1f, x + 11f + (seed and 3), y + 3f, paint)
+            }
+        }
+
+        if (exposedSouth) {
+            // Jumbai lumut gantung organik di sisi bawah pulau langit Stringstar.
+            paint.color = 0xFF051417.toInt()
+            canvas.drawRect(x + 3f + (seed % 3), y + s - 2f, x + 8f + (seed % 3), y + s + 1f, paint)
+            canvas.drawRect(x + 18f - (seed % 4), y + s - 2f, x + 24f - (seed % 4), y + s + 2f, paint)
+            paint.color = 0xFF1A3D34.toInt()
+            canvas.drawRect(x + 4f + (seed % 3), y + s - 1f, x + 7f + (seed % 3), y + s + 1f, paint)
+            if ((tx + seed) % 2 == 0) {
+                canvas.drawRect(x + 19f - (seed % 4), y + s, x + 23f - (seed % 4), y + s + 2f, paint)
+            }
+        }
+    }
+
     private fun drawStaticTile(
         canvas: Canvas,
         paint: Paint,
@@ -1031,8 +1130,13 @@ object TileMapRenderer {
         srcRect: Rect,
         dstRect: Rect,
         tx: Int,
-        ty: Int
+        ty: Int,
+        isHellZone: Boolean = false
     ) {
+        if (isHellZone && tileType == TileType.BEDROCK) {
+            drawHellBedrockTile(canvas, paint, localX, localY, tileSize, tx, ty)
+            return
+        }
         if (tileset != null && tilesBmp != null) {
             val tileKey = when (tileType) {
                 TileType.BEDROCK -> "bedrock"
@@ -1079,6 +1183,11 @@ object TileMapRenderer {
                 dstRect.set(localX, localY, localX + tileSize, localY + tileSize)
                 if (srcRect.right <= tilesBmp.width && srcRect.bottom <= tilesBmp.height) {
                     canvas.drawBitmap(tilesBmp, srcRect, dstRect, paint)
+                    if (isHellZone &&
+                        (tileType == TileType.OBSIDIAN_TOP || tileType == TileType.OBSIDIAN_BRICK)
+                    ) {
+                        enrichHellMossySilhouette(canvas, paint, autotileMask, localX, localY, tileSize, tx, ty)
+                    }
                     return
                 }
             }

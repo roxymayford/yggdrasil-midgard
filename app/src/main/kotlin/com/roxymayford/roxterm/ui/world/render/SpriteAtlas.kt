@@ -1034,47 +1034,53 @@ class SpriteAtlasLoader(
     }
 
     private fun fillHellUpperSky(pixels: IntArray, width: Int, height: Int) {
-        val apexTwilight = 0xFF1A345C.toInt()
-        val midTwilight = 0xFF21406C.toInt()
-        val zenithTwilight = 0xFF284B7A.toInt()
-        val starlightMist = 0xFF335C91.toInt()
-        val starPaleBlue = 0xFFC8EFFF.toInt()
-        val starGold = 0xFFFFE58F.toInt()
-        val starCoral = 0xFFFFA872.toInt()
+        val apexTwilight = 0xFF29466E.toInt()
+        val midTwilight = 0xFF2D507C.toInt()
+        val steelTwilight = 0xFF325380.toInt()
+        val bg0TopBlue = 0xFF2E5A89.toInt()
+        val stripeBlue = 0xFF3B6B9C.toInt()
+        val starBright = 0xFF4E89C6.toInt()
+        val starSoft = 0xFF6B9FD4.toInt()
 
+        // Lanjutkan langit senja baja-biru (#29466E -> #325380 -> #2E5A89) secara mulus
+        // ke baris atas `background_0.png` (`hell_sky.png`) tanpa garis sambungan gelap.
         for (y in 0 until height) {
             val rowOffset = y * width
             for (x in 0 until width) {
                 var color = when {
-                    y < 190 -> bayerBand(x, y, 20, 184, apexTwilight, midTwilight)
-                    y < 352 -> bayerBand(x, y, 196, 348, midTwilight, zenithTwilight)
-                    else -> zenithTwilight
+                    y < 140 -> bayerBand(x, y, 16, 136, apexTwilight, midTwilight)
+                    y < 276 -> bayerBand(x, y, 144, 272, midTwilight, steelTwilight)
+                    y < 372 -> bayerBand(x, y, 280, 368, steelTwilight, bg0TopBlue)
+                    else -> bg0TopBlue
                 }
-                if (y in 180..330) {
-                    val waveCenter = 252.0 +
-                        sin(x * 2.0 * PI / 320.0) * 18.0 +
-                        cos(x * 2.0 * PI / 160.0) * 10.0
-                    val dist = abs(y - waveCenter).toFloat()
-                    if (dist < 28f) {
-                        val density = (1f - dist / 28f) * 0.40f
-                        if (density > bayer8Threshold(x, y)) {
-                            color = starlightMist
-                        }
+                if (y in 188..191 || y in 214..221 || y in 252..255) {
+                    val density = if (y in 214..221) 0.42f else 0.28f
+                    if (density > bayer8Threshold(x, y)) {
+                        color = stripeBlue
                     }
                 }
                 pixels[rowOffset + x] = color
             }
         }
 
-        for (idx in 0 until 44) {
-            val sx = (idx * 79 + 19) % width
-            val sy = 24 + ((idx * 61) % 320)
-            if (sy in 0 until height) {
-                pixels[sy * width + sx] = when (idx % 5) {
-                    0 -> starGold
-                    1 -> starCoral
-                    else -> starPaleBlue
-                }
+        // Bintang piksel & lingkaran atmosfer #4E89C6 tersebar acak deterministik (bukan garis diagonal).
+        for (idx in 0 until 64) {
+            var h = (idx + 1) * 0x45D9F3B
+            h = ((h ushr 16) xor h) * 0x45D9F3B
+            h = (h ushr 16) xor h
+            val sx = (h and 0x7FFFFFFF) % width
+            var hy = (idx + 17) * 0x27D4EB2D
+            hy = ((hy ushr 15) xor hy) * 0x165667B1
+            hy = (hy ushr 16) xor hy
+            val sy = 16 + ((hy and 0x7FFFFFFF) % (height - 40))
+            val starColor = if (idx % 5 == 0) starSoft else starBright
+            if (idx % 13 == 0) {
+                // Bokah lingkaran bintang lembut 2x2/4x4 khas background_0.png.
+                drawPixelCircleWrapped(pixels, width, height, sx, sy, 2, starBright)
+            } else if (idx % 4 == 0) {
+                drawPixelCircleWrapped(pixels, width, height, sx, sy, 1, starColor)
+            } else {
+                pixels[sy * width + sx] = starColor
             }
         }
     }

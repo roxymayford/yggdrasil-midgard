@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "source": "Controllers and Keyboard.zip",
+  "author": "Vryell (https://vryell.itch.io/)",
+  "iconSize": 16,
+  "sheet": "drive_ui_icons.png",
+  "icons": {
+    "sword_gold": {
+      "x": 0,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "sword_crimson": {
+      "x": 16,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "axe_iron": {
+      "x": 32,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "spear_arrow": {
+      "x": 48,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "reticle_cyan": {
+      "x": 64,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "reticle_emerald": {
+      "x": 80,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "reticle_crimson": {
+      "x": 96,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "reticle_gold": {
+      "x": 112,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "mask_shadow": {
+      "x": 128,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "lock_gold": {
+      "x": 144,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "gold_pouch": {
+      "x": 160,
+      "y": 0,
+      "w": 16,
+      "h": 16
+    },
+    "magnifier": {
+      "x": 0,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "exclaim_gold": {
+      "x": 16,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "question_gold": {
+      "x": 32,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "hand_tap": {
+      "x": 48,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "arrow_left": {
+      "x": 64,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "arrow_right": {
+      "x": 80,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "arrow_up": {
+      "x": 96,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "arrow_down": {
+      "x": 112,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "dpad_full": {
+      "x": 128,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "btn_pause": {
+      "x": 144,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    },
+    "btn_plus": {
+      "x": 160,
+      "y": 16,
+      "w": 16,
+      "h": 16
+    }
+  }
+}

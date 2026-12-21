@@ -16,31 +16,64 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
- * Perender prop & atmosfer hidup biome *Stringstar Fields* (`tree_big`, `tree_small`,
- * `hanging_stars`, `moss_rock`, `moss_bush`, halo cahaya bintang, bintang jatuh senja,
- * kelopak koral, kunang-kunang, dan kabut lembah alang-alang) bebas alokasi objek di jalur
- * `60 Hz` dengan culling viewport serta `FilterQuality.None` (*Nearest-Neighbor*).
+ * Perender prop & atmosfer hidup biome *Stringstar Fields* (`240×32` grand realm):
+ * - Seluruh 17 prop PNG crisp `2x` (*Nearest-Neighbor*): `tree_big`, `tree_small`, `hanging_stars`,
+ *   `hanging_stars_short`, `hanging_stars_tall`, `moss_mound`, `moss_rock`, `moss_bush`,
+ *   `moss_cliff_stone`, `coral_wildflowers`, `red_grass_tuft`, `terracotta_bracket_ledge`,
+ *   `twisted_red_tree`, `twisted_shadow_tree`, `crimson_altar_sign`, `gothic_pillar`, `flying_obelisk`.
+ * - Atmosfer senja bersih tanpa balok cahaya diagonal kasar: bintang berkedip lembut, bintang jatuh,
+ *   kelopak koral, kunang-kunang keemasan, kabut lembah alang-alang, rune panjat emas Knight,
+ *   serta atmosfer glasial Frost Citadel Deck C — nol alokasi heap pada jalur `60 Hz`.
  */
 object StringstarBiomeRenderer {
 
-    internal val TREE_BIG_TILE_XS = intArrayOf(16, 22, 55, 104, 116, 133)
-    internal val TREE_SMALL_TILE_XS = intArrayOf(3, 35, 41, 70, 92, 99, 111, 124, 138, 149)
-    internal val MOSS_ROCK_TILE_XS = intArrayOf(4, 14, 25, 36, 40, 47, 65, 71, 89, 97, 106, 113, 126, 136, 144)
-    internal val MOSS_BUSH_TILE_XS = intArrayOf(2, 9, 29, 34, 42, 50, 60, 69, 95, 102, 107, 119, 122, 129, 146)
+    // Koordinat penempatan nol-tumpang-tindih terhadap pulau langit, menara panjat, dan lembah lava (240x32).
+    internal val TREE_BIG_TILE_XS = intArrayOf(5, 48, 57, 98, 145, 168, 223, 232)
+    internal val TREE_SMALL_TILE_XS = intArrayOf(20, 32, 77, 154, 190)
+    internal val MOSS_MOUND_TILE_XS = intArrayOf(
+        4, 24, 46, 55, 76, 97, 132, 144, 155, 169, 179, 191, 205, 221, 230
+    )
+    internal val MOSS_ROCK_TILE_XS = intArrayOf(
+        3, 16, 28, 37, 45, 59, 68, 81, 96, 104, 125, 130, 142, 152, 165, 176, 188, 200, 215, 226, 234
+    )
+    internal val MOSS_BUSH_TILE_XS = intArrayOf(
+        2, 7, 20, 32, 41, 49, 58, 63, 72, 84, 99, 105, 124, 136, 147, 157, 171, 182, 193, 208, 218, 229, 235
+    )
+    internal val MOSS_CLIFF_STONE_TILE_XS = intArrayOf(
+        12, 26, 40, 62, 78, 90, 131, 143, 160, 175, 196, 207, 225, 235
+    )
+    internal val CORAL_WILDFLOWERS_TILE_XS = intArrayOf(
+        6, 15, 29, 39, 47, 56, 67, 79, 92, 100, 105, 124, 134, 141, 148,
+        153, 162, 167, 173, 180, 189, 199, 209, 219, 224, 228, 233
+    )
+    internal val RED_GRASS_TUFT_TILE_XS = intArrayOf(
+        10, 22, 36, 52, 64, 74, 88, 104, 106, 123, 125,
+        137, 146, 158, 166, 178, 192, 202, 213, 222, 231, 236
+    )
 
-    // Koordinat relatif (dari titik jangkar prop) ujung bintang gantung pada sprite `hanging_stars`, `tree_big`, `tree_small`.
-    private val HANGING_STAR_TIP_DX = floatArrayOf(-41f, -25f, 7f, 32f)
-    private val HANGING_STAR_TIP_DY = floatArrayOf(34f, 52f, 20f, 82f)
+    // Aksen gotik-koral khusus Sec 4 (Demon Lord's Sanctum) & Sec 5 (Reaper's Citadel).
+    internal val TWISTED_RED_TREE_TILE_XS = intArrayOf(3, 46, 54, 96, 19, 71)
+    internal val TWISTED_SHADOW_TREE_TILE_XS = intArrayOf(7, 50, 59, 101, 33, 84)
+    internal val CRIMSON_ALTAR_SIGN_TILE_XS = intArrayOf(18, 61, 83, 94)
+    internal val GOTHIC_PILLAR_TILE_XS = intArrayOf(8, 44, 53, 102)
+
+    // Koordinat relatif (dari jangkar prop) ujung bintang gantung pada setiap sprite bintang.
+    private val HANGING_STAR_TIP_DX = floatArrayOf(-41f, -25f, 7f, 29f, 37f)
+    private val HANGING_STAR_TIP_DY = floatArrayOf(34f, 52f, 20f, 86f, 70f)
+    private val HANGING_SHORT_TIP_DX = floatArrayOf(-22f, 22f)
+    private val HANGING_SHORT_TIP_DY = floatArrayOf(20f, 34f)
+    private val HANGING_TALL_TIP_DX = floatArrayOf(-40f, -24f, -2f, 20f, 28f)
+    private val HANGING_TALL_TIP_DY = floatArrayOf(82f, 100f, 66f, 130f, 114f)
     private val TREE_BIG_STAR_TIP_DX = floatArrayOf(-63f, -27f, 9f, 37f, 55f)
     private val TREE_BIG_STAR_TIP_DY = floatArrayOf(-96f, -50f, -106f, -110f, -80f)
     private val TREE_SMALL_STAR_TIP_DX = floatArrayOf(-36f, -8f, 20f)
     private val TREE_SMALL_STAR_TIP_DY = floatArrayOf(-44f, -50f, -24f)
 
-    // Parameter 3 bintang jatuh senja (periode detik, offset fase detik, fraksi X awal di Stringstar, Y awal, dx, dy).
+    // Parameter 3 bintang jatuh senja (periode detik, offset fase, fraksi X, Y awal, dx, dy).
     private val SHOOTING_PERIOD_SEC = floatArrayOf(7.4f, 9.6f, 11.8f)
     private val SHOOTING_OFFSET_SEC = floatArrayOf(1.2f, 4.7f, 8.3f)
     private val SHOOTING_START_X_FRAC = floatArrayOf(0.20f, 0.56f, 0.84f)
-    private val SHOOTING_START_Y = floatArrayOf(58f, 98f, 48f)
+    private val SHOOTING_START_Y = floatArrayOf(148f, 198f, 128f)
     private val SHOOTING_DX = floatArrayOf(148f, -138f, -132f)
     private val SHOOTING_DY = floatArrayOf(46f, 48f, 40f)
 
@@ -48,25 +81,22 @@ object StringstarBiomeRenderer {
     private val STAR_HALO_COLOR = Color(0xFFFFE58F)
     private val FIREFLY_CORE_COLOR = Color(0xFFFFF0A8)
     private val CORAL_PETAL_COLOR = Color(0xFFE88868)
+    private val MOTE_TWILIGHT_COLOR = Color(0xFF9ED0FF)
     private val SHOOTING_HEAD_COLOR = Color(0xFFFFFFFF)
     private val MIST_DEEP_COLOR = Color(0xFF2B4268)
-    private val MIST_MID_COLOR = Color(0xFF4F547C)
-    private val MIST_WARM_COLOR = Color(0xFF8C6274)
+    private val MIST_MID_COLOR = Color(0xFF3E5E8C)
+    private val MIST_WARM_COLOR = Color(0xFF6B658E)
 
-    // Pra-alokasi warna rune obelisk, berkas cahaya senja, & kristal Twilight Bridge/Canopy.
+    // Pra-alokasi warna rune obelisk & kristal Twilight Bridge / Floating Canopy.
     private val OBELISK_RUNE_GLOW_COLOR = Color(0xFF147E96)
     private val OBELISK_RUNE_OUTER_COLOR = Color(0xFF28D8E8)
     private val OBELISK_RUNE_INNER_COLOR = Color(0xFF66F6FF)
     private val OBELISK_MOTE_CORE_COLOR = Color(0xFF98FFFF)
-    private val SHAFT_WARM_GOLD_OUTER = Color(0xFFFFD88A)
-    private val SHAFT_WARM_GOLD_CORE = Color(0xFFFFECAF)
-    private val SHAFT_LAVENDER_OUTER = Color(0xFFB59CFF)
-    private val SHAFT_LAVENDER_CORE = Color(0xFFD9C8FF)
     private val CRYSTAL_CYAN_HALO = Color(0xFF4CE8F4)
     private val CRYSTAL_LAVENDER_BODY = Color(0xFFA888FF)
     private val CRYSTAL_PEARL_CORE = Color(0xFFE8D8FF)
 
-    // Pra-alokasi warna rune panjat emas-amber Knight & atmosfer Frost Citadel Deck C (nol alokasi 60 Hz).
+    // Pra-alokasi warna rune panjat emas-amber Knight & atmosfer Frost Citadel Deck C.
     private val CLIMB_RUNE_GLOW_COLOR = Color(0xFFF5A623)
     private val CLIMB_RUNE_CORE_COLOR = Color(0xFFFFE082)
     private val CLIMB_RUNE_BRIGHT_COLOR = Color(0xFFFFF8DC)
@@ -74,30 +104,19 @@ object StringstarBiomeRenderer {
     private val FROST_RIM_COLOR = Color(0xFF9BE7FF)
     private val FROST_CORE_COLOR = Color(0xFFE8FAFF)
     private val FROST_CRYSTAL_DEEP_COLOR = Color(0xFF2F84C4)
-    private const val FROST_SNOWFLAKE_COUNT = 24
+    private const val FROST_SNOWFLAKE_COUNT = 28
 
     private const val REED_VALLEY_START_TX = RealmLayout.TWILIGHT_REED_START_TX
     private const val REED_VALLEY_END_TX = RealmLayout.TWILIGHT_REED_END_TX + 1
     private const val FLYING_OBELISK_TILE_X = RealmLayout.FLYING_OBELISK_TILE_X
     internal const val FLYING_OBELISK_SCALE = 0.55f
-    internal const val FLYING_OBELISK_WORLD_Y = 14f * RealmLayout.TILE_SIZE - 8f
+    internal const val FLYING_OBELISK_WORLD_Y = 21f * RealmLayout.TILE_SIZE - 8f
     private const val FLYING_OBELISK_FPS = 8L
     private const val TWO_PI = (PI * 2.0).toFloat()
 
     /**
-     * Menggambar seluruh prop biome Stringstar beserta efek atmosfer senja yang terlihat di viewport:
-     * - Monumen melayang (`flying_obelisk`) di atas Pulau Langit Section 5 *Reaper's Citadel* (`tx 19`,
-     *   `topRow = 14`, melayang 8 px di atas permukaan dengan skala `0.55f`)
-     *   beserta alas lingkaran rune cyan-teal dan partikel energi obelisk yang naik.
-     * - Berkas cahaya senja miring (*starlight shafts*) di atas Astral Sanctum (`tx 50..61`),
-     *   Twilight Bridge (`tx 75..86`), dan High Starlight Spire (`tx 100..106`).
-     * - Pohon cahaya bintang koral (`tree_big`, `tree_small`) tegak tepat di atas permukaan tanah berundak `hellGroundSurfaceYAt(wx)`.
-     * - Batu & semak berlumut memahkotai permukaan atas setiap pulau langit (`plat.isFloatingIsland`) serta padang rumput/bukit.
-     * - Rangkaian bintang gantung (`hanging_stars`) di bawah pulau langit (`plat.surfaceY + thicknessTiles * 32f - 4f`)
-     *   dan jembatan terakota tipis (`plat.surfaceY + 10f`) dengan ayunan horizontal 1 px halus,
-     *   serta aksen kristal mutiara senja pada pilar Twilight Bridge (`tx 75, 86`) & bawah pulau Floating Canopy.
-     * - Halo bintang keemasan, 3 bintang jatuh senja, kelopak koral melayang, kunang-kunang cahaya bintang,
-     *   serta kabut lembah alang-alang *Twilight Bridge* (`tx 76..85`).
+     * Menggambar seluruh prop & atmosfer hidup Stringstar Fields yang terlihat di viewport
+     * tanpa alokasi heap di loop `60 Hz`.
      */
     fun drawStringstarProps(
         drawScope: DrawScope,
@@ -117,7 +136,7 @@ object StringstarBiomeRenderer {
         val hellEndX = world.zoneBounds.hellEndWorldX
         val timeSec = if (reduceFlashing) 0f else elapsedMs * 0.001f
 
-        // 1. Tiga bintang jatuh senja & berkas cahaya starlight miring (tersembunyi saat reduceFlashing).
+        // 1. Bintang jatuh & partikel bintang senja lembut (pengganti berkas kotak miring).
         if (!reduceFlashing) {
             drawTwilightShootingStars(
                 drawScope = drawScope,
@@ -129,9 +148,9 @@ object StringstarBiomeRenderer {
                 worldScale = worldScale,
                 timeSec = timeSec
             )
-            drawTwilightStarlightShafts(
+            drawAtmosphericStarMotes(
                 drawScope = drawScope,
-                tileSize = tileSize,
+                hellEndWorldX = hellEndX,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
                 camRight = camRight,
@@ -144,10 +163,9 @@ object StringstarBiomeRenderer {
         val platforms = world.hellBattlePlatforms
 
         if (propsBundle != null) {
-            // 1b. Monumen obelisk melayang di atas Pulau Langit Section 5 Reaper's Citadel
-            // (`tx 19`, skala `0.55f`, 13 frame horizontal 200x400 @ 8 fps) + alas rune & motes energi.
+            // 1b. Monumen obelisk melayang di atas Pulau Langit Sec 5 Reaper's Citadel (`tx 26, r21`).
             val obeliskWorldX = FLYING_OBELISK_TILE_X * tileSize + 16f
-            val obeliskBaseY = 14f * tileSize
+            val obeliskBaseY = 21f * tileSize
             drawObeliskRunePedestal(
                 drawScope = drawScope,
                 centerX = obeliskWorldX,
@@ -195,46 +213,49 @@ object StringstarBiomeRenderer {
                 reduceFlashing = reduceFlashing
             )
 
-            // 2. Batu & semak berlumut di permukaan padang rumput & bukit berundak Stringstar.
-            val mossBush = propsBundle["moss_bush"]
-            if (mossBush != null) {
-                for (i in MOSS_BUSH_TILE_XS.indices) {
-                    val wx = MOSS_BUSH_TILE_XS[i] * tileSize + 16f
-                    val wy = world.hellGroundSurfaceYAt(wx)
-                    drawPropAt(
-                        drawScope = drawScope,
-                        prop = mossBush,
-                        worldX = wx,
-                        worldY = wy,
-                        cameraOriginX = cameraOriginX,
-                        cameraOriginY = cameraOriginY,
-                        camRight = camRight,
-                        camBottom = camBottom,
-                        worldScale = worldScale
-                    )
-                }
-            }
+            // 2. Gundukan bukit berlumut (background layer flora), batu, semak, bunga koral, & alang-alang merah.
+            drawGroundedPropSeries(
+                drawScope, propsBundle["moss_mound"], MOSS_MOUND_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["gothic_pillar"], GOTHIC_PILLAR_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["twisted_shadow_tree"], TWISTED_SHADOW_TREE_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["twisted_red_tree"], TWISTED_RED_TREE_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["crimson_altar_sign"], CRIMSON_ALTAR_SIGN_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["moss_bush"], MOSS_BUSH_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["moss_rock"], MOSS_ROCK_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["moss_cliff_stone"], MOSS_CLIFF_STONE_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["red_grass_tuft"], RED_GRASS_TUFT_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
+            drawGroundedPropSeries(
+                drawScope, propsBundle["coral_wildflowers"], CORAL_WILDFLOWERS_TILE_XS, world, tileSize,
+                yOffset = 2f, cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+            )
 
-            val mossRock = propsBundle["moss_rock"]
-            if (mossRock != null) {
-                for (i in MOSS_ROCK_TILE_XS.indices) {
-                    val wx = MOSS_ROCK_TILE_XS[i] * tileSize + 16f
-                    val wy = world.hellGroundSurfaceYAt(wx)
-                    drawPropAt(
-                        drawScope = drawScope,
-                        prop = mossRock,
-                        worldX = wx,
-                        worldY = wy,
-                        cameraOriginX = cameraOriginX,
-                        cameraOriginY = cameraOriginY,
-                        camRight = camRight,
-                        camBottom = camBottom,
-                        worldScale = worldScale
-                    )
-                }
-            }
-
-            // 3. Pohon cahaya bintang koral (`tree_big` & `tree_small`) tertanam +2 px ke rumput berlumut agar akar menapak solid.
+            // 3. Pohon cahaya bintang koral (`tree_big` & `tree_small`) tertanam +2 px ke rumput berlumut.
             val treeBig = propsBundle["tree_big"]
             if (treeBig != null) {
                 for (i in TREE_BIG_TILE_XS.indices) {
@@ -303,10 +324,14 @@ object StringstarBiomeRenderer {
                 }
             }
 
-            // 4. Mahkota batu ungu & semak berlumut di permukaan atas setiap pulau langit (`plat.isFloatingIsland`).
+            // 4. Mahkota batu, semak, batu tebing kecil, & bunga koral di atas setiap pulau langit.
+            val mossBush = propsBundle["moss_bush"]
+            val mossRock = propsBundle["moss_rock"]
+            val mossCliffStone = propsBundle["moss_cliff_stone"]
+            val wildflowers = propsBundle["coral_wildflowers"]
             for (i in platforms.indices) {
                 val plat = platforms[i]
-                if (!plat.isFloatingIsland) continue
+                if (!plat.isFloatingIsland || plat.sectionIndex == 7) continue
                 val platW = plat.rightX - plat.leftX
                 val flip = (i and 1) != 0
                 val bushX = if (plat.sectionIndex == 5) {
@@ -314,150 +339,146 @@ object StringstarBiomeRenderer {
                 } else if (flip) {
                     plat.leftX + platW * 0.68f
                 } else {
-                    plat.leftX + platW * 0.32f
+                    plat.leftX + platW * 0.30f
                 }
                 val rockX = if (plat.sectionIndex == 5) {
                     plat.leftX + platW * 0.86f
                 } else if (flip) {
-                    plat.leftX + platW * 0.40f
+                    plat.leftX + platW * 0.36f
                 } else {
-                    plat.leftX + platW * 0.58f
+                    plat.leftX + platW * 0.62f
                 }
                 if (mossBush != null) {
                     drawPropAt(
-                        drawScope = drawScope,
-                        prop = mossBush,
-                        worldX = bushX,
-                        worldY = plat.surfaceY,
-                        cameraOriginX = cameraOriginX,
-                        cameraOriginY = cameraOriginY,
-                        camRight = camRight,
-                        camBottom = camBottom,
-                        worldScale = worldScale
+                        drawScope, mossBush, bushX, plat.surfaceY + 2f,
+                        cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
                     )
                 }
                 if (mossRock != null) {
                     drawPropAt(
-                        drawScope = drawScope,
-                        prop = mossRock,
-                        worldX = rockX,
-                        worldY = plat.surfaceY,
-                        cameraOriginX = cameraOriginX,
-                        cameraOriginY = cameraOriginY,
-                        camRight = camRight,
-                        camBottom = camBottom,
-                        worldScale = worldScale
+                        drawScope, mossRock, rockX, plat.surfaceY + 2f,
+                        cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+                    )
+                }
+                if (mossCliffStone != null && platW >= 240f) {
+                    drawPropAt(
+                        drawScope, mossCliffStone, plat.leftX + platW * 0.82f, plat.surfaceY + 2f,
+                        cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+                    )
+                }
+                if (wildflowers != null) {
+                    drawPropAt(
+                        drawScope, wildflowers, plat.leftX + platW * 0.48f, plat.surfaceY + 2f,
+                        cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
                     )
                 }
             }
 
-            // 5. Bintang gantung (`hanging_stars`) di sisi bawah pulau langit & jembatan terakota + halo bintang berdenyut.
-            val hangingStars = propsBundle["hanging_stars"]
-            if (hangingStars != null) {
-                for (i in platforms.indices) {
-                    val plat = platforms[i]
-                    val platW = plat.rightX - plat.leftX
-                    val undersideY = if (plat.isFloatingIsland) {
-                        plat.surfaceY + plat.thicknessTiles * tileSize - 4f
-                    } else {
-                        plat.surfaceY + 10f
-                    }
-                    if (platW >= 160f) {
-                        val phaseA = i * 1.37f
-                        val swayA = computeHangingSwayX(timeSec, phaseA, reduceFlashing)
-                        val wxA = plat.leftX + platW * 0.28f + swayA
-                        drawPropAt(
-                            drawScope = drawScope,
-                            prop = hangingStars,
-                            worldX = wxA,
-                            worldY = undersideY,
-                            cameraOriginX = cameraOriginX,
-                            cameraOriginY = cameraOriginY,
-                            camRight = camRight,
-                            camBottom = camBottom,
-                            worldScale = worldScale
-                        )
-                        drawStarHalosForAnchor(
-                            drawScope = drawScope,
-                            anchorWorldX = wxA,
-                            anchorWorldY = undersideY,
-                            offsetsX = HANGING_STAR_TIP_DX,
-                            offsetsY = HANGING_STAR_TIP_DY,
-                            phaseSeed = phaseA,
-                            cameraOriginX = cameraOriginX,
-                            cameraOriginY = cameraOriginY,
-                            camRight = camRight,
-                            camBottom = camBottom,
-                            worldScale = worldScale,
-                            timeSec = timeSec,
-                            reduceFlashing = reduceFlashing
-                        )
+            // 5. Dek terakota berornamen (`terracotta_bracket_ledge`) untuk setiap jembatan tipis,
+            //    dan bintang gantung bergantian (`short` / `default` / `tall`) di bawah pulau langit.
+            val bracketLedge = propsBundle["terracotta_bracket_ledge"]
+            val hangingMid = propsBundle["hanging_stars"]
+            val hangingShort = propsBundle["hanging_stars_short"]
+            val hangingTall = propsBundle["hanging_stars_tall"]
 
-                        val phaseB = i * 1.37f + 2.15f
-                        val swayB = computeHangingSwayX(timeSec, phaseB, reduceFlashing)
-                        val wxB = plat.leftX + platW * 0.72f + swayB
-                        drawPropAt(
+            for (i in platforms.indices) {
+                val plat = platforms[i]
+                val platW = plat.rightX - plat.leftX
+                if (!plat.isFloatingIsland) {
+                    if (bracketLedge != null) {
+                        drawTerracottaBracketStrip(
                             drawScope = drawScope,
-                            prop = hangingStars,
-                            worldX = wxB,
-                            worldY = undersideY,
+                            prop = bracketLedge,
+                            leftWorldX = plat.leftX,
+                            rightWorldX = plat.rightX,
+                            topWorldY = plat.surfaceY,
                             cameraOriginX = cameraOriginX,
                             cameraOriginY = cameraOriginY,
                             camRight = camRight,
                             camBottom = camBottom,
                             worldScale = worldScale
                         )
-                        drawStarHalosForAnchor(
-                            drawScope = drawScope,
-                            anchorWorldX = wxB,
-                            anchorWorldY = undersideY,
-                            offsetsX = HANGING_STAR_TIP_DX,
-                            offsetsY = HANGING_STAR_TIP_DY,
-                            phaseSeed = phaseB,
-                            cameraOriginX = cameraOriginX,
-                            cameraOriginY = cameraOriginY,
-                            camRight = camRight,
-                            camBottom = camBottom,
-                            worldScale = worldScale,
-                            timeSec = timeSec,
-                            reduceFlashing = reduceFlashing
-                        )
-                    } else {
-                        val phase = i * 1.53f + 0.7f
+                    }
+                    if (hangingShort != null && platW >= 128f) {
+                        val phase = i * 1.47f + 0.4f
                         val sway = computeHangingSwayX(timeSec, phase, reduceFlashing)
                         val wx = plat.leftX + platW * 0.5f + sway
+                        val wy = plat.surfaceY + 8f
                         drawPropAt(
-                            drawScope = drawScope,
-                            prop = hangingStars,
-                            worldX = wx,
-                            worldY = undersideY,
-                            cameraOriginX = cameraOriginX,
-                            cameraOriginY = cameraOriginY,
-                            camRight = camRight,
-                            camBottom = camBottom,
-                            worldScale = worldScale
+                            drawScope, hangingShort, wx, wy,
+                            cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
                         )
                         drawStarHalosForAnchor(
-                            drawScope = drawScope,
-                            anchorWorldX = wx,
-                            anchorWorldY = undersideY,
-                            offsetsX = HANGING_STAR_TIP_DX,
-                            offsetsY = HANGING_STAR_TIP_DY,
-                            phaseSeed = phase,
-                            cameraOriginX = cameraOriginX,
-                            cameraOriginY = cameraOriginY,
-                            camRight = camRight,
-                            camBottom = camBottom,
-                            worldScale = worldScale,
-                            timeSec = timeSec,
-                            reduceFlashing = reduceFlashing
+                            drawScope, wx, wy, HANGING_SHORT_TIP_DX, HANGING_SHORT_TIP_DY,
+                            phase, cameraOriginX, cameraOriginY, camRight, camBottom,
+                            worldScale, timeSec, reduceFlashing
+                        )
+                    }
+                } else if (plat.sectionIndex != 7) {
+                    val undersideY = plat.surfaceY + plat.thicknessTiles * tileSize - 2f
+                    val clusterCount = when {
+                        platW >= 1200f -> 7
+                        platW >= 768f -> 5
+                        platW >= 420f -> 3
+                        platW >= 192f -> 2
+                        else -> 1
+                    }
+                    val padX = if (clusterCount == 1) platW * 0.5f else 56f
+                    val usableSpan = (platW - padX * 2f).coerceAtLeast(0f)
+                    for (c in 0 until clusterCount) {
+                        val variant = (i + c) % 3
+                        val prop = when (variant) {
+                            0 -> hangingTall ?: hangingMid
+                            1 -> hangingMid ?: hangingShort
+                            else -> hangingShort ?: hangingMid
+                        } ?: continue
+                        val tipDx = when (prop) {
+                            hangingTall -> HANGING_TALL_TIP_DX
+                            hangingShort -> HANGING_SHORT_TIP_DX
+                            else -> HANGING_STAR_TIP_DX
+                        }
+                        val tipDy = when (prop) {
+                            hangingTall -> HANGING_TALL_TIP_DY
+                            hangingShort -> HANGING_SHORT_TIP_DY
+                            else -> HANGING_STAR_TIP_DY
+                        }
+                        val frac = if (clusterCount == 1) 0f else c.toFloat() / (clusterCount - 1)
+                        val phase = i * 1.37f + c * 1.91f
+                        val sway = computeHangingSwayX(timeSec, phase, reduceFlashing)
+                        val wx = plat.leftX + padX + usableSpan * frac + sway
+                        drawPropAt(
+                            drawScope, prop, wx, undersideY,
+                            cameraOriginX, cameraOriginY, camRight, camBottom, worldScale
+                        )
+                        drawStarHalosForAnchor(
+                            drawScope, wx, undersideY, tipDx, tipDy, phase,
+                            cameraOriginX, cameraOriginY, camRight, camBottom,
+                            worldScale, timeSec, reduceFlashing
                         )
                     }
                 }
             }
+
+            // Dek berornamen di atas Twilight Bridge Sec 3 (`tx 106..123, row 26`).
+            if (bracketLedge != null) {
+                val bridgeLeft = RealmLayout.TWILIGHT_BRIDGE_START_TX * tileSize
+                val bridgeRight = (RealmLayout.TWILIGHT_BRIDGE_END_TX + 1) * tileSize
+                drawTerracottaBracketStrip(
+                    drawScope = drawScope,
+                    prop = bracketLedge,
+                    leftWorldX = bridgeLeft,
+                    rightWorldX = bridgeRight,
+                    topWorldY = 26f * tileSize,
+                    cameraOriginX = cameraOriginX,
+                    cameraOriginY = cameraOriginY,
+                    camRight = camRight,
+                    camBottom = camBottom,
+                    worldScale = worldScale
+                )
+            }
         }
 
-        // 6. Penanda rune panjat emas-amber khusus Knight pada sisi kanan tebing tx 128 & atmosfer Frost Citadel.
+        // 6. Penanda rune panjat emas-amber khusus Knight pada sisi kanan tebing & atmosfer Frost Citadel.
         drawKnightClimbWallRunes(
             drawScope = drawScope,
             tileSize = tileSize,
@@ -482,7 +503,7 @@ object StringstarBiomeRenderer {
             reduceFlashing = reduceFlashing
         )
 
-        // 7. Aksen kristal / mutiara lentera senja pada pilar Twilight Bridge (`tx 75, 86`) & bawah Floating Canopy.
+        // 7. Aksen kristal mutiara senja pada tepian Twilight Bridge & bawah pulau Floating Canopy.
         drawTwilightCrystalAccents(
             drawScope = drawScope,
             platforms = platforms,
@@ -496,7 +517,7 @@ object StringstarBiomeRenderer {
             reduceFlashing = reduceFlashing
         )
 
-        // 7. Kabut senja tembus pandang di atas lembah alang-alang Twilight Bridge (`tx 76..85`).
+        // 8. Kabut senja lembut di atas lembah alang-alang Twilight Bridge.
         drawReedValleyTwilightMist(
             drawScope = drawScope,
             tileSize = tileSize,
@@ -509,7 +530,7 @@ object StringstarBiomeRenderer {
             reduceFlashing = reduceFlashing
         )
 
-        // 7. Kelopak bunga koral melayang & kunang-kunang cahaya bintang di sekitar tajuk pohon serta pulau langit.
+        // 9. Kelopak bunga koral melayang & kunang-kunang cahaya bintang hangat.
         drawCoralBlossomPetals(
             drawScope = drawScope,
             world = world,
@@ -523,7 +544,6 @@ object StringstarBiomeRenderer {
             timeSec = timeSec,
             reduceFlashing = reduceFlashing
         )
-
         drawStarlightFireflies(
             drawScope = drawScope,
             world = world,
@@ -539,9 +559,124 @@ object StringstarBiomeRenderer {
         )
     }
 
+    private fun drawGroundedPropSeries(
+        drawScope: DrawScope,
+        prop: LoadedStringstarProp?,
+        tileXs: IntArray,
+        world: RealmWorld,
+        tileSize: Float,
+        yOffset: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float
+    ) {
+        if (prop == null) return
+        for (i in tileXs.indices) {
+            val wx = tileXs[i] * tileSize + 16f
+            val wy = world.hellGroundSurfaceYAt(wx) + yOffset
+            drawPropAt(
+                drawScope = drawScope,
+                prop = prop,
+                worldX = wx,
+                worldY = wy,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                camRight = camRight,
+                camBottom = camBottom,
+                worldScale = worldScale
+            )
+        }
+    }
+
+    private fun drawTerracottaBracketStrip(
+        drawScope: DrawScope,
+        prop: LoadedStringstarProp,
+        leftWorldX: Float,
+        rightWorldX: Float,
+        topWorldY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float
+    ) {
+        val stripH = prop.spec.height.toFloat()
+        if (rightWorldX < cameraOriginX || leftWorldX > camRight ||
+            topWorldY + stripH < cameraOriginY || topWorldY > camBottom
+        ) {
+            return
+        }
+        val tileW = prop.spec.width.toFloat().coerceAtLeast(1f)
+        var cursorX = leftWorldX
+        while (cursorX < rightWorldX - 0.5f) {
+            val segW = minOf(tileW, rightWorldX - cursorX)
+            if (cursorX + segW >= cameraOriginX && cursorX <= camRight) {
+                val srcW = segW.roundToInt().coerceIn(1, prop.spec.width)
+                val dstX = ((cursorX - cameraOriginX) * worldScale).roundToInt()
+                val dstY = ((topWorldY - cameraOriginY) * worldScale).roundToInt()
+                val dstW = (segW * worldScale).roundToInt().coerceAtLeast(1)
+                val dstH = (stripH * worldScale).roundToInt().coerceAtLeast(1)
+                drawScope.drawImage(
+                    image = prop.bitmap,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(srcW, prop.spec.height),
+                    dstOffset = IntOffset(dstX, dstY),
+                    dstSize = IntSize(dstW, dstH),
+                    filterQuality = FilterQuality.None
+                )
+            }
+            cursorX += tileW
+        }
+    }
+
     private fun computeHangingSwayX(timeSec: Float, phase: Float, reduceFlashing: Boolean): Float {
         if (reduceFlashing) return 0f
         return sin((timeSec * 1.45f + phase).toDouble()).toFloat() * 1.0f
+    }
+
+    private fun drawAtmosphericStarMotes(
+        drawScope: DrawScope,
+        hellEndWorldX: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float
+    ) {
+        if (hellEndWorldX <= 96f) return
+        val corePx = maxOf(1.5f, 2f * worldScale)
+        val count = 36
+        for (i in 0 until count) {
+            val frac = ((i * 73 + 17) % 997) / 997f
+            val baseX = 48f + frac * (hellEndWorldX - 96f)
+            val baseY = 120f + (((i * 197 + 41) % 620).toFloat())
+            val wx = baseX + sin((timeSec * 0.35f + i * 1.73f).toDouble()).toFloat() * 18f
+            val wy = baseY + cos((timeSec * 0.48f + i * 2.11f).toDouble()).toFloat() * 10f
+            if (wx + 12f < cameraOriginX || wx - 12f > camRight ||
+                wy + 12f < cameraOriginY || wy - 12f > camBottom
+            ) {
+                continue
+            }
+            val twinkle = 0.25f + 0.75f * (0.5f + 0.5f * sin((timeSec * 1.8f + i * 1.41f).toDouble()).toFloat())
+            val sx = (wx - cameraOriginX) * worldScale
+            val sy = (wy - cameraOriginY) * worldScale
+            val isWarm = (i % 3) == 0
+            val haloColor = if (isWarm) STAR_HALO_COLOR else MOTE_TWILIGHT_COLOR
+            val coreColor = if (isWarm) FIREFLY_CORE_COLOR else SHOOTING_HEAD_COLOR
+            drawScope.drawCircle(
+                color = haloColor.copy(alpha = 0.14f * twinkle),
+                radius = (4.5f + 1.5f * twinkle) * worldScale,
+                center = Offset(sx, sy)
+            )
+            drawScope.drawRect(
+                color = coreColor.copy(alpha = 0.52f * twinkle),
+                topLeft = Offset(sx - corePx * 0.5f, sy - corePx * 0.5f),
+                size = Size(corePx, corePx)
+            )
+        }
     }
 
     private fun drawStarHalosForAnchor(
@@ -577,11 +712,10 @@ object StringstarBiomeRenderer {
             val cy = (wy - cameraOriginY) * worldScale
             val outerR = (7.5f + 1.5f * pulse) * worldScale
             drawScope.drawCircle(
-                color = STAR_HALO_COLOR.copy(alpha = 0.13f * pulse),
+                color = STAR_HALO_COLOR.copy(alpha = 0.14f * pulse),
                 radius = outerR,
                 center = Offset(cx, cy)
             )
-            // Silang kilau berlian 4-arah di pusat bintang.
             val armHalf = (4.0f + 1.0f * pulse) * worldScale
             val armThick = maxOf(1f, 1.5f * worldScale)
             drawScope.drawRect(
@@ -643,7 +777,6 @@ object StringstarBiomeRenderer {
                 continue
             }
 
-            // 5 segmen jejak piksel dari ekor ke kepala bintang jatuh.
             for (seg in 4 downTo 0) {
                 val frac = seg * 0.055f
                 val sxWorld = headX - dx * frac
@@ -697,14 +830,14 @@ object StringstarBiomeRenderer {
             }
             val wx = valleyLeft + valleyW * (0.10f + layer * 0.20f) + drift
             val wy = valleySurfaceY - 18f + (layer % 2) * 7f
-            val w = (64f + (layer % 3) * 18f) * worldScale
+            val w = (76f + (layer % 3) * 20f) * worldScale
             val h = (14f + (layer % 2) * 4f) * worldScale
             val sx = (wx - cameraOriginX) * worldScale - w * 0.5f
             val sy = (wy - cameraOriginY) * worldScale - h * 0.5f
             val mistColor = when (layer) {
                 0, 4 -> MIST_DEEP_COLOR.copy(alpha = 0.22f)
                 1 -> MIST_MID_COLOR.copy(alpha = 0.18f)
-                2 -> MIST_WARM_COLOR.copy(alpha = 0.15f)
+                2 -> MIST_WARM_COLOR.copy(alpha = 0.14f)
                 else -> MIST_MID_COLOR.copy(alpha = 0.17f)
             }
             drawScope.drawOval(
@@ -741,7 +874,6 @@ object StringstarBiomeRenderer {
         val cx = (centerX - cameraOriginX) * worldScale
         val cy = (groundY - 4f - cameraOriginY) * worldScale
 
-        // Aura lantai teal melebar & cincin rune cyan-teal konsentris.
         val auraW = (136f + 12f * pulse) * worldScale
         val auraH = (24f + 3f * pulse) * worldScale
         drawScope.drawOval(
@@ -764,7 +896,6 @@ object StringstarBiomeRenderer {
             size = Size(innerRingW, innerRingH)
         )
 
-        // 8 titik rune berorbit sepanjang elips alas obelisk.
         val pipSize = maxOf(2f, 2.5f * worldScale)
         val orbitOffset = if (reduceFlashing) 0f else timeSec * 0.55f
         for (k in 0 until 8) {
@@ -864,7 +995,6 @@ object StringstarBiomeRenderer {
             0.55f + 0.45f * sin((timeSec * 1.9f).toDouble()).toFloat()
         }
 
-        // Lajur tipis energi emas-amber pada sisi kanan tebing panjat tx 128.
         drawScope.drawRect(
             color = CLIMB_RUNE_GLOW_COLOR.copy(alpha = 0.24f * stripPulse),
             topLeft = Offset(edgeX - px, (stripTopY - cameraOriginY) * worldScale),
@@ -876,7 +1006,6 @@ object StringstarBiomeRenderer {
             size = Size(maxOf(1f, 1.2f * worldScale), (stripBottomY - stripTopY) * worldScale)
         )
 
-        // Chevron rune panjat ke atas & suar hangat pada setiap ubin baris 8..14.
         for (row in startRow..endRow) {
             val worldY = row * tileSize + tileSize * 0.5f
             if (worldY + 14f < cameraOriginY || worldY - 14f > camBottom) continue
@@ -895,7 +1024,6 @@ object StringstarBiomeRenderer {
                 center = Offset(cx, cy)
             )
 
-            // Chevron 5 piksel menunjuk ke atas sebagai penanda jelas jalur panjat Knight.
             val brightColor = CLIMB_RUNE_BRIGHT_COLOR.copy(alpha = 0.92f * wave)
             val coreColor = CLIMB_RUNE_CORE_COLOR.copy(alpha = 0.85f * wave)
             drawScope.drawRect(
@@ -923,8 +1051,6 @@ object StringstarBiomeRenderer {
                 topLeft = Offset(cx + 1.5f * px, cy),
                 size = Size(px, px)
             )
-
-            // Titik suar kecil menempel pada permukaan batu tebing.
             drawScope.drawRect(
                 color = brightColor,
                 topLeft = Offset(edgeX - px * 0.3f, cy + 3.2f * px),
@@ -967,7 +1093,6 @@ object StringstarBiomeRenderer {
                 0.60f + 0.40f * sin((timeSec * 1.45f).toDouble()).toFloat()
             }
 
-            // Aura es glasial lembut di atas dan sekitar permukaan Deck C (Frost Citadel).
             val visLeft = maxOf(deckLeft, cameraOriginX - 48f)
             val visRight = minOf(deckRight, camRight + 48f)
             if (visRight > visLeft) {
@@ -989,7 +1114,6 @@ object StringstarBiomeRenderer {
                     topLeft = Offset(stripScreenX, topScreenY - px * 0.35f),
                     size = Size(stripScreenW, maxOf(1f, 1.1f * worldScale))
                 )
-                // Tepi bawah berlapis es biru tua.
                 drawScope.drawRect(
                     color = FROST_CRYSTAL_DEEP_COLOR.copy(alpha = 0.42f),
                     topLeft = Offset(stripScreenX, (deckBottomY - 2f - cameraOriginY) * worldScale),
@@ -997,9 +1121,8 @@ object StringstarBiomeRenderer {
                 )
             }
 
-            // Kabut aura glasial oval halus mengambang di sepanjang arena Deck C.
-            for (auraIdx in 0 until 4) {
-                val wx = deckLeft + deckW * (0.14f + auraIdx * 0.24f) +
+            for (auraIdx in 0 until 5) {
+                val wx = deckLeft + deckW * (0.10f + auraIdx * 0.20f) +
                     if (reduceFlashing) 0f else sin((timeSec * 0.55f + auraIdx * 1.6f).toDouble()).toFloat() * 14f
                 val w = 220f * worldScale
                 val h = 44f * worldScale
@@ -1013,7 +1136,6 @@ object StringstarBiomeRenderer {
                 )
             }
 
-            // Kristal es di tepi atas & es gantung (icicle) di sisi bawah Deck C setiap 2 ubin.
             val stepPx = tileSize * 2f
             var clusterX = deckLeft + tileSize
             var clusterIdx = 0
@@ -1030,7 +1152,6 @@ object StringstarBiomeRenderer {
                         0.66f + 0.34f * sin((timeSec * 2.1f + clusterIdx * 0.9f).toDouble()).toFloat()
                     }
 
-                    // Kristal es atas (lebar dasar + ujung tajam).
                     drawScope.drawRect(
                         color = FROST_CRYSTAL_DEEP_COLOR.copy(alpha = 0.72f),
                         topLeft = Offset(sx - px, topY - spireH * 0.55f),
@@ -1046,8 +1167,6 @@ object StringstarBiomeRenderer {
                         topLeft = Offset(sx - px * 0.3f, topY - spireH),
                         size = Size(maxOf(1f, px * 0.6f), px)
                     )
-
-                    // Icicle es gantung di bagian bawah pulau langit Deck C.
                     drawScope.drawRect(
                         color = FROST_CRYSTAL_DEEP_COLOR.copy(alpha = 0.74f),
                         topLeft = Offset(sx - px, botY),
@@ -1063,7 +1182,6 @@ object StringstarBiomeRenderer {
                 clusterIdx += 1
             }
 
-            // Kepingan salju halus yang melayang turun di seluruh arena Frost Citadel Deck C.
             val fallTopY = deckTopY - 148f
             val fallSpanY = 176f
             val flakeSize = maxOf(1.5f, 2.0f * worldScale)
@@ -1104,113 +1222,6 @@ object StringstarBiomeRenderer {
         }
     }
 
-    private fun drawTwilightStarlightShafts(
-        drawScope: DrawScope,
-        tileSize: Float,
-        cameraOriginX: Float,
-        cameraOriginY: Float,
-        camRight: Float,
-        camBottom: Float,
-        worldScale: Float,
-        timeSec: Float
-    ) {
-        // Berkas cahaya senja miring di Sec 4 Sanctum (`tx 50..61`), Sec 3 Twilight Bridge (`tx 75..86`),
-        // dan Sec 2 High Spire (`tx 100..106`).
-        drawStarlightShaftPair(
-            drawScope = drawScope,
-            centerWorldX = 55.5f * tileSize,
-            bottomWorldY = 20f * tileSize,
-            spanHalfWidth = 5.5f * tileSize,
-            isWarmGold = true,
-            phase = 0.0f,
-            cameraOriginX = cameraOriginX,
-            cameraOriginY = cameraOriginY,
-            camRight = camRight,
-            camBottom = camBottom,
-            worldScale = worldScale,
-            timeSec = timeSec
-        )
-        drawStarlightShaftPair(
-            drawScope = drawScope,
-            centerWorldX = 80.5f * tileSize,
-            bottomWorldY = 18.5f * tileSize,
-            spanHalfWidth = 5.0f * tileSize,
-            isWarmGold = false,
-            phase = 1.7f,
-            cameraOriginX = cameraOriginX,
-            cameraOriginY = cameraOriginY,
-            camRight = camRight,
-            camBottom = camBottom,
-            worldScale = worldScale,
-            timeSec = timeSec
-        )
-        drawStarlightShaftPair(
-            drawScope = drawScope,
-            centerWorldX = 103.0f * tileSize,
-            bottomWorldY = 19f * tileSize,
-            spanHalfWidth = 3.0f * tileSize,
-            isWarmGold = true,
-            phase = 3.1f,
-            cameraOriginX = cameraOriginX,
-            cameraOriginY = cameraOriginY,
-            camRight = camRight,
-            camBottom = camBottom,
-            worldScale = worldScale,
-            timeSec = timeSec
-        )
-    }
-
-    private fun drawStarlightShaftPair(
-        drawScope: DrawScope,
-        centerWorldX: Float,
-        bottomWorldY: Float,
-        spanHalfWidth: Float,
-        isWarmGold: Boolean,
-        phase: Float,
-        cameraOriginX: Float,
-        cameraOriginY: Float,
-        camRight: Float,
-        camBottom: Float,
-        worldScale: Float,
-        timeSec: Float
-    ) {
-        val topWorldY = 24f
-        if (centerWorldX + spanHalfWidth + 96f < cameraOriginX ||
-            centerWorldX - spanHalfWidth - 96f > camRight ||
-            bottomWorldY < cameraOriginY || topWorldY > camBottom
-        ) {
-            return
-        }
-        val outerColor = if (isWarmGold) SHAFT_WARM_GOLD_OUTER else SHAFT_LAVENDER_OUTER
-        val coreColor = if (isWarmGold) SHAFT_WARM_GOLD_CORE else SHAFT_LAVENDER_CORE
-        for (b in 0 until 2) {
-            val offsetFrac = if (b == 0) -0.36f else 0.34f
-            val shimmer = 0.72f + 0.28f * sin((timeSec * 0.9f + phase + b * 1.9f).toDouble()).toFloat()
-            val botX = centerWorldX + spanHalfWidth * offsetFrac
-            val topX = botX - 88f
-            val start = Offset(
-                (topX - cameraOriginX) * worldScale,
-                (topWorldY - cameraOriginY) * worldScale
-            )
-            val end = Offset(
-                (botX - cameraOriginX) * worldScale,
-                (bottomWorldY - cameraOriginY) * worldScale
-            )
-            drawScope.drawLine(
-                color = outerColor.copy(alpha = 0.055f * shimmer),
-                start = start,
-                end = end,
-                strokeWidth = (56f + b * 14f) * worldScale
-            )
-            drawScope.drawLine(
-                color = coreColor.copy(alpha = 0.045f * shimmer),
-                start = start,
-                end = end,
-                strokeWidth = (22f + b * 6f) * worldScale
-            )
-        }
-    }
-
     private fun drawTwilightCrystalAccents(
         drawScope: DrawScope,
         platforms: List<HellArenaPlatform>,
@@ -1223,29 +1234,27 @@ object StringstarBiomeRenderer {
         timeSec: Float,
         reduceFlashing: Boolean
     ) {
-        // Pilar Twilight Bridge (`tx 75` & `tx 86`, baris 15 & 17).
-        val westPillarX = RealmLayout.TWILIGHT_BRIDGE_START_TX * tileSize + 24f
-        val eastPillarX = RealmLayout.TWILIGHT_BRIDGE_END_TX * tileSize + 8f
-        val upperLanternY = 15.2f * tileSize
-        val lowerLanternY = 17.1f * tileSize
+        val westEdgeX = RealmLayout.TWILIGHT_BRIDGE_START_TX * tileSize + 8f
+        val eastEdgeX = (RealmLayout.TWILIGHT_BRIDGE_END_TX + 1) * tileSize - 8f
+        val upperLanternY = 23.6f * tileSize
+        val lowerLanternY = 25.1f * tileSize
         drawCrystalPearl(
-            drawScope, westPillarX, upperLanternY, 0.3f,
+            drawScope, westEdgeX, upperLanternY, 0.3f,
             cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
         )
         drawCrystalPearl(
-            drawScope, westPillarX, lowerLanternY, 1.4f,
+            drawScope, westEdgeX, lowerLanternY, 1.4f,
             cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
         )
         drawCrystalPearl(
-            drawScope, eastPillarX, upperLanternY, 2.2f,
+            drawScope, eastEdgeX, upperLanternY, 2.2f,
             cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
         )
         drawCrystalPearl(
-            drawScope, eastPillarX, lowerLanternY, 3.1f,
+            drawScope, eastEdgeX, lowerLanternY, 3.1f,
             cameraOriginX, cameraOriginY, camRight, camBottom, worldScale, timeSec, reduceFlashing
         )
 
-        // Aksen kristal mutiara di sisi bawah pulau langit Floating Canopy (Section 2).
         for (i in platforms.indices) {
             val plat = platforms[i]
             if (plat.sectionIndex != 2 || !plat.isFloatingIsland) continue
@@ -1385,7 +1394,6 @@ object StringstarBiomeRenderer {
     ) {
         val corePx = maxOf(1.5f, 1.8f * worldScale)
         val platforms = world.hellBattlePlatforms
-        // Kunang-kunang di sekitar pulau langit.
         for (i in platforms.indices) {
             val plat = platforms[i]
             if (!plat.isFloatingIsland) continue
@@ -1413,7 +1421,6 @@ object StringstarBiomeRenderer {
             }
         }
 
-        // Kunang-kunang tambahan di sekitar tajuk pohon besar Stringstar.
         for (i in TREE_BIG_TILE_XS.indices) {
             val anchorX = TREE_BIG_TILE_XS[i] * tileSize + 16f
             val anchorY = world.hellGroundSurfaceYAt(anchorX) - 120f

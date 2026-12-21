@@ -59,6 +59,9 @@ class PlayerBody(
     var justLanded: Boolean = false,
     var justJumped: Boolean = false,
     var justDoubleJumped: Boolean = false,
+    var justAirJumped: Boolean = false,
+    var justTurnedAround: Boolean = false,
+    var turnAroundTicksRemaining: Int = 0,
     var landedSpeed: Float = 0f,
     var animName: String = "idle",
     var inWater: Boolean = false,
@@ -88,6 +91,9 @@ class PlayerBody(
         justLanded = false
         justJumped = false
         justDoubleJumped = false
+        justAirJumped = false
+        justTurnedAround = false
+        turnAroundTicksRemaining = 0
         landedSpeed = 0f
         animName = "idle"
         inWater = false
@@ -145,6 +151,8 @@ object PlatformerPhysics {
     private const val WALL_MODE_MANTLE = 2
     private const val WALL_MODE_SLIDE = 3
     private const val WALL_MODE_JUMP = 4
+    private const val TURN_AROUND_MIN_VX = 28f
+    private const val TURN_AROUND_TICKS = 8
 
     /**
      * Memajukan simulasi [body] sebanyak satu langkah fisika (`dt` bawaan `1/60 s`).
@@ -170,6 +178,8 @@ object PlatformerPhysics {
         body.justLanded = false
         body.justJumped = false
         body.justDoubleJumped = false
+        body.justAirJumped = false
+        body.justTurnedAround = false
         body.justEnteredWater = false
         body.justExitedWater = false
         body.wallContactDir = 0
@@ -206,6 +216,9 @@ object PlatformerPhysics {
         }
         if (body.dropThroughTicksRemaining > 0) {
             body.dropThroughTicksRemaining -= 1
+        }
+        if (body.turnAroundTicksRemaining > 0) {
+            body.turnAroundTicksRemaining -= 1
         }
 
         // Refresh stempel coyote & kuota air jump hanya saat benar-benar menapak dan tidak sedang naik.
@@ -295,6 +308,7 @@ object PlatformerPhysics {
                 body.lastPressTick = PlayerBody.NEVER_TICK
                 body.lastGroundTick = PlayerBody.NEVER_TICK
                 body.justDoubleJumped = true
+                body.justAirJumped = true
                 body.landTimerTicks = 0
                 if (!input.jumpHeld) {
                     body.vy *= tuning.jumpCutMultiplier
@@ -324,10 +338,19 @@ object PlatformerPhysics {
                 input.right && !input.left -> effectiveRunSpeed
                 else -> 0f
             }
+            val prevFacingRight = body.facingRight
             if (targetVx > 0f) {
                 body.facingRight = true
             } else if (targetVx < 0f) {
                 body.facingRight = false
+            }
+            if (body.grounded &&
+                !nowInWater &&
+                prevFacingRight != body.facingRight &&
+                abs(body.vx) >= TURN_AROUND_MIN_VX &&
+                ((targetVx > 0f && body.vx < 0f) || (targetVx < 0f && body.vx > 0f))
+            ) {
+                body.turnAroundTicksRemaining = TURN_AROUND_TICKS
             }
             val accel = if (targetVx != 0f) {
                 when {
@@ -425,6 +448,13 @@ object PlatformerPhysics {
             if (!input.jumpHeld) {
                 body.vy *= tuning.jumpCutMultiplier
             }
+        }
+
+        if (!body.grounded || nowInWater || body.justJumped || body.isWallClimbing || body.isWallClinging) {
+            body.turnAroundTicksRemaining = 0
+            body.justTurnedAround = false
+        } else if (body.turnAroundTicksRemaining > 0) {
+            body.justTurnedAround = true
         }
 
         body.animName = resolveLocomotionAnimation(body)

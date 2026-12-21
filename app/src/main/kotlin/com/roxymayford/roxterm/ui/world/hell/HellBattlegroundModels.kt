@@ -3,12 +3,14 @@ package com.roxymayford.roxterm.ui.world.hell
 import androidx.compose.runtime.Immutable
 
 /**
- * Lima seksi berurutan pada Stringstar Arena (dari gerbang kanan menuju Reaper's Citadel paling kiri):
- * - **SEC 1 — STARLIT MEADOW:** Padang rumput awal dengan Skeleton, Fire Worm, & Mimic peti penyergap.
- * - **SEC 2 — FLOATING CANOPY:** Aula platform tempat Fire Worm, Mimic, & Evil Wizard melompat & blink.
+ * Tujuh seksi berurutan pada grand **240×32** Stringstar & Sky-Island Arena:
+ * - **SEC 1 — STARLIT MEADOW:** Padang awal dengan Skeleton, Slime, Rat, Fire Worm, & Mimic penyergap.
+ * - **SEC 2 — FLOATING CANOPY:** Aula pulau terapung dengan Skeleton, Fire Worm, Mimic, Evil Wizard, Bat, Karasu & Yamabushi Tengu.
  * - **SEC 3 — TWILIGHT BRIDGE:** Jembatan tenang bebas mob sebelum masuk gerbang ruang Boss.
- * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruangan khusus Boss Overlord dengan 3 platform tempur simetris!
- * - **SEC 5 — REAPER'S CITADEL:** Benteng Last Boss **Undead Executioner** beserta Reaper Wraith panggilan.
+ * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruang Boss Overlord + Minotaur Warlord elite guard.
+ * - **SEC 5 — REAPER'S CITADEL:** Benteng Last Boss **Undead Executioner**, Reaper Wraith, & Fallen King elite guard.
+ * - **SEC 6 — SKY ISLAND:** Deck A (Necromancer, Goblin, Mushroom) & Deck B (Minotaur, Gorgon, Gorgon Queen, Kitsune, Sky Eye).
+ * - **SEC 7 — FROST CITADEL:** Deck C Boss Phase 3 **Frost Guardian**.
  */
 enum class HellSection(
     val index: Int,
@@ -25,8 +27,10 @@ enum class HellSection(
 }
 
 /**
- * Dua wujud tempur yang dapat dipilih & ditukar oleh pemain saat memasuki Hell Battleground.
+ * Empat wujud tempur yang dapat dipilih & ditukar oleh pemain saat memasuki Hell Battleground
+ * (`HELL_KNIGHT` -> `NIGHTBORNE` -> `ARCANE_WIZARD` -> `ADVENTURER`).
  * Masing-masing memiliki **meta**, statistik, combo/backstab, skill, magic spell, dan ritme bertarung tersendiri.
+ * `ARCANE_WIZARD` adalah hero **self-buff & heal** yang buff-nya tetap aktif lintas pergantian hero.
  */
 enum class HellHeroForm(
     val actorId: String,
@@ -50,7 +54,8 @@ enum class HellHeroForm(
     val magicCooldownSec: Float,
     val ultSpCost: Float,
     val ultCooldownSec: Float,
-    val drawScale: Float
+    val drawScale: Float,
+    val shortTag: String = ""
 ) {
     /** Meta Bruiser / Tanky Paladin: HP tebal, 3-step Holy Slam, Aegis Shield Bash, Lance, & Sanctuary. */
     HELL_KNIGHT(
@@ -75,7 +80,8 @@ enum class HellHeroForm(
         magicCooldownSec = 9.0f,
         ultSpCost = 95f,
         ultCooldownSec = 18.0f,
-        drawScale = 1.56f
+        drawScale = 1.56f,
+        shortTag = "KNT"
     ),
 
     /** Meta Assassin / Shadow Burst: gerak lincah, Backstab +45%, Phantom Blink, Volley, & Hex. */
@@ -101,13 +107,81 @@ enum class HellHeroForm(
         magicCooldownSec = 8.0f,
         ultSpCost = 95f,
         ultCooldownSec = 16.0f,
-        drawScale = 1.64f
+        drawScale = 1.64f,
+        shortTag = "SHD"
+    ),
+
+    /**
+     * Meta Support Buffer / Healer: Arcane Staff Bolt, `AEGIS` (+30% ATK), `RESTORE` (heal + HoT),
+     * `PHASE WARD` dash, & `SOVEREIGN BLESS`. Seluruh buff-nya **tetap aktif** setelah berganti hero!
+     * Tinggi piksel tubuh `86 px` x `0.70` = `60 px` (setara tinggi Knight `38 px` x `1.56`).
+     */
+    ARCANE_WIZARD(
+        actorId = "arcane_wizard",
+        displayName = "ARCANE WIZARD",
+        metaTag = "BUFF · HEAL",
+        accentColorArgb = 0xFF68E8FFL,
+        maxHp = 1950f,
+        maxSp = 220f,
+        moveSpeedMult = 1.12f,
+        damageReduction = 0.14f,
+        critChance = 0.18f,
+        critMultiplier = 1.55f,
+        basicAtkDamage = 52f,
+        basicAtkCooldownSec = 0.38f,
+        dashCooldownSec = 2.4f,
+        skillName = "AEGIS",
+        skillSpCost = 36f,
+        skillCooldownSec = 10.0f,
+        magicName = "RESTORE",
+        magicSpCost = 40f,
+        magicCooldownSec = 12.0f,
+        ultSpCost = 90f,
+        ultCooldownSec = 20.0f,
+        drawScale = 0.70f,
+        shortTag = "WIZ"
+    ),
+
+    /**
+     * Meta Acrobat / Skirmisher: gesit, combo 3-hit darat & udara, somersault lompat ganda,
+     * `TEMPEST`, `VAULT`, & `BLADE STORM`. Tidak bisa memanjat tebing Knight-only.
+     * Tinggi piksel tubuh `30 px` x `1.90` = `57 px` (setara Knight).
+     */
+    ADVENTURER(
+        actorId = "adventurer",
+        displayName = "ADVENTURER",
+        metaTag = "ACROBAT",
+        accentColorArgb = 0xFF5CE68AL,
+        maxHp = 1850f,
+        maxSp = 170f,
+        moveSpeedMult = 1.32f,
+        damageReduction = 0.10f,
+        critChance = 0.30f,
+        critMultiplier = 1.72f,
+        basicAtkDamage = 62f,
+        basicAtkCooldownSec = 0.30f,
+        dashCooldownSec = 1.8f,
+        skillName = "TEMPEST",
+        skillSpCost = 34f,
+        skillCooldownSec = 4.5f,
+        magicName = "VAULT",
+        magicSpCost = 30f,
+        magicCooldownSec = 7.0f,
+        ultSpCost = 95f,
+        ultCooldownSec = 16.0f,
+        drawScale = 1.90f,
+        shortTag = "ADV"
     );
 
-    /** Mengembalikan wujud tempur alternatif untuk tombol Swap Form (`SHADOW` <-> `KNIGHT`). */
+    /** Hanya Hell Knight yang dapat memanjat tebing Sky-Island (wall-climb Knight-only). */
+    val canWallClimb: Boolean get() = this == HELL_KNIGHT
+
+    /** Mengembalikan wujud tempur berikutnya untuk tombol Swap Form (siklus 4 hero). */
     fun other(): HellHeroForm = when (this) {
         HELL_KNIGHT -> NIGHTBORNE
-        NIGHTBORNE -> HELL_KNIGHT
+        NIGHTBORNE -> ARCANE_WIZARD
+        ARCANE_WIZARD -> ADVENTURER
+        ADVENTURER -> HELL_KNIGHT
     }
 }
 
@@ -223,7 +297,7 @@ enum class HellDifficulty(
     )
 }
 
-/** Lima belas jenis entitas musuh Stringstar & Sky-Island Arena dengan skala piksel & bobot HP berat. */
+/** Dua puluh tiga jenis entitas musuh Stringstar & Sky-Island Arena dengan skala piksel & bobot HP berat. */
 enum class HellEnemyKind(
     val actorId: String,
     val displayName: String,
@@ -311,7 +385,15 @@ enum class HellEnemyKind(
     MINOTAUR("minotaur", "Minotaur", 1680f, 148f, 92f, 26f, 76f, 1.22f),
     GORGON("gorgon", "Gorgon", 1380f, 136f, 96f, 20f, 70f, 1.18f),
     KITSUNE("kitsune", "Kitsune", 1320f, 130f, 118f, 20f, 66f, 1.18f),
-    FROST_GUARDIAN("frost_guardian", "FROST GUARDIAN", 9200f, 248f, 94f, 48f, 124f, 1.55f)
+    FROST_GUARDIAN("frost_guardian", "FROST GUARDIAN", 9200f, 248f, 94f, 48f, 124f, 1.55f),
+    SLIME("slime", "Starlit Slime", 560f, 72f, 56f, 22f, 30f, 1.30f),
+    BAT("bat", "Cave Bat", 480f, 76f, 122f, 18f, 36f, 0.80f),
+    RAT("rat", "Dire Rat", 520f, 74f, 152f, 18f, 28f, 1.35f),
+    KARASU_TENGU("karasu_tengu", "Karasu Tengu", 1250f, 135f, 108f, 22f, 64f, 0.80f),
+    YAMABUSHI_TENGU("yamabushi_tengu", "Yamabushi Tengu", 1380f, 142f, 88f, 24f, 68f, 0.78f),
+    FALLEN_KING("fallen_king", "FALLEN KING", 3200f, 175f, 96f, 24f, 70f, 1.50f),
+    MINOTAUR_WARLORD("minotaur_warlord", "MINOTAUR WARLORD", 2900f, 168f, 88f, 28f, 82f, 1.18f),
+    GORGON_QUEEN("gorgon_queen", "GORGON QUEEN", 2100f, 150f, 94f, 22f, 74f, 1.20f)
 }
 
 /** Fase AI musuh Hell agar animasi, ambush Mimic, summon, & telegraph terlihat hidup. */
@@ -395,7 +477,8 @@ class HellEnemyEntity(
     var buffEnrageSec: Float = 0f,
     var buffFortifySec: Float = 0f,
     var enrageTriggered: Boolean = false,
-    var fortifyCooldownSec: Float = 7.5f
+    var fortifyCooldownSec: Float = 7.5f,
+    var attackVariant: Int = 0
 ) {
     val isAlive: Boolean get() = aiState != HellEnemyAiState.DEAD && hp > 0f
 }
@@ -428,7 +511,8 @@ class HellActiveVfx(
     var spawnsOnExpireRadius: Float = 44f,
     var knockbackForceX: Float = 0f,
     var knockbackForceY: Float = 0f,
-    var inflictHeroDebuffMask: Int = 0
+    var inflictHeroDebuffMask: Int = 0,
+    var spRestoreOnHit: Float = -1f
 )
 
 /** Angka damage / heal / gold melayang ringan di arena Hell & dekat Pohon Yggdrasil. */
@@ -504,7 +588,12 @@ data class HellBattleHudSnapshot(
     val heroDebuffBurnSec: Float = 0f,
     val heroDebuffPoisonSec: Float = 0f,
     val heroDebuffCurseSec: Float = 0f,
-    val heroDebuffSlowSec: Float = 0f
+    val heroDebuffSlowSec: Float = 0f,
+    val wizAegisRemainingSec: Float = 0f,
+    val wizRegenRemainingSec: Float = 0f,
+    val wizManaWardRemainingSec: Float = 0f,
+    val wizSovereignRemainingSec: Float = 0f,
+    val activeBuffSummaryCount: Int = 0
 )
 
 /** Sinyal audio combat & boss per tick simulasi agar pertarungan terasa hidup dan menggelegar! */

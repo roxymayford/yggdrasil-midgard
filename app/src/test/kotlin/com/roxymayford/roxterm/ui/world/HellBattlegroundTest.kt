@@ -51,7 +51,7 @@ class HellBattlegroundTest {
         assertTrue(pvfxManifest.isFile, "pvfx_pack.json must exist")
         val pvfxJson = Json.parseToJsonElement(pvfxManifest.readText()).jsonObject
         val effects = pvfxJson["effects"]?.jsonObject ?: error("effects missing")
-        assertEquals(51, effects.size, "Expected 51 PVFX strips (including wall & frost strips)")
+        assertEquals(92, effects.size, "Expected 92 PVFX strips (51 legacy + 41 V4 hero/monster/slash strips)")
         val requiredStatusStrips = listOf(
             "status_buff_aura",
             "status_overdrive_surge",
@@ -61,7 +61,28 @@ class HellBattlegroundTest {
             "status_debuff_burn_break",
             "wall_slide_sparks",
             "wall_jump_kick",
-            "frost_ice_wall"
+            "frost_ice_wall",
+            "wiz_aegis_aura",
+            "wiz_astral_heal",
+            "wiz_holy_heal",
+            "wiz_mana_ward",
+            "wiz_sovereign_bless",
+            "wiz_cleanse_wave",
+            "wiz_regen_aura",
+            "wiz_arcane_bolt",
+            "wiz_arcane_cast",
+            "adv_blade_storm",
+            "adv_quickdraw",
+            "adv_wind_vault",
+            "knt_crouch_slam",
+            "knt_roll_whoosh",
+            "knt_combo_finisher",
+            "knt_dash_trail",
+            "slash_arc_gold",
+            "slash_arc_emerald",
+            "slash_arc_cyan",
+            "slash_arc_crimson",
+            "slash_arc_violet"
         )
         for (statusId in requiredStatusStrips) {
             assertTrue(effects.containsKey(statusId), "Missing status PVFX strip: $statusId")
@@ -79,10 +100,12 @@ class HellBattlegroundTest {
         assertTrue(actorsManifest.isFile, "hell_actors.json must exist")
         val actorsJson = Json.parseToJsonElement(actorsManifest.readText()).jsonObject
         val actors = actorsJson["actors"]?.jsonObject ?: error("actors missing")
-        assertEquals(17, actors.size, "Expected 17 actors in hell_actors.json")
+        assertEquals(27, actors.size, "Expected 27 actors (4 heroes + 23 enemies) in hell_actors.json")
         val requiredActors = listOf(
             "nightborne",
             "hell_knight",
+            "arcane_wizard",
+            "adventurer",
             "skeleton",
             "fire_worm",
             "evil_wizard",
@@ -97,7 +120,15 @@ class HellBattlegroundTest {
             "kitsune",
             "goblin",
             "mushroom",
-            "flying_eye"
+            "flying_eye",
+            "slime",
+            "bat",
+            "rat",
+            "karasu_tengu",
+            "yamabushi_tengu",
+            "fallen_king",
+            "minotaur_warlord",
+            "gorgon_queen"
         )
         for (req in requiredActors) {
             val obj = actors[req]?.jsonObject ?: error("Missing actor $req")
@@ -106,22 +137,43 @@ class HellBattlegroundTest {
         }
         val knightAnims = actors["hell_knight"]?.jsonObject?.get("animations")?.jsonObject
             ?: error("hell_knight animations missing")
-        for (wallClip in listOf("wall_hang", "wall_slide", "wall_climb")) {
-            assertTrue(knightAnims.containsKey(wallClip), "hell_knight missing animation: $wallClip")
+        assertEquals(33, knightAnims.size, "Expected all 33 maximized hell_knight clips")
+        for (clip in listOf(
+            "wall_hang", "wall_slide", "wall_climb", "wall_climb_nomove",
+            "attack2", "attack_combo_2hit", "crouch_attack", "roll", "slide", "turn_around"
+        )) {
+            assertTrue(knightAnims.containsKey(clip), "hell_knight missing animation: $clip")
         }
+        val wizardAnims = actors["arcane_wizard"]?.jsonObject?.get("animations")?.jsonObject
+            ?: error("arcane_wizard animations missing")
+        assertEquals(8, wizardAnims.size, "Expected all 8 arcane_wizard clips")
+        val advAnims = actors["adventurer"]?.jsonObject?.get("animations")?.jsonObject
+            ?: error("adventurer animations missing")
+        assertEquals(29, advAnims.size, "Expected all 29 adventurer clips")
 
         val propsDir = File(root, "app/src/main/assets/props/stringstar")
         val propsManifest = File(propsDir, "stringstar_props.json")
         assertTrue(propsManifest.isFile, "stringstar_props.json must exist")
         val propsJson = Json.parseToJsonElement(propsManifest.readText()).jsonObject
         val props = propsJson["props"]?.jsonObject ?: error("props missing")
-        assertEquals(6, props.size, "Expected 6 Stringstar props in stringstar_props.json")
+        assertEquals(17, props.size, "Expected 17 Stringstar props in stringstar_props.json")
         val requiredProps = listOf(
             "tree_big",
             "tree_small",
             "hanging_stars",
+            "hanging_stars_short",
+            "hanging_stars_tall",
             "moss_rock",
             "moss_bush",
+            "moss_mound",
+            "moss_cliff_stone",
+            "coral_wildflowers",
+            "red_grass_tuft",
+            "terracotta_bracket_ledge",
+            "twisted_red_tree",
+            "twisted_shadow_tree",
+            "crimson_altar_sign",
+            "gothic_pillar",
             "flying_obelisk"
         )
         for (reqProp in requiredProps) {
@@ -160,19 +212,23 @@ class HellBattlegroundTest {
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
 
+        assertEquals(4, HellHeroForm.entries.size, "Expected 4 playable heroes")
+        assertEquals(23, HellEnemyKind.entries.size, "Expected 23 Hell enemies & bosses")
         assertTrue(HellHeroForm.HELL_KNIGHT.drawScale >= 1.4f, "Hell Knight must be heroic scale (not tiny)")
         assertTrue(HellHeroForm.NIGHTBORNE.drawScale >= 1.4f, "NightBorne must be heroic scale (not tiny)")
         assertEquals(160f, HellHeroForm.HELL_KNIGHT.maxSp)
         assertEquals(150f, HellHeroForm.NIGHTBORNE.maxSp)
+        assertEquals(220f, HellHeroForm.ARCANE_WIZARD.maxSp)
+        assertEquals(170f, HellHeroForm.ADVENTURER.maxSp)
         for (form in HellHeroForm.entries) {
             assertEquals(36f, form.skillSpCost)
             assertEquals(32f, form.magicSpCost)
             assertEquals(95f, form.ultSpCost)
         }
-        assertEquals(38 * 32f, world.hellLastBossRightX)
-        assertEquals(74 * 32f, world.hellBossSanctumRightX)
-        assertEquals(88 * 32f, world.hellThresholdRightX)
-        assertEquals(122 * 32f, world.hellArcaneHallsRightX)
+        assertEquals(52 * 32f, world.hellLastBossRightX)
+        assertEquals(104 * 32f, world.hellBossSanctumRightX)
+        assertEquals(126 * 32f, world.hellThresholdRightX)
+        assertEquals(188 * 32f, world.hellArcaneHallsRightX)
         assertTrue(HellHeroForm.HELL_KNIGHT.maxHp >= 1600f, "Hero Knight must have thick HP")
         assertTrue(HellHeroForm.NIGHTBORNE.maxHp >= 1600f, "Hero NightBorne must have thick HP")
         assertTrue(HellEnemyKind.SKELETON.baseMaxHp >= 600f, "Skeleton must have thick HP")
@@ -273,7 +329,7 @@ class HellBattlegroundTest {
             )
             assertTrue(wizards.size in 1..3, "Wizards (${wizards.size}) must be 1..3 on $diff")
             val sec2Islands = world.hellBattlePlatforms.filter { it.sectionIndex == 2 && it.isFloatingIsland }
-            assertEquals(4, sec2Islands.size, "Section 2 Floating Canopy must have 4 Sky-Islands")
+            assertEquals(3, sec2Islands.size, "Section 2 Floating Canopy must have 3 chunky Sky-Islands")
             assertTrue(
                 wizards.all { wiz ->
                     wiz.sectionIndex == 2 && sec2Islands.any { island ->
@@ -320,7 +376,7 @@ class HellBattlegroundTest {
         assertFalse(ctrl.isBattleModeActive)
         assertFalse(initEvents.enteredBattleModeNow)
         assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
-        assertEquals(23, ctrl.platforms.size)
+        assertEquals(21, ctrl.platforms.size)
 
         val patrollingMobs = ctrl.enemies.filter {
             it.kind != HellEnemyKind.DEMON_LORD &&
@@ -505,37 +561,37 @@ class HellBattlegroundTest {
     }
 
     @Test
-    fun `enemies step smoothly onto row 19 hills and fall with gravity when walking off floating sky islands`() {
+    fun `enemies step smoothly onto stepped hills and fall with gravity when walking off floating sky islands`() {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
 
-        // 1. Mob berjalan dari padang rumput row 20 (tx 140) menuju bukit berundak Starlit Meadow row 19 (tx 128..139)
-        //    selama ambient patrol harus melangkah naik mulus ke 19 * 32f tanpa clipping.
+        // 1. Mob berjalan dari padang rumput row 28 (tx 211) menuju bukit berundak Starlit Meadow row 27 (tx 197..210)
+        //    selama ambient patrol harus melangkah naik mulus ke 27 * 32f tanpa clipping.
         val sec1Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
-        val row19Y = 19f * RealmLayout.TILE_SIZE
-        val row20Y = 20f * RealmLayout.TILE_SIZE
-        sec1Skel.homeX = 139.5f * RealmLayout.TILE_SIZE
-        sec1Skel.x = 140f * RealmLayout.TILE_SIZE + 6f
-        sec1Skel.y = row20Y
+        val hillRowY = (RealmLayout.GROUND_SURFACE_ROW - 1) * RealmLayout.TILE_SIZE.toFloat()
+        val groundRowY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
+        sec1Skel.homeX = 210.5f * RealmLayout.TILE_SIZE
+        sec1Skel.x = 211f * RealmLayout.TILE_SIZE + 6f
+        sec1Skel.y = groundRowY
         sec1Skel.vy = 0f
         sec1Skel.patrolDir = -1f
         var steppedOntoHill = false
         repeat(20) {
             ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
-            if (sec1Skel.x <= 140f * RealmLayout.TILE_SIZE - 2f &&
-                abs(sec1Skel.y - row19Y) < 0.5f &&
+            if (sec1Skel.x <= 211f * RealmLayout.TILE_SIZE - 2f &&
+                abs(sec1Skel.y - hillRowY) < 0.5f &&
                 sec1Skel.vy == 0f
             ) {
                 steppedOntoHill = true
             }
         }
-        assertTrue(steppedOntoHill, "Enemy must smoothly step up onto row 19 Starlit Meadow hill")
+        assertTrue(steppedOntoHill, "Enemy must smoothly step up onto row 27 Starlit Meadow hill")
 
-        // 2. Mob berjalan keluar tepi Pulau Langit High Starlight Spire Section 2 (tx 100..105, row 12) ke celah tx 98..99
-        //    harus jatuh dengan gravitasi nyata ke dasar row 20 (640 px) tanpa clipping atau melayang!
+        // 2. Mob berjalan keluar tepi Pulau Langit High Starlight Spire Section 2 (tx 151..158, row 19) ke celah barat tx 148
+        //    harus jatuh dengan gravitasi nyata ke dasar tanah tanpa clipping atau melayang!
         val sec2Island = world.hellBattlePlatforms.first {
-            it.sectionIndex == 2 && it.isFloatingIsland && abs(it.surfaceY - 12f * RealmLayout.TILE_SIZE) < 0.5f
+            it.sectionIndex == 2 && it.isFloatingIsland && abs(it.surfaceY - 19f * RealmLayout.TILE_SIZE) < 0.5f
         }
         val sec2Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 2 }
         sec2Skel.x = sec2Island.leftX + 10f
@@ -544,7 +600,8 @@ class HellBattlegroundTest {
         sec2Skel.isProvoked = true
 
         val playerBaitX = sec2Island.leftX - 40f
-        val playerBaitY = row20Y - 40f
+        val landingGroundY = world.hellGroundSurfaceYAt(playerBaitX)
+        val playerBaitY = landingGroundY - 40f
         assertTrue(ctrl.tryEnterBattleMode(playerBaitX, playerBaitY, world))
 
         var sawMidAirFall = false
@@ -552,15 +609,15 @@ class HellBattlegroundTest {
             ctrl.step(0.04f, world, playerBaitX, playerBaitY, 0f, 0f, false, false)
             if (sec2Skel.x < sec2Island.leftX &&
                 sec2Skel.y > sec2Island.surfaceY + 4f &&
-                sec2Skel.y < row20Y - 4f &&
+                sec2Skel.y < landingGroundY - 4f &&
                 sec2Skel.vy > 0f
             ) {
                 sawMidAirFall = true
             }
-            assertTrue(sec2Skel.y <= row20Y + 0.5f, "Enemy must never clip below row 20 ground")
+            assertTrue(sec2Skel.y <= groundRowY + 0.5f, "Enemy must never clip below ground row")
         }
-        assertTrue(sawMidAirFall, "Enemy walking off row 15 floating Sky-Island must experience real gravity fall")
-        assertEquals(row20Y, sec2Skel.y, 1.0f, "Enemy must land cleanly on row 20 ground after falling off Sky-Island")
+        assertTrue(sawMidAirFall, "Enemy walking off floating Sky-Island must experience real gravity fall")
+        assertEquals(landingGroundY, sec2Skel.y, 1.0f, "Enemy must land cleanly on ground after falling off Sky-Island")
     }
 
     @Test
@@ -568,7 +625,7 @@ class HellBattlegroundTest {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
         val safeBridgeX = world.hellThresholdRightX - 160f
-        val safeBridgeY = 18f * 32f
+        val safeBridgeY = RealmLayout.LOWER_BOOTH_ROW * 32f
         assertTrue(ctrl.tryEnterBattleMode(safeBridgeX, safeBridgeY, world))
         assertEquals(HellSection.SEC_3_THRESHOLD, ctrl.currentSection)
         assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
@@ -759,14 +816,14 @@ class HellBattlegroundTest {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
-        assertEquals(23, world.hellBattlePlatforms.size)
+        assertEquals(21, world.hellBattlePlatforms.size)
 
         val worm = ctrl.enemies.first { it.kind == HellEnemyKind.FIRE_WORM }
         val wizard = ctrl.enemies.first { it.kind == HellEnemyKind.EVIL_WIZARD }
 
         fun sectionBoundsFor(secIdx: Int): Pair<Float, Float> = when (secIdx) {
-            7 -> 34f * RealmLayout.TILE_SIZE to 69f * RealmLayout.TILE_SIZE
-            6 -> 70f * RealmLayout.TILE_SIZE to 129f * RealmLayout.TILE_SIZE
+            7 -> 42f * RealmLayout.TILE_SIZE to 98f * RealmLayout.TILE_SIZE
+            6 -> 106f * RealmLayout.TILE_SIZE to 196f * RealmLayout.TILE_SIZE
             5 -> RealmLayout.TILE_SIZE * 1.5f to world.hellLastBossRightX - 16f
             4 -> world.hellLastBossRightX + 16f to world.hellBossSanctumRightX - 16f
             3 -> world.hellBossSanctumRightX + 16f to world.hellThresholdRightX - 16f
@@ -855,7 +912,7 @@ class HellBattlegroundTest {
         boss.stateTimerSec = 0.44f
         // Turunkan invuln awal pasca-masuk battle mode di zona aman Sec 3 sebelum boss memukul
         repeat(15) {
-            unshieldedCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+            unshieldedCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false)
         }
         boss.bossAwakened = true
         boss.facingRight = false
@@ -882,7 +939,7 @@ class HellBattlegroundTest {
         val gHeroY = guardBoss.y
         assertTrue(guardCtrl.tryEnterBattleMode(gHeroX, gHeroY, world))
         repeat(15) {
-            guardCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+            guardCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false)
         }
         assertTrue(guardCtrl.triggerMagicSpell(gHeroX, gHeroY, facingRight = true).triggered)
         assertTrue(guardCtrl.heroShieldHp > 0f && guardCtrl.heroSuperArmorSec > 0f)
@@ -919,7 +976,7 @@ class HellBattlegroundTest {
         atkBoss.hp = atkBoss.maxHp
         atkCtrl.setAttackHeld(true, atkBoss.x - 60f, atkBoss.y, facingRight = true)
         repeat(12) {
-            atkCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+            atkCtrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false)
         }
         val chargedBossRes = atkCtrl.setAttackHeld(false, atkBoss.x - 60f, atkBoss.y, facingRight = true)
         assertTrue(chargedBossRes.wasChargedAttack)
@@ -1004,7 +1061,8 @@ class HellBattlegroundTest {
         assertEquals(0, ctrl.rpgComboCount)
         assertEquals(0, ctrl.rpgComboBonusPercent)
         // Gunakan Dash di Twilight Bridge agar hanya mengisi heroGuaranteedCrit tanpa menjatuhkan decoy di atas Boss
-        ctrl.triggerDash(world.hellThresholdRightX - 160f, 18f * 32f, facingRight = true)
+        val safeBridgeY = RealmLayout.LOWER_BOOTH_ROW * 32f
+        ctrl.triggerDash(world.hellThresholdRightX - 160f, safeBridgeY, facingRight = true)
         ctrl.consumePendingHeroTeleportX()
         ctrl.consumePendingHeroBlinkFacing()
         val critHit = ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
@@ -1013,15 +1071,15 @@ class HellBattlegroundTest {
         assertEquals(1, ctrl.rpgComboCount)
         assertEquals(2, ctrl.rpgComboBonusPercent)
 
-        repeat(10) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        repeat(10) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, safeBridgeY, 0f, 0f, true, false) }
         ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
-        repeat(10) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        repeat(10) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, safeBridgeY, 0f, 0f, true, false) }
         ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
         assertEquals(3, ctrl.rpgComboCount)
         assertEquals(6, ctrl.rpgComboBonusPercent)
 
         // 2. Perfect Dodge saat musuh berada di state TELEGRAPH/ATTACK dalam radius 120f
-        repeat(50) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        repeat(50) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, safeBridgeY, 0f, 0f, true, false) }
         assertTrue(ctrl.triggerSkill(boss.x - 40f, boss.y, facingRight = true).triggered) // kurangi SP agar +16 SP terlihat
         val spBeforeDodge = ctrl.heroSp
         boss.aiState = HellEnemyAiState.ATTACK
@@ -1040,7 +1098,7 @@ class HellBattlegroundTest {
         val ctrl = HellBattlegroundController()
         ctrl.selectForm(HellHeroForm.HELL_KNIGHT)
         val safeBridgeX = world.hellThresholdRightX - 160f
-        val safeBridgeY = 18f * 32f
+        val safeBridgeY = RealmLayout.LOWER_BOOTH_ROW * 32f
         assertTrue(ctrl.tryEnterBattleMode(safeBridgeX, safeBridgeY, world))
 
         assertTrue(ctrl.triggerSkill(safeBridgeX, safeBridgeY, facingRight = true).triggered)
@@ -1123,7 +1181,7 @@ class HellBattlegroundTest {
         wraith.hp = wraith.maxHp
         wraith.x = boss.x
         wraith.y = boss.y
-        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false) }
         wraith.aiState = HellEnemyAiState.ATTACK
         wraith.hasDealtAttackHit = false
         wraith.stateTimerSec = 0.25f
@@ -1147,7 +1205,7 @@ class HellBattlegroundTest {
 
         // Bandingkan damage serangan dasar guaranteed crit sebagai NightBorne saat Overdrive vs tanpa Overdrive
         val safeBridgeX = world.hellThresholdRightX - 160f
-        val safeBridgeY = 18f * 32f
+        val safeBridgeY = RealmLayout.LOWER_BOOTH_ROW * 32f
         val baseCtrl = HellBattlegroundController()
         baseCtrl.selectForm(HellHeroForm.NIGHTBORNE)
         baseCtrl.ensureArenaInitialized(world, forceReset = true)
@@ -1205,7 +1263,7 @@ class HellBattlegroundTest {
         mimic.isDisguisedChest = false
         mimic.isProvoked = true
         mimic.facingRight = true
-        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false) }
         mimic.aiState = HellEnemyAiState.ATTACK
         mimic.activeSkillIndex = 0
         mimic.hasDealtAttackHit = false
@@ -1218,7 +1276,7 @@ class HellBattlegroundTest {
         wraith.hp = wraith.maxHp
         wraith.x = mimic.x
         wraith.y = mimic.y
-        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false) }
+        repeat(15) { ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false) }
         wraith.aiState = HellEnemyAiState.ATTACK
         wraith.hasDealtAttackHit = false
         wraith.stateTimerSec = 0.25f
@@ -1250,7 +1308,7 @@ class HellBattlegroundTest {
         // Tahan ATK >= 0.45s untuk ECLIPSE PIERCE (ARMOR BREAK) dan hancurkan FORTIFY Wizard!
         ctrl.setAttackHeld(true, wizard.x - 40f, wizard.y, facingRight = true)
         repeat(12) {
-            ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, 18f * 32f, 0f, 0f, true, false)
+            ctrl.step(0.05f, world, world.hellThresholdRightX - 160f, RealmLayout.LOWER_BOOTH_ROW * 32f, 0f, 0f, true, false)
         }
         val breakRes = ctrl.setAttackHeld(false, wizard.x - 40f, wizard.y, facingRight = true)
         assertTrue(breakRes.wasChargedAttack)
@@ -1352,7 +1410,7 @@ class HellBattlegroundTest {
                         val cx = tx + k
                         world.hellGroundSurfaceYAt(cx * tile + 16f) == y0 &&
                             map.tileAt(cx, rowY) == TileType.OBSIDIAN_TOP &&
-                            (14..19).none { r -> map.isOneWay(cx, r) }
+                            ((RealmLayout.GROUND_SURFACE_ROW - 6) until RealmLayout.GROUND_SURFACE_ROW).none { r -> map.isOneWay(cx, r) }
                     }
                     if (flat) {
                         picked = xi
@@ -1486,7 +1544,7 @@ class HellBattlegroundTest {
         val sec6Alive = ctrl.enemies.filter { it.sectionIndex == 6 && it.isAlive }
         assertEquals(HellEnemyKind.NECROMANCER, sec6Alive.first().kind, "Necromancer must spawn first on Deck A")
         val necro = sec6Alive.first()
-        assertEquals(121f * tile + 16f, necro.homeX, 0.01f)
+        assertEquals(187f * tile + 16f, necro.homeX, 0.01f)
         assertTrue(sec6Alive.all { it.slotId == necro.slotId || it.homeX < necro.homeX })
         val sec6Kinds = sec6Alive.map { it.kind }.toSet()
         for (expected in listOf(
@@ -1495,6 +1553,7 @@ class HellBattlegroundTest {
             HellEnemyKind.MUSHROOM,
             HellEnemyKind.MINOTAUR,
             HellEnemyKind.GORGON,
+            HellEnemyKind.GORGON_QUEEN,
             HellEnemyKind.KITSUNE,
             HellEnemyKind.FLYING_EYE
         )) {
@@ -1511,6 +1570,7 @@ class HellBattlegroundTest {
 
         val frost = ctrl.enemies.first { it.kind == HellEnemyKind.FROST_GUARDIAN }
         assertEquals(7, frost.sectionIndex)
+        assertEquals(64f * tile + 16f, frost.homeX, 0.01f)
         assertTrue(ctrl.tryEnterBattleMode(frost.x + 120f, frost.y, world))
         val awakeEv = ctrl.step(0.05f, world, frost.x + 120f, frost.y, 0f, 0f, true, false)
         assertEquals(HellSection.SEC_7_FROST_CITADEL, ctrl.currentSection)
@@ -1534,8 +1594,8 @@ class HellBattlegroundTest {
     fun `knight wall climb triggers wall clips and pvfx while shadow shows blocked climb hint`() {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
-        val wallX = 129f * RealmLayout.TILE_SIZE + 10f
-        val wallY = 12f * RealmLayout.TILE_SIZE
+        val wallX = (RealmLayout.SKY_CLIMB_WALL_RIGHT_TX + 1) * RealmLayout.TILE_SIZE + 10f
+        val wallY = (RealmLayout.SKY_ISLAND_ROW + 5) * RealmLayout.TILE_SIZE.toFloat()
         assertTrue(ctrl.tryEnterBattleMode(wallX, wallY, world))
 
         repeat(6) {
@@ -1641,5 +1701,219 @@ class HellBattlegroundTest {
         assertFalse(demonLord.phaseTwoTriggered, "Demon Lord phaseTwoTriggered must reset above 75% HP")
         assertFalse(frost.phaseTwoTriggered, "Frost Guardian phaseTwoTriggered must reset above 75% HP")
         assertFalse(frost.phaseThreeTriggered, "Frost Guardian phaseThreeTriggered must reset above 75% HP")
+    }
+
+    @Test
+    fun `arcane wizard buffs heal cleanse extend and persist 100 percent across all hero switches`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val safeX = world.hellThresholdRightX - 160f
+        val safeY = RealmLayout.LOWER_BOOTH_ROW * 32f
+        assertTrue(ctrl.tryEnterBattleMode(safeX, safeY, world))
+
+        assertTrue(ctrl.selectHeroForm(HellHeroForm.ARCANE_WIZARD))
+        assertEquals(HellHeroForm.ARCANE_WIZARD, ctrl.activeForm)
+        ctrl.applyDirectHeroDamageForTest(1100f)
+        val woundedHp = ctrl.heroHp
+
+        // 1. Cast AEGIS (skill), RESTORE (magic + heal + cleanse), PHASE WARD (dash), SOVEREIGN BLESS (ult).
+        assertTrue(ctrl.triggerSkill(safeX, safeY, facingRight = true).triggered)
+        assertEquals(22f, ctrl.wizAegisBuffSec, 0.2f)
+        assertTrue(ctrl.triggerMagicSpell(safeX, safeY, facingRight = true).triggered)
+        assertEquals(12f, ctrl.wizRegenBuffSec, 0.2f)
+        assertTrue(ctrl.heroHp > woundedHp, "Wizard RESTORE must heal HP instantly")
+        assertTrue(ctrl.triggerDash(safeX, safeY, facingRight = true).triggered)
+        assertEquals(3.5f, ctrl.wizManaWardSec, 0.2f)
+        assertTrue(ctrl.triggerUltimate(safeX, safeY, facingRight = true).triggered)
+        assertEquals(25f, ctrl.wizSovereignBlessSec, 0.2f)
+        assertEquals(4, ctrl.activeWizardBuffCount)
+        assertTrue(ctrl.hasActiveWizardBuff)
+
+        // 2. Charged ASTRAL INFUSION extends all 4 active Wizard buff timers by +5.0s!
+        val aegisBefore = ctrl.wizAegisBuffSec
+        val regenBefore = ctrl.wizRegenBuffSec
+        val wardBefore = ctrl.wizManaWardSec
+        val blessBefore = ctrl.wizSovereignBlessSec
+        ctrl.setAttackHeld(true, safeX, safeY, facingRight = true)
+        repeat(11) {
+            ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false)
+        }
+        val infRes = ctrl.setAttackHeld(false, safeX, safeY, facingRight = true)
+        assertTrue(infRes.triggered && infRes.wasChargedAttack)
+        assertTrue(ctrl.wizAegisBuffSec > aegisBefore + 3.5f, "Charged Astral Infusion must extend AEGIS by +5s")
+        assertTrue(ctrl.wizRegenBuffSec > regenBefore + 3.5f, "Charged Astral Infusion must extend RESTORE by +5s")
+        assertTrue(ctrl.wizManaWardSec > wardBefore + 3.5f, "Charged Astral Infusion must extend PHASE WARD by +5s")
+        assertTrue(ctrl.wizSovereignBlessSec > blessBefore + 3.5f, "Charged Astral Infusion must extend BLESS by +5s")
+
+        // 3. Switch across ARCANE_WIZARD -> HELL_KNIGHT -> NIGHTBORNE -> ADVENTURER: 100% buffs persist!
+        for (target in listOf(HellHeroForm.HELL_KNIGHT, HellHeroForm.NIGHTBORNE, HellHeroForm.ADVENTURER)) {
+            assertTrue(ctrl.selectHeroForm(target))
+            assertEquals(target, ctrl.activeForm)
+            assertTrue(ctrl.wizAegisBuffSec > 0f, "AEGIS must persist on $target")
+            assertTrue(ctrl.wizRegenBuffSec > 0f, "REGEN must persist on $target")
+            assertTrue(ctrl.wizManaWardSec > 0f, "PHASE WARD must persist on $target")
+            assertTrue(ctrl.wizSovereignBlessSec > 0f, "SOVEREIGN BLESS must persist on $target")
+            val snap = ctrl.buildHudSnapshot()
+            assertTrue(snap.wizAegisRemainingSec > 0f)
+            assertTrue(snap.wizRegenRemainingSec > 0f)
+            assertTrue(snap.wizManaWardRemainingSec > 0f)
+            assertTrue(snap.wizSovereignRemainingSec > 0f)
+            assertTrue(snap.activeBuffSummaryCount >= 4, "Snapshot summary count must include all 4 Wizard buffs")
+        }
+
+        // 4. Verify HoT heals & outgoing buff DMG / SP regen work on switched hero (ADVENTURER).
+        ctrl.applyDirectHeroDamageForTest(400f)
+        val hpBeforeHot = ctrl.heroHp
+        val spBeforeRegen = ctrl.heroSp
+        repeat(25) {
+            ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false)
+        }
+        assertTrue(ctrl.heroHp > hpBeforeHot, "Persistent RESTORE HoT must keep healing switched hero")
+        assertTrue(ctrl.heroSp > spBeforeRegen + 4f, "Persistent SOVEREIGN BLESS must grant +5 SP/s on switched hero")
+
+        // 5. Outgoing damage with Wizard buffs exceeds unbuffed Knight damage.
+        val buffedCtrl = HellBattlegroundController()
+        buffedCtrl.ensureArenaInitialized(world, forceReset = true)
+        buffedCtrl.selectHeroForm(HellHeroForm.ARCANE_WIZARD)
+        assertTrue(buffedCtrl.tryEnterBattleMode(safeX, safeY, world))
+        assertTrue(buffedCtrl.triggerSkill(safeX, safeY, facingRight = true).triggered) // AEGIS
+        assertTrue(buffedCtrl.triggerUltimate(safeX, safeY, facingRight = true).triggered) // SOVEREIGN BLESS
+        buffedCtrl.selectHeroForm(HellHeroForm.HELL_KNIGHT)
+        buffedCtrl.heroGuaranteedCrit = true
+
+        val plainCtrl = HellBattlegroundController()
+        plainCtrl.ensureArenaInitialized(world, forceReset = true)
+        plainCtrl.selectHeroForm(HellHeroForm.HELL_KNIGHT)
+        assertTrue(plainCtrl.tryEnterBattleMode(safeX, safeY, world))
+        plainCtrl.heroGuaranteedCrit = true
+
+        val bTarget = buffedCtrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val pTarget = plainCtrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val bBefore = bTarget.hp
+        val pBefore = pTarget.hp
+        buffedCtrl.triggerBasicAttack(bTarget.x - 44f, bTarget.y, facingRight = true)
+        plainCtrl.triggerBasicAttack(pTarget.x - 44f, pTarget.y, facingRight = true)
+        assertTrue((bBefore - bTarget.hp) > (pBefore - pTarget.hp) * 1.35f, "Wizard buffs must boost Knight DMG")
+    }
+
+    @Test
+    fun `adventurer full kit covers sword draw ground and air combos smrslt slide tempest vault and blade storm`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val safeX = world.hellThresholdRightX - 160f
+        val safeY = RealmLayout.LOWER_BOOTH_ROW * 32f
+        assertTrue(ctrl.tryEnterBattleMode(safeX, safeY, world))
+
+        assertTrue(ctrl.selectHeroForm(HellHeroForm.ADVENTURER))
+        assertEquals("swrd_drw", ctrl.heroAnimClip)
+        assertEquals("TEMPEST", HellHeroForm.ADVENTURER.skillName)
+        assertEquals("VAULT", HellHeroForm.ADVENTURER.magicName)
+
+        // Ground 3-hit combo: attack1 -> attack2 -> attack3
+        ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false)
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
+        assertEquals("attack1", ctrl.heroAnimClip)
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
+        assertEquals("attack2", ctrl.heroAnimClip)
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
+        assertEquals("attack3", ctrl.heroAnimClip)
+
+        // Mid-air combo: air_attack1 -> air_attack2 -> air_attack3_rdy
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY - 64f, 0f, -60f, false, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY - 64f, facingRight = true).triggered)
+        assertEquals("air_attack1", ctrl.heroAnimClip)
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY - 64f, 0f, 0f, false, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY - 64f, facingRight = true).triggered)
+        assertEquals("air_attack2", ctrl.heroAnimClip)
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY - 64f, 0f, 40f, false, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY - 64f, facingRight = true).triggered)
+        assertEquals("air_attack3_rdy", ctrl.heroAnimClip)
+
+        // Double jump somersault (smrslt)
+        repeat(12) { ctrl.step(0.05f, world, safeX, safeY - 64f, 0f, -120f, false, false) }
+        ctrl.step(0.05f, world, safeX, safeY - 64f, 0f, -160f, false, false, playerJustAirJumped = true)
+        assertEquals("smrslt", ctrl.heroAnimClip)
+
+        // Dash slide, TEMPEST, VAULT, BLADE STORM
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+        assertTrue(ctrl.triggerDash(safeX, safeY, facingRight = true).triggered)
+        assertEquals("slide", ctrl.heroAnimClip)
+        assertTrue(ctrl.triggerSkill(safeX, safeY, facingRight = true).triggered)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "adv_quickdraw" })
+        assertTrue(ctrl.triggerMagicSpell(safeX, safeY, facingRight = true).triggered)
+        assertEquals("cast", ctrl.heroAnimClip)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "adv_wind_vault" })
+        assertTrue(ctrl.triggerUltimate(safeX, safeY, facingRight = true).triggered)
+        assertEquals("air_attack3_loop", ctrl.heroAnimClip)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "adv_blade_storm" })
+    }
+
+    @Test
+    fun `hell knight maximized clips fire cleanly and all 8 new enemies spawn in assigned sections`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val safeX = world.hellThresholdRightX - 160f
+        val safeY = RealmLayout.LOWER_BOOTH_ROW * 32f
+        assertTrue(ctrl.tryEnterBattleMode(safeX, safeY, world))
+        assertEquals(HellHeroForm.HELL_KNIGHT, ctrl.activeForm)
+
+        // 1. Moving combo emits attack -> attack2 -> attack_combo_2hit.
+        ctrl.step(0.05f, world, safeX, safeY, 90f, 0f, true, false)
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
+        assertEquals("attack", ctrl.heroAnimClip)
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 90f, 0f, true, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
+        assertEquals("attack2", ctrl.heroAnimClip)
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 90f, 0f, true, false) }
+        assertTrue(ctrl.triggerBasicAttack(safeX, safeY, facingRight = true).triggered)
+        assertEquals("attack_combo_2hit", ctrl.heroAnimClip)
+
+        // 2. turn_around, crouch_attack, dash/roll, wall_climb & wall_climb_nomove.
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+        ctrl.step(0.05f, world, safeX, safeY, 80f, 0f, true, false, playerJustTurnedAround = true)
+        assertEquals("turn_around", ctrl.heroAnimClip)
+
+        ctrl.setAttackHeld(true, safeX, safeY, facingRight = true)
+        repeat(11) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+        assertTrue(ctrl.setAttackHeld(false, safeX, safeY, facingRight = true).wasChargedAttack)
+        assertEquals("crouch_attack", ctrl.heroAnimClip)
+
+        val dashClips = mutableSetOf<String>()
+        repeat(2) {
+            repeat(65) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+            assertTrue(ctrl.triggerDash(safeX, safeY, facingRight = true).triggered)
+            dashClips.add(ctrl.heroAnimClip)
+        }
+        assertTrue("roll" in dashClips && "dash" in dashClips, "Knight dash must alternate roll and dash, got $dashClips")
+
+        repeat(10) { ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, true, false) }
+        ctrl.step(0.05f, world, safeX, safeY, 0f, -120f, false, false, playerWallClinging = true, playerWallClimbing = true, playerWallDir = -1)
+        assertEquals("wall_climb", ctrl.heroAnimClip)
+        ctrl.step(0.05f, world, safeX, safeY, 0f, 0f, false, false, playerWallClinging = true, playerWallClimbing = true, playerWallDir = -1)
+        assertEquals("wall_climb_nomove", ctrl.heroAnimClip)
+
+        // 3. Zero-waste roster audit: all 8 newly packed enemies present, Sec 3 still 0 mobs, Necromancer/Frost/Skeleton intact.
+        val expectedBySection = mapOf(
+            HellEnemyKind.SLIME to 1,
+            HellEnemyKind.RAT to 1,
+            HellEnemyKind.BAT to 2,
+            HellEnemyKind.KARASU_TENGU to 2,
+            HellEnemyKind.YAMABUSHI_TENGU to 2,
+            HellEnemyKind.MINOTAUR_WARLORD to 4,
+            HellEnemyKind.FALLEN_KING to 5,
+            HellEnemyKind.GORGON_QUEEN to 6
+        )
+        for ((kind, expectedSec) in expectedBySection) {
+            val spawned = ctrl.enemies.filter { it.kind == kind && it.isAlive }
+            assertTrue(spawned.isNotEmpty(), "Expected live $kind in arena")
+            assertTrue(spawned.all { it.sectionIndex == expectedSec }, "$kind must spawn in section $expectedSec")
+        }
+        assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Twilight Bridge must stay mob-free")
+        assertEquals(62f, HellEnemyKind.SKELETON.baseContactDmg, 0.01f)
     }
 }

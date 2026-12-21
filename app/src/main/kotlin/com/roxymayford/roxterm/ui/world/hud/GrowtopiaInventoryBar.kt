@@ -130,6 +130,7 @@ fun GrowtopiaInventoryBar(
     modifier: Modifier = Modifier
 ) {
     val slots = remember(inventoryState) { inventoryState.buildGrowtopiaSlots() }
+    val driveUiIcons = rememberDriveUiIconAtlas()
     val equipped = inventoryState.equippedItem
     val heldFish = inventoryState.heldFishSpecies
     val slotSize = if (isLandscape) 40.dp else 46.dp
@@ -285,14 +286,24 @@ fun GrowtopiaInventoryBar(
                     }
 
                     if (inventoryState.coins > 0) {
-                        Text(
-                            text = "${inventoryState.coins}g",
-                            color = GrowtopiaGoldBorder,
-                            fontFamily = RoxPixelDisplayFamily,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 9.sp,
-                            maxLines = 1
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            DrivePixelIcon(
+                                atlas = driveUiIcons,
+                                name = "gold_pouch",
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "${inventoryState.coins}g",
+                                color = GrowtopiaGoldBorder,
+                                fontFamily = RoxPixelDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 9.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
 
                     if (isExpanded && heldFish != null) {

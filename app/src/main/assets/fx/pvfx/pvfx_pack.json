@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "attribution": "PVFX Foundry (CC0 1.0 Universal)",
+  "attribution": "PVFX Foundry (CC0 1.0 Universal); Warrior & Slashes VFX packs",
   "effects": {
     "jorm_storm_field": {
       "image": "jorm_storm_field.png",
@@ -358,6 +358,293 @@
       "frameHeight": 56,
       "frameCount": 16,
       "fps": 14.0
+    },
+    "warrior_vfx_1": {
+      "image": "warrior_vfx_1.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 10,
+      "fps": 16.0
+    },
+    "warrior_vfx_2": {
+      "image": "warrior_vfx_2.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "warrior_vfx_3": {
+      "image": "warrior_vfx_3.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 10,
+      "fps": 16.0
+    },
+    "warrior_vfx_4": {
+      "image": "warrior_vfx_4.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "warrior_vfx_5": {
+      "image": "warrior_vfx_5.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 8,
+      "fps": 16.0
+    },
+    "slash_arc_gold": {
+      "image": "slash_arc_gold.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_arc_cyan": {
+      "image": "slash_arc_cyan.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_arc_crimson": {
+      "image": "slash_arc_crimson.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_arc_violet": {
+      "image": "slash_arc_violet.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_arc_emerald": {
+      "image": "slash_arc_emerald.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_wave_emerald": {
+      "image": "slash_wave_emerald.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_wave_crimson": {
+      "image": "slash_wave_crimson.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_wave_violet": {
+      "image": "slash_wave_violet.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_wave_gold": {
+      "image": "slash_wave_gold.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_wave_cyan": {
+      "image": "slash_wave_cyan.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "slash_crescent_emerald": {
+      "image": "slash_crescent_emerald.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "slash_crescent_crimson": {
+      "image": "slash_crescent_crimson.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "slash_crescent_violet": {
+      "image": "slash_crescent_violet.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "slash_crescent_gold": {
+      "image": "slash_crescent_gold.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "slash_crescent_ice": {
+      "image": "slash_crescent_ice.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "frameCount": 7,
+      "fps": 16.0
+    },
+    "wiz_aegis_aura": {
+      "image": "wiz_aegis_aura.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 20,
+      "fps": 13.3
+    },
+    "wiz_astral_heal": {
+      "image": "wiz_astral_heal.png",
+      "frameWidth": 96,
+      "frameHeight": 64,
+      "frameCount": 20,
+      "fps": 13.3
+    },
+    "wiz_holy_heal": {
+      "image": "wiz_holy_heal.png",
+      "frameWidth": 64,
+      "frameHeight": 96,
+      "frameCount": 21,
+      "fps": 12.5
+    },
+    "wiz_mana_ward": {
+      "image": "wiz_mana_ward.png",
+      "frameWidth": 80,
+      "frameHeight": 76,
+      "frameCount": 20,
+      "fps": 14.3
+    },
+    "wiz_sovereign_bless": {
+      "image": "wiz_sovereign_bless.png",
+      "frameWidth": 64,
+      "frameHeight": 112,
+      "frameCount": 20,
+      "fps": 13.3
+    },
+    "wiz_cleanse_wave": {
+      "image": "wiz_cleanse_wave.png",
+      "frameWidth": 96,
+      "frameHeight": 64,
+      "frameCount": 16,
+      "fps": 14.3
+    },
+    "wiz_regen_aura": {
+      "image": "wiz_regen_aura.png",
+      "frameWidth": 48,
+      "frameHeight": 64,
+      "frameCount": 16,
+      "fps": 12.5
+    },
+    "wiz_arcane_bolt": {
+      "image": "wiz_arcane_bolt.png",
+      "frameWidth": 128,
+      "frameHeight": 52,
+      "frameCount": 27,
+      "fps": 16.7
+    },
+    "wiz_arcane_cast": {
+      "image": "wiz_arcane_cast.png",
+      "frameWidth": 64,
+      "frameHeight": 64,
+      "frameCount": 13,
+      "fps": 14.3
+    },
+    "adv_blade_storm": {
+      "image": "adv_blade_storm.png",
+      "frameWidth": 96,
+      "frameHeight": 64,
+      "frameCount": 12,
+      "fps": 16.7
+    },
+    "adv_quickdraw": {
+      "image": "adv_quickdraw.png",
+      "frameWidth": 104,
+      "frameHeight": 64,
+      "frameCount": 11,
+      "fps": 14.3
+    },
+    "adv_wind_vault": {
+      "image": "adv_wind_vault.png",
+      "frameWidth": 84,
+      "frameHeight": 64,
+      "frameCount": 14,
+      "fps": 16.7
+    },
+    "tengu_gale_slash": {
+      "image": "tengu_gale_slash.png",
+      "frameWidth": 96,
+      "frameHeight": 44,
+      "frameCount": 16,
+      "fps": 16.7
+    },
+    "king_heavy_cleave": {
+      "image": "king_heavy_cleave.png",
+      "frameWidth": 96,
+      "frameHeight": 80,
+      "frameCount": 14,
+      "fps": 14.3
+    },
+    "slime_splat_fx": {
+      "image": "slime_splat_fx.png",
+      "frameWidth": 64,
+      "frameHeight": 44,
+      "frameCount": 16,
+      "fps": 14.3
+    },
+    "knt_crouch_slam": {
+      "image": "knt_crouch_slam.png",
+      "frameWidth": 128,
+      "frameHeight": 64,
+      "frameCount": 19,
+      "fps": 14.3
+    },
+    "knt_roll_whoosh": {
+      "image": "knt_roll_whoosh.png",
+      "frameWidth": 78,
+      "frameHeight": 58,
+      "frameCount": 10,
+      "fps": 16.7
+    },
+    "knt_combo_finisher": {
+      "image": "knt_combo_finisher.png",
+      "frameWidth": 104,
+      "frameHeight": 64,
+      "frameCount": 14,
+      "fps": 14.3
+    },
+    "knt_dash_trail": {
+      "image": "knt_dash_trail.png",
+      "frameWidth": 78,
+      "frameHeight": 56,
+      "frameCount": 12,
+      "fps": 20.0
+    },
+    "petrify_gaze": {
+      "image": "petrify_gaze.png",
+      "frameWidth": 72,
+      "frameHeight": 54,
+      "frameCount": 17,
+      "fps": 14.3
+    },
+    "kitsune_fox_fire": {
+      "image": "kitsune_fox_fire.png",
+      "frameWidth": 112,
+      "frameHeight": 80,
+      "frameCount": 17,
+      "fps": 14.3
     }
   }
 }

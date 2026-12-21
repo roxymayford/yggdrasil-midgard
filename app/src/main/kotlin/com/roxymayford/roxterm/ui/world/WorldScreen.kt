@@ -19,14 +19,17 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -110,6 +113,7 @@ import com.roxymayford.roxterm.ui.world.hud.AgentRosterDialog
 import com.roxymayford.roxterm.ui.world.hud.BaitShopDialog
 import com.roxymayford.roxterm.ui.world.hud.BotInteractModalDialog
 import com.roxymayford.roxterm.ui.world.hud.CreateAgentSessionDialog
+import com.roxymayford.roxterm.ui.world.hud.DrivePixelIcon
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaBannerStrip
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaCollapsedHeaderBar
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaHeaderPopupMenu
@@ -120,6 +124,7 @@ import com.roxymayford.roxterm.ui.world.hud.QuickReplyOverlayBar
 import com.roxymayford.roxterm.ui.world.hud.RealmZoneTransitionBanner
 import com.roxymayford.roxterm.ui.world.hud.RodRackDialog
 import com.roxymayford.roxterm.ui.world.hud.WorldHostKeyDialogs
+import com.roxymayford.roxterm.ui.world.hud.rememberDriveUiIconAtlas
 import com.roxymayford.roxterm.ui.world.input.GameAction
 import com.roxymayford.roxterm.ui.world.input.GrowtopiaControlsOverlay
 import com.roxymayford.roxterm.ui.world.input.PlatformerInputController
@@ -558,6 +563,8 @@ class WorldSimulationState {
         var actionPressedInFrame = false
         var justWallJumpedInFrame = false
         var blockedClimbWallInFrame = false
+        var justAirJumpedInFrame = false
+        var justTurnedAroundInFrame = false
         var wallJumpDirInFrame = 0
         lastStepWallJumped = false
         while (accumulatorSec >= PlatformerPhysics.FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
@@ -612,6 +619,8 @@ class WorldSimulationState {
                     canWallClimb = canWallClimb
                 )
                 blockedClimbWallInFrame = blockedClimbWallInFrame || playerBody.blockedClimbWallThisTick
+                justAirJumpedInFrame = justAirJumpedInFrame || playerBody.justAirJumped
+                justTurnedAroundInFrame = justTurnedAroundInFrame || playerBody.justTurnedAround
                 // Terapkan bonus kecepatan Shadow/Knight, knockback terpental, & dash burst di Neraka!
                 if (isHellBattleActive) {
                     hellBattleController.applyHeroKnockbackToBody(playerBody, PlatformerPhysics.FIXED_DT)
@@ -1399,7 +1408,9 @@ class WorldSimulationState {
             playerWallClimbing = playerBody.isWallClimbing,
             playerWallDir = effectiveWallDir,
             playerJustWallJumped = justWallJumpedInFrame,
-            playerBlockedClimbWall = blockedClimbWallInFrame
+            playerBlockedClimbWall = blockedClimbWallInFrame,
+            playerJustAirJumped = justAirJumpedInFrame,
+            playerJustTurnedAround = justTurnedAroundInFrame
         )
         lastHellEvents = hellEvents
         val hellCues = hellEvents.audioCues
@@ -2309,6 +2320,14 @@ fun WorldScreen(
                                 playerY = simulation.playerBody.posY
                             )
                         ) {
+                            simulation.sfxSink.onHellMorph()
+                            simulation.addTrauma(0.24f, uiState.reduceCameraShake)
+                            simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
+                            onControlHaptic()
+                        }
+                    },
+                    onSelectHeroForm = { form ->
+                        if (simulation.hellBattleController.selectHeroForm(form)) {
                             simulation.sfxSink.onHellMorph()
                             simulation.addTrauma(0.24f, uiState.reduceCameraShake)
                             simulation.hellHudState.value = simulation.hellBattleController.buildHudSnapshot()
@@ -4923,6 +4942,7 @@ private fun WorldZoomResetPill(
         )
     ) {
         val label = String.format(Locale.US, "%.1fx ↺", zoom)
+        val iconAtlas = rememberDriveUiIconAtlas()
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(6.dp))
@@ -4931,14 +4951,24 @@ private fun WorldZoomResetPill(
                 .clickable(onClick = onResetZoom)
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            Text(
-                text = label,
-                color = Color(0xFFFFF3C4),
-                fontFamily = RoxPixelDisplayFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
-                maxLines = 1
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                DrivePixelIcon(
+                    atlas = iconAtlas,
+                    name = "magnifier",
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = label,
+                    color = Color(0xFFFFF3C4),
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

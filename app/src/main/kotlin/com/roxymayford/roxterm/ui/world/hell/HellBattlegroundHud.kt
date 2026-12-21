@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,24 +48,31 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
+import com.roxymayford.roxterm.ui.world.hud.DrivePixelIcon
+import com.roxymayford.roxterm.ui.world.hud.DriveUiIconAtlas
+import com.roxymayford.roxterm.ui.world.hud.drawDriveUiIcon
+import com.roxymayford.roxterm.ui.world.hud.rememberDriveUiIconAtlas
 import com.roxymayford.roxterm.ui.world.render.LoadedHellActorSheet
 import com.roxymayford.roxterm.ui.world.render.LoadedHellActorsBundle
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * HUD minimalis ARPG untuk **Hell Battleground** 5-seksi:
  * - **Kiri Atas:** Avatar portrait + nama + badge meta + combo counter + bar HP (dengan overlay Sanctuary Shield) & SP.
  * - **Tengah Atas:** Bar HP Boss di **SEC 4 (Demon Lord)** maupun **SEC 5 (Undead Executioner)**, atau header seksi & hitungan mob.
- * - **Kanan Atas:** Tombol bulat Pause (`||`) untuk mengganti mode `EASY`/`NORMAL`/`HARD` atau keluar ke Bumi.
+ * - **Kiri Atas (bawah bar):** Strip pill hitung mundur buff Wizard (`AEGIS`/`REGEN`/`WARD`/`BLESS`) yang tetap tampil walau hero lain aktif.
+ * - **Kanan Atas:** Tombol bulat Pause (`||`) + **Quick Switcher 4 Hero** (`KNT` `SHD` / `WIZ` `ADV`, grid 2×2 tepat di bawah Pause).
  * - **Kiri Bawah:** Grup kapsul tombol `<` dan `>` khusus gerak horizontal.
- * - **Kanan Bawah:** Tombol besar `ATK`, `JUMP`, serta lengkungan `DASH`, `MAGIC` (`SANCTUARY`/`HEX`), `SKILL` (`LANCE`/`VOLLEY`), `ULT`,
- *   dan tombol swap wujud (`SHADOW`/`KNIGHT`) dengan sapuan cooldown radial!
+ * - **Kanan Bawah:** Klaster 6 tombol tanpa overlap (`ATK`/`HOLD`, `JUMP`, `DASH`, `SKILL`, `MAGIC`, `ULT`)
+ *   dengan celah antar-lingkaran minimal 16 dp dan sapuan cooldown radial; pill `CLIMB` menempel di JUMP.
  */
 @Composable
 fun HellBattlegroundHudOverlay(
@@ -76,18 +86,19 @@ fun HellBattlegroundHudOverlay(
     onSkillPressed: () -> Unit,
     onMagicPressed: () -> Unit = {},
     onUltPressed: () -> Unit,
-    onSwapFormPressed: () -> Unit,
+    @Suppress("UNUSED_PARAMETER")
+    onSwapFormPressed: () -> Unit = {},
     onTogglePause: () -> Unit,
     onSelectDifficulty: (HellDifficulty) -> Unit,
     onExitHellToEarth: () -> Unit,
     onAttackHeldChanged: ((Boolean) -> Unit)? = null,
     onEnergySurgePressed: () -> Unit = {},
+    onSelectHeroForm: (HellHeroForm) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val form = hud.activeForm
-    val accent = Color(form.accentColorArgb)
-    val otherForm = form.other()
-    val otherAccent = Color(otherForm.accentColorArgb)
+    val accent = form.hudAccent()
+    val iconAtlas = rememberDriveUiIconAtlas()
     val inBossArena =
         hud.currentSection == HellSection.SEC_4_BOSS_SANCTUM ||
             hud.currentSection == HellSection.SEC_5_REAPER_CITADEL ||
@@ -95,12 +106,16 @@ fun HellBattlegroundHudOverlay(
     val isReaperCitadel = hud.currentSection == HellSection.SEC_5_REAPER_CITADEL
     val isFrostCitadel = hud.currentSection == HellSection.SEC_7_FROST_CITADEL
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
+        // Skala klaster tempur agar tidak pernah menabrak Pause + Quick Switcher di layar pendek.
+        val k = ((maxHeight.value - HELL_TOP_RIGHT_RESERVED_DP) / HellCluster.HEIGHT).coerceIn(0.72f, 1f)
+        val bossW = (maxWidth.value - HELL_BOSS_COLUMN_START_DP - HELL_BOSS_COLUMN_END_RESERVED_DP)
+            .coerceIn(168f, HELL_BOSS_COLUMN_MAX_DP).dp
         // ── 1. KIRI ATAS: Portrait Medallion + Nama + Pill Meta + Combo + Bar HP (Shield) & SP ──
         Row(
             modifier = Modifier.align(Alignment.TopStart),
@@ -255,6 +270,10 @@ fun HellBattlegroundHudOverlay(
                         }
                     }
                 }
+                WizardBuffStrip(
+                    hud = hud,
+                    iconAtlas = iconAtlas
+                )
                 AnimatedVisibility(
                     visible = hud.rpgComboCount >= 2,
                     enter = fadeIn(),
@@ -315,8 +334,9 @@ fun HellBattlegroundHudOverlay(
         // ── 2. TENGAH ATAS: Header Seksi (SEC 1..3) atau Boss HP / Respawn di SEC 4 & SEC 5 ──
         Column(
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .width(284.dp),
+                .align(Alignment.TopStart)
+                .padding(start = HELL_BOSS_COLUMN_START_DP.dp)
+                .width(bossW),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -344,13 +364,28 @@ fun HellBattlegroundHudOverlay(
                     inBossArena -> Color(0xFF9AE6B4)
                     else -> Color(hud.currentSection.accentColorArgb)
                 }
-                Text(
-                    text = title,
-                    fontFamily = RoxPixelDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    color = titleCol
-                )
+                Row(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (inBossArena && hud.activeBossAlive) {
+                        DrivePixelIcon(
+                            atlas = iconAtlas,
+                            name = "exclaim_gold",
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    Text(
+                        text = title,
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = titleCol,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = hud.difficulty.label,
@@ -401,7 +436,7 @@ fun HellBattlegroundHudOverlay(
                         else -> Color(0xFF361216)
                     },
                     label = "",
-                    width = 284.dp,
+                    width = bossW,
                     height = 14.dp
                 )
             } else if (inBossArena && !hud.activeBossAlive) {
@@ -413,7 +448,7 @@ fun HellBattlegroundHudOverlay(
                     rightColor = Color(0xFF8EF5AE),
                     bgColor = Color(0xFF14241C),
                     label = "MENUNGGU ${hud.activeBossName}...",
-                    width = 284.dp,
+                    width = bossW,
                     height = 15.dp
                 )
             } else {
@@ -422,6 +457,9 @@ fun HellBattlegroundHudOverlay(
                     HellSection.SEC_6_SKY_BASTION -> "← KE KIRI: FROST CITADEL  •  SKY MOBS ${hud.aliveSkyMobs}"
                     else -> "← KE KIRI KE BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · MIMIC ${hud.aliveMimics} · WIZ ${hud.aliveWizards}"
                 }
+                val showBossAlertIcon =
+                    hud.currentSection == HellSection.SEC_3_THRESHOLD ||
+                        hud.currentSection == HellSection.SEC_6_SKY_BASTION
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -431,13 +469,27 @@ fun HellBattlegroundHudOverlay(
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = hint,
-                        fontFamily = RoxPixelDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
-                        color = Color(0xFFF0E6FF)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (showBossAlertIcon) {
+                            DrivePixelIcon(
+                                atlas = iconAtlas,
+                                name = "exclaim_gold",
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                        Text(
+                            text = hint,
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = Color(0xFFF0E6FF),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -449,7 +501,17 @@ fun HellBattlegroundHudOverlay(
             ringColor = Color(0xFFD2C6EC),
             fillColor = Color(0xE0160E24),
             iconKind = HellBtnIcon.PAUSE,
+            iconAtlas = iconAtlas,
+            driveIconName = "btn_pause",
             onTap = onTogglePause
+        )
+        HeroQuickSwitcher(
+            hud = hud,
+            iconAtlas = iconAtlas,
+            onSelectHeroForm = onSelectHeroForm,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 50.dp)
         )
 
         // ── 4. KIRI BAWAH: Grup Kapsul Tombol < dan > ──
@@ -466,22 +528,32 @@ fun HellBattlegroundHudOverlay(
             HoldCircleMoveButton(
                 size = 62.dp,
                 iconKind = HellBtnIcon.LEFT,
+                iconAtlas = iconAtlas,
+                driveIconName = "arrow_left",
                 onHeldChanged = onMoveLeftChanged
             )
             HoldCircleMoveButton(
                 size = 62.dp,
                 iconKind = HellBtnIcon.RIGHT,
+                iconAtlas = iconAtlas,
+                driveIconName = "arrow_right",
                 onHeldChanged = onMoveRightChanged
             )
         }
 
-        // ── 5. KANAN BAWAH: Lengkungan Ergonomis (ATK + JUMP + MAGIC + DASH + SKILL + ULT + MORPH) ──
+        // ── 5. KANAN BAWAH: Klaster 6 tombol tempur tanpa overlap (ATK + JUMP + DASH + SKILL + MAGIC + ULT) ──
+        // Geometri (dp, pusat dari tepi kanan/bawah klaster; celah antar-lingkaran minimal 16 dp):
+        //   ATK r40 (48,48) · JUMP r31 (136,38) · SKILL r27 (112,108) · DASH r27 (190,98)
+        //   MAGIC r27 (246,44) · ULT r29 (40,150). Seluruh badge dihitung ≥ 4 dp dari lingkaran lain.
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .size(width = 272.dp, height = 240.dp)
+                .size(
+                    width = (HellCluster.WIDTH * k).dp,
+                    height = (HellCluster.HEIGHT * k).dp
+                )
         ) {
-            // Tombol besar ATK (pojok kanan bawah, mendukung Hold-to-Charge + live Charge Gauge arc!)
+            // ATK besar (Hold-to-Charge + Charge Gauge arc)
             val atkLabel = when {
                 hud.isChargingAttack && hud.heroChargeRatio >= 0.98f -> "MAX!"
                 hud.isChargingAttack -> "CHARGE"
@@ -489,112 +561,84 @@ fun HellBattlegroundHudOverlay(
                 else -> "ATK"
             }
             val atkBadge = if (onAttackHeldChanged != null && !hud.isChargingAttack) "ATK" else ""
-            val atkChargeColor = when {
-                hud.heroChargeRatio >= 0.98f -> Color(0xFFFFF8D6)
-                form == HellHeroForm.HELL_KNIGHT -> Color(0xFFFFE066)
-                else -> Color(0xFFD08AFF)
-            }
+            val atkChargeColor = if (hud.heroChargeRatio >= 0.98f) Color(0xFFFFF8D6) else form.hudChargeColor()
+            val atkRing = form.hudAttackRing()
             CircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = (-6).dp, y = (-4).dp),
-                size = 82.dp,
-                ringColor = if (hud.isChargingAttack) atkChargeColor else Color(0xFFFFC692),
-                fillColor = Color(0xF0EC6C34),
+                    .clusterSlot(HellCluster.ATK_CX, HellCluster.ATK_CY, HellCluster.ATK_R, k),
+                size = (HellCluster.ATK_R * 2f * k).dp,
+                ringColor = if (hud.isChargingAttack) atkChargeColor else atkRing,
+                fillColor = form.hudAttackFill(),
                 iconKind = HellBtnIcon.SWORD,
+                iconAtlas = iconAtlas,
+                driveIconName = form.hudAttackDriveIcon(),
                 label = atkLabel,
                 glow = true,
                 badge = atkBadge,
                 badgeBg = Color(0xE628121E),
-                badgeBorder = Color(0xFFFFC692),
+                badgeBorder = atkRing,
                 chargeProgress = if (hud.isChargingAttack) hud.heroChargeRatio else 0f,
                 chargeColor = atkChargeColor,
                 onHeldChanged = onAttackHeldChanged,
                 onTap = onAttackPressed
             )
 
-            // Tombol JUMP tepat di sebelah kiri ATK
-            HoldCircleActionButton(
+            // JUMP (tepat di kiri ATK) + pill "CLIMB" tepat di tepi atas tombol JUMP (Knight saja)
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = (-104).dp, y = (-8).dp),
-                size = 60.dp,
-                ringColor = if (hud.isWallClimbing) Color(0xFFFFD644) else Color(0xFFE2D8F4),
-                fillColor = if (hud.isWallClimbing) Color(0xEB2A1E0E) else Color(0xE0160E24),
-                iconKind = HellBtnIcon.UP,
-                label = "JUMP",
-                onHeldChanged = onJumpHeldChanged
-            )
-            // Tag halus "CLIMB" tepat di sisi kiri tombol JUMP saat Knight menempel/memanjat dinding
-            AnimatedVisibility(
-                visible = hud.isWallClimbing,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = (-170).dp, y = (-26).dp)
+                    .clusterSlot(HellCluster.JUMP_CX, HellCluster.JUMP_CY, HellCluster.JUMP_R, k)
+                    .size((HellCluster.JUMP_R * 2f * k).dp)
             ) {
-                Box(
+                HoldCircleActionButton(
+                    size = (HellCluster.JUMP_R * 2f * k).dp,
+                    ringColor = if (hud.isWallClimbing) Color(0xFFFFD644) else Color(0xFFE2D8F4),
+                    fillColor = if (hud.isWallClimbing) Color(0xEB2A1E0E) else Color(0xE0160E24),
+                    iconKind = HellBtnIcon.UP,
+                    iconAtlas = iconAtlas,
+                    driveIconName = "arrow_up",
+                    label = "JUMP",
+                    onHeldChanged = onJumpHeldChanged
+                )
+                AnimatedVisibility(
+                    visible = hud.isWallClimbing,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xE0261A0C))
-                        .border(1.5.dp, Color(0xFFFFD644), RoundedCornerShape(5.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-6).dp)
                 ) {
-                    Text(
-                        text = "CLIMB",
-                        fontFamily = RoxPixelDisplayFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 9.sp,
-                        color = Color(0xFFFFE270)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color(0xE0261A0C))
+                            .border(1.5.dp, Color(0xFFFFD644), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "CLIMB",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 9.sp,
+                            color = Color(0xFFFFE270),
+                            maxLines = 1
+                        )
+                    }
                 }
             }
 
-            // MAGIC (SANCTUARY / HEX) — 25 SP + radial cooldown!
-            val magicRing = if (form == HellHeroForm.HELL_KNIGHT) Color(0xFFFFE066) else Color(0xFFA0FF72)
-            val magicFill = if (form == HellHeroForm.HELL_KNIGHT) Color(0xEB22180C) else Color(0xEB142014)
+            // SKILL utama (LANCE / VOLLEY / ARCANE BOLT / BLADE STORM) + badge SP + radial cooldown
             CircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = (-166).dp, y = (-68).dp),
-                size = 54.dp,
-                ringColor = magicRing,
-                fillColor = magicFill,
-                iconKind = HellBtnIcon.MAGIC,
-                label = form.magicName,
-                badge = "${form.magicSpCost.toInt()}",
-                badgeBg = Color(0xF0143056),
-                badgeBorder = magicRing,
-                cdRemainingSec = hud.magicCdRemainingSec,
-                cdTotalSec = hud.magicCdTotalSec,
-                onTap = onMagicPressed
-            )
-
-            // DASH (biru cyan) — dengan radial cooldown!
-            CircleActionButton(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = (-98).dp, y = (-80).dp),
-                size = 52.dp,
-                ringColor = Color(0xFF5CC4FF),
-                fillColor = Color(0xE6121628),
-                iconKind = HellBtnIcon.DASH,
-                label = "DASH",
-                cdRemainingSec = hud.dashCdRemainingSec,
-                cdTotalSec = hud.dashCdTotalSec,
-                onTap = onDashPressed
-            )
-
-            // SKILL UTAMA (LANCE / VOLLEY) — badge 30 SP + radial cooldown!
-            CircleActionButton(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = (-54).dp, y = (-126).dp),
-                size = 52.dp,
+                    .clusterSlot(HellCluster.SKILL_CX, HellCluster.SKILL_CY, HellCluster.SKILL_R, k),
+                size = (HellCluster.SKILL_R * 2f * k).dp,
                 ringColor = accent,
                 fillColor = Color(0xEB180E24),
-                iconKind = if (form == HellHeroForm.NIGHTBORNE) HellBtnIcon.VOID else HellBtnIcon.FLAME,
+                iconKind = form.hudSkillIcon(),
+                iconAtlas = iconAtlas,
+                driveIconName = form.hudSkillDriveIcon(),
                 label = form.skillName,
                 badge = "${form.skillSpCost.toInt()}",
                 badgeBg = Color(0xF0143056),
@@ -604,16 +648,56 @@ fun HellBattlegroundHudOverlay(
                 onTap = onSkillPressed
             )
 
-            // ULT (glow emas + badge MAX) — dengan radial cooldown!
+            // DASH (biru cyan) + radial cooldown
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .clusterSlot(HellCluster.DASH_CX, HellCluster.DASH_CY, HellCluster.DASH_R, k),
+                size = (HellCluster.DASH_R * 2f * k).dp,
+                ringColor = Color(0xFF5CC4FF),
+                fillColor = Color(0xE6121628),
+                iconKind = HellBtnIcon.DASH,
+                iconAtlas = iconAtlas,
+                driveIconName = "spear_arrow",
+                label = "DASH",
+                cdRemainingSec = hud.dashCdRemainingSec,
+                cdTotalSec = hud.dashCdTotalSec,
+                onTap = onDashPressed
+            )
+
+            // MAGIC (SANCTUARY / HEX / dst.) — badge SP + radial cooldown
+            val magicRing = form.hudMagicRing()
+            CircleActionButton(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .clusterSlot(HellCluster.MAGIC_CX, HellCluster.MAGIC_CY, HellCluster.MAGIC_R, k),
+                size = (HellCluster.MAGIC_R * 2f * k).dp,
+                ringColor = magicRing,
+                fillColor = Color(0xEB141A20),
+                iconKind = form.hudMagicIcon(),
+                iconAtlas = iconAtlas,
+                driveIconName = form.hudMagicDriveIcon(),
+                label = form.magicName,
+                badge = "${form.magicSpCost.toInt()}",
+                badgeBg = Color(0xF0143056),
+                badgeBorder = magicRing,
+                cdRemainingSec = hud.magicCdRemainingSec,
+                cdTotalSec = hud.magicCdTotalSec,
+                onTap = onMagicPressed
+            )
+
+            // ULT (glow emas + badge MAX) + radial cooldown
             val ultReady = hud.ultCdRemainingSec <= 0f && hud.heroSp >= form.ultSpCost.toInt()
             CircleActionButton(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(x = (-2).dp, y = (-132).dp),
-                size = 58.dp,
+                    .clusterSlot(HellCluster.ULT_CX, HellCluster.ULT_CY, HellCluster.ULT_R, k),
+                size = (HellCluster.ULT_R * 2f * k).dp,
                 ringColor = Color(0xFFFFD644),
                 fillColor = Color(0xEB1C1420),
                 iconKind = HellBtnIcon.ULT,
+                iconAtlas = iconAtlas,
+                driveIconName = form.hudUltDriveIcon(),
                 label = "ULT",
                 glow = ultReady,
                 badge = if (ultReady) "MAX" else "${form.ultSpCost.toInt()}",
@@ -623,32 +707,6 @@ fun HellBattlegroundHudOverlay(
                 cdTotalSec = hud.ultCdTotalSec,
                 onTap = onUltPressed
             )
-
-            // MORPH SWAP (SHADOW <-> KNIGHT) di atas kiri lengkungan — dengan CD 6.0s!
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .offset(x = (-126).dp, y = (-146).dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                CircleActionButton(
-                    size = 46.dp,
-                    ringColor = otherAccent,
-                    fillColor = Color(0xE6160E24),
-                    iconKind = HellBtnIcon.SWAP,
-                    cdRemainingSec = hud.morphCdRemainingSec,
-                    cdTotalSec = hud.morphCdTotalSec,
-                    onTap = onSwapFormPressed
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = if (otherForm == HellHeroForm.NIGHTBORNE) "SHADOW" else "KNIGHT",
-                    fontFamily = RoxPixelDisplayFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
-                    color = otherAccent
-                )
-            }
         }
     }
 
@@ -677,7 +735,7 @@ fun HellSwitchModeTransitionOverlay(
         exit = fadeOut(),
         modifier = modifier.fillMaxSize()
     ) {
-        val accent = if (hud.isSwitchingToBattle) Color(hud.activeForm.accentColorArgb) else Color(0xFF7BF08C)
+        val accent = if (hud.isSwitchingToBattle) hud.activeForm.hudAccent() else Color(0xFF7BF08C)
         val title = if (hud.isSwitchingToBattle) {
             "BATTLE MODE · ${hud.activeForm.displayName}"
         } else {
@@ -882,9 +940,17 @@ private fun HellPauseOverlay(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = "KNIGHT: HP 2400 · Lance + Sanctuary  |  SHADOW: HP 1650 · Blink + Volley + Hex",
+                text = "4 HERO · 3B+SKY",
                 fontFamily = RoxPixelDisplayFamily,
-                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                color = Color(0xFFFFCC74)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "KNT Lance+Sanctuary · SHD Volley+Hex · WIZ Aegis/Regen/Ward/Bless · ADV Blade Storm",
+                fontFamily = RoxPixelDisplayFamily,
+                fontSize = 8.sp,
                 color = Color(0xFFC8BCE0)
             )
             Spacer(modifier = Modifier.height(14.dp))
@@ -933,6 +999,388 @@ private fun HellPauseOverlay(
     }
 }
 
+/** Geometri klaster tombol tempur kanan-bawah (dp; pusat diukur dari tepi kanan & bawah klaster). */
+private object HellCluster {
+    const val WIDTH = 284f
+    const val HEIGHT = 190f
+
+    const val ATK_CX = 48f
+    const val ATK_CY = 48f
+    const val ATK_R = 40f
+
+    const val JUMP_CX = 136f
+    const val JUMP_CY = 38f
+    const val JUMP_R = 31f
+
+    const val SKILL_CX = 112f
+    const val SKILL_CY = 108f
+    const val SKILL_R = 27f
+
+    const val DASH_CX = 190f
+    const val DASH_CY = 98f
+    const val DASH_R = 27f
+
+    const val MAGIC_CX = 246f
+    const val MAGIC_CY = 44f
+    const val MAGIC_R = 27f
+
+    const val ULT_CX = 40f
+    const val ULT_CY = 150f
+    const val ULT_R = 29f
+}
+
+/** Tinggi blok atas kanan (Pause 44 + celah 6 + Quick Switcher 90 + celah 10) yang harus bebas dari klaster tempur. */
+private const val HELL_TOP_RIGHT_RESERVED_DP = 150f
+
+/** Lebar kolom Boss/Header tengah-atas maksimum (dp). */
+private const val HELL_BOSS_COLUMN_MAX_DP = 284f
+
+/** Jarak mulai kolom Boss dari tepi kiri (portrait 54 + gap 10 + bar 186 + celah 12). */
+private const val HELL_BOSS_COLUMN_START_DP = 262f
+
+/** Ruang kanan yang dicadangkan untuk tombol Pause + Quick Switcher. */
+private const val HELL_BOSS_COLUMN_END_RESERVED_DP = 104f
+
+private val HERO_SWITCH_ROWS: List<List<HellHeroForm>> = listOf(
+    listOf(HellHeroForm.HELL_KNIGHT, HellHeroForm.NIGHTBORNE),
+    listOf(HellHeroForm.ARCANE_WIZARD, HellHeroForm.ADVENTURER)
+)
+
+private val WIZ_AEGIS_COLOR = Color(0xFF68E8FF)
+private val WIZ_REGEN_COLOR = Color(0xFF5CE68A)
+private val WIZ_WARD_COLOR = Color(0xFF9AB8FF)
+private val WIZ_BLESS_COLOR = Color(0xFFFFD868)
+
+private const val WIZ_BUFF_MIN_SEC = 0.05f
+
+private fun Modifier.clusterSlot(cx: Float, cy: Float, r: Float, k: Float): Modifier =
+    this.offset(x = (-(cx - r) * k).dp, y = (-(cy - r) * k).dp)
+
+private fun HellHeroForm.hudAccent(): Color = when (this) {
+    HellHeroForm.HELL_KNIGHT -> Color(0xFFFF9244)
+    HellHeroForm.NIGHTBORNE -> Color(0xFFB676FF)
+    HellHeroForm.ARCANE_WIZARD -> Color(0xFF68E8FF)
+    HellHeroForm.ADVENTURER -> Color(0xFF5CE68A)
+}
+
+private fun HellHeroForm.hudShortLabel(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "KNT"
+    HellHeroForm.NIGHTBORNE -> "SHD"
+    HellHeroForm.ARCANE_WIZARD -> "WIZ"
+    HellHeroForm.ADVENTURER -> "ADV"
+}
+
+private fun HellHeroForm.hudPortraitLetter(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "K"
+    HellHeroForm.NIGHTBORNE -> "N"
+    HellHeroForm.ARCANE_WIZARD -> "W"
+    HellHeroForm.ADVENTURER -> "A"
+}
+
+private fun HellHeroForm.hudChargeColor(): Color = when (this) {
+    HellHeroForm.HELL_KNIGHT -> Color(0xFFFFE066)
+    HellHeroForm.NIGHTBORNE -> Color(0xFFD08AFF)
+    HellHeroForm.ARCANE_WIZARD -> Color(0xFF9AF2FF)
+    HellHeroForm.ADVENTURER -> Color(0xFF9CF5BC)
+}
+
+private fun HellHeroForm.hudAttackRing(): Color = when (this) {
+    HellHeroForm.HELL_KNIGHT -> Color(0xFFFFC692)
+    HellHeroForm.NIGHTBORNE -> Color(0xFFD8B0FF)
+    HellHeroForm.ARCANE_WIZARD -> Color(0xFFA8F4FF)
+    HellHeroForm.ADVENTURER -> Color(0xFFA8F5C4)
+}
+
+private fun HellHeroForm.hudAttackFill(): Color = when (this) {
+    HellHeroForm.HELL_KNIGHT -> Color(0xF0EC6C34)
+    HellHeroForm.NIGHTBORNE -> Color(0xF07A3CC8)
+    HellHeroForm.ARCANE_WIZARD -> Color(0xF02A98B8)
+    HellHeroForm.ADVENTURER -> Color(0xF02FA862)
+}
+
+private fun HellHeroForm.hudMagicRing(): Color = when (this) {
+    HellHeroForm.HELL_KNIGHT -> Color(0xFFFFE066)
+    HellHeroForm.NIGHTBORNE -> Color(0xFFA0FF72)
+    HellHeroForm.ARCANE_WIZARD -> Color(0xFF68E8FF)
+    HellHeroForm.ADVENTURER -> Color(0xFF5CE68A)
+}
+
+private fun HellHeroForm.hudSkillIcon(): HellBtnIcon = when (this) {
+    HellHeroForm.HELL_KNIGHT -> HellBtnIcon.FLAME
+    HellHeroForm.NIGHTBORNE -> HellBtnIcon.VOID
+    HellHeroForm.ARCANE_WIZARD -> HellBtnIcon.MAGIC
+    HellHeroForm.ADVENTURER -> HellBtnIcon.FLAME
+}
+
+private fun HellHeroForm.hudMagicIcon(): HellBtnIcon = when (this) {
+    HellHeroForm.HELL_KNIGHT -> HellBtnIcon.MAGIC
+    HellHeroForm.NIGHTBORNE -> HellBtnIcon.MAGIC
+    HellHeroForm.ARCANE_WIZARD -> HellBtnIcon.VOID
+    HellHeroForm.ADVENTURER -> HellBtnIcon.MAGIC
+}
+
+private fun HellHeroForm.hudAttackDriveIcon(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "sword_gold"
+    HellHeroForm.NIGHTBORNE -> "sword_crimson"
+    HellHeroForm.ARCANE_WIZARD -> "sword_gold"
+    HellHeroForm.ADVENTURER -> "sword_gold"
+}
+
+private fun HellHeroForm.hudSkillDriveIcon(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "spear_arrow"
+    HellHeroForm.NIGHTBORNE -> "mask_shadow"
+    HellHeroForm.ARCANE_WIZARD -> "lock_gold"
+    HellHeroForm.ADVENTURER -> "axe_iron"
+}
+
+private fun HellHeroForm.hudMagicDriveIcon(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "lock_gold"
+    HellHeroForm.NIGHTBORNE -> "reticle_cyan"
+    HellHeroForm.ARCANE_WIZARD -> "btn_plus"
+    HellHeroForm.ADVENTURER -> "reticle_emerald"
+}
+
+private fun HellHeroForm.hudUltDriveIcon(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "reticle_gold"
+    HellHeroForm.NIGHTBORNE -> "reticle_crimson"
+    HellHeroForm.ARCANE_WIZARD -> "reticle_cyan"
+    HellHeroForm.ADVENTURER -> "sword_crimson"
+}
+
+private fun HellHeroForm.hudSwitchDriveIcon(): String = when (this) {
+    HellHeroForm.HELL_KNIGHT -> "sword_gold"
+    HellHeroForm.NIGHTBORNE -> "mask_shadow"
+    HellHeroForm.ARCANE_WIZARD -> "reticle_cyan"
+    HellHeroForm.ADVENTURER -> "axe_iron"
+}
+
+private fun HellBattleHudSnapshot.hasWizardBuffs(): Boolean =
+    wizAegisRemainingSec > WIZ_BUFF_MIN_SEC ||
+        wizRegenRemainingSec > WIZ_BUFF_MIN_SEC ||
+        wizManaWardRemainingSec > WIZ_BUFF_MIN_SEC ||
+        wizSovereignRemainingSec > WIZ_BUFF_MIN_SEC
+
+/**
+ * Strip hitung mundur buff Wizard yang tetap terlihat walau pemain sedang memakai Knight, Shadow, atau Adventurer.
+ * Maksimal 4 pill, disusun 2 per baris agar tidak melebar ke kolom Boss.
+ */
+@Composable
+private fun WizardBuffStrip(
+    hud: HellBattleHudSnapshot,
+    iconAtlas: DriveUiIconAtlas?
+) {
+    if (!hud.hasWizardBuffs()) return
+    Column(
+        modifier = Modifier.padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (hud.wizAegisRemainingSec > WIZ_BUFF_MIN_SEC) {
+                WizardBuffPill("AEGIS ${ceil(hud.wizAegisRemainingSec).toInt()}s", WIZ_AEGIS_COLOR, iconAtlas, "lock_gold")
+            }
+            if (hud.wizRegenRemainingSec > WIZ_BUFF_MIN_SEC) {
+                WizardBuffPill("REGEN ${ceil(hud.wizRegenRemainingSec).toInt()}s", WIZ_REGEN_COLOR, iconAtlas, "btn_plus")
+            }
+        }
+        val hasSecondRow =
+            hud.wizManaWardRemainingSec > WIZ_BUFF_MIN_SEC || hud.wizSovereignRemainingSec > WIZ_BUFF_MIN_SEC
+        if (hasSecondRow) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (hud.wizManaWardRemainingSec > WIZ_BUFF_MIN_SEC) {
+                    WizardBuffPill("WARD ${ceil(hud.wizManaWardRemainingSec).toInt()}s", WIZ_WARD_COLOR, iconAtlas, "reticle_cyan")
+                }
+                if (hud.wizSovereignRemainingSec > WIZ_BUFF_MIN_SEC) {
+                    WizardBuffPill("BLESS ${ceil(hud.wizSovereignRemainingSec).toInt()}s", WIZ_BLESS_COLOR, iconAtlas, "reticle_gold")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WizardBuffPill(
+    text: String,
+    accent: Color,
+    iconAtlas: DriveUiIconAtlas?,
+    iconName: String
+) {
+    val shape = RoundedCornerShape(4.dp)
+    Row(
+        modifier = Modifier
+            .clip(shape)
+            .background(accent.copy(alpha = 0.20f))
+            .border(1.dp, accent, shape)
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        DrivePixelIcon(
+            atlas = iconAtlas,
+            name = iconName,
+            modifier = Modifier.size(10.dp)
+        )
+        Text(
+            text = text,
+            fontFamily = RoxPixelDisplayFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 8.sp,
+            color = accent,
+            maxLines = 1
+        )
+    }
+}
+
+/**
+ * Quick Switcher 4 hero (grid 2×2 di bawah tombol Pause): `KNT` `SHD` / `WIZ` `ADV`.
+ * Tiap pill 46×44 dp (target sentuh ≥ 44 dp); hero aktif menyala dengan warna aksennya.
+ */
+@Composable
+private fun HeroQuickSwitcher(
+    hud: HellBattleHudSnapshot,
+    iconAtlas: DriveUiIconAtlas?,
+    onSelectHeroForm: (HellHeroForm) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cdFraction = if (hud.morphCdRemainingSec > 0.04f && hud.morphCdTotalSec > 0f) {
+        (hud.morphCdRemainingSec / hud.morphCdTotalSec).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalAlignment = Alignment.End
+    ) {
+        for (rowForms in HERO_SWITCH_ROWS) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (target in rowForms) {
+                    val dotLive = when (target) {
+                        HellHeroForm.HELL_KNIGHT -> hud.isWallClimbing
+                        HellHeroForm.ARCANE_WIZARD -> hud.hasWizardBuffs()
+                        HellHeroForm.NIGHTBORNE -> false
+                        HellHeroForm.ADVENTURER -> false
+                    }
+                    val hasDot = target == HellHeroForm.HELL_KNIGHT || target == HellHeroForm.ARCANE_WIZARD
+                    HeroSwitchPill(
+                        form = target,
+                        selected = target == hud.activeForm,
+                        hasMicroDot = hasDot,
+                        microDotLive = dotLive,
+                        cdFraction = cdFraction,
+                        iconAtlas = iconAtlas,
+                        onSelect = onSelectHeroForm
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroSwitchPill(
+    form: HellHeroForm,
+    selected: Boolean,
+    hasMicroDot: Boolean,
+    microDotLive: Boolean,
+    cdFraction: Float,
+    iconAtlas: DriveUiIconAtlas?,
+    onSelect: (HellHeroForm) -> Unit
+) {
+    val accent = form.hudAccent()
+    val switchIcon = form.hudSwitchDriveIcon()
+    val hasIcon = iconAtlas != null && iconAtlas.has(switchIcon)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val haloShape = RoundedCornerShape(10.dp)
+    val pillShape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .size(width = 46.dp, height = 44.dp)
+            .clip(haloShape)
+            .background(if (selected) accent.copy(alpha = 0.22f) else Color.Transparent)
+            .pointerInput(form) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    latestOnSelect(form)
+                    waitForUpOrCancellation()
+                }
+            }
+            .padding(2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(pillShape)
+                .background(if (selected) accent.copy(alpha = 0.34f) else Color(0xDD140C22))
+                .border(
+                    width = if (selected) 2.5.dp else 1.5.dp,
+                    color = if (selected) accent else accent.copy(alpha = 0.50f),
+                    shape = pillShape
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (hasIcon) {
+                    DrivePixelIcon(
+                        atlas = iconAtlas,
+                        name = switchIcon,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+                Text(
+                    text = form.hudShortLabel(),
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = if (hasIcon) 9.sp else 11.sp,
+                    color = if (selected) Color.White else accent,
+                    maxLines = 1
+                )
+            }
+            if (hasMicroDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 3.dp, end = 3.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (microDotLive) Color(0xFFFFE066) else accent.copy(alpha = 0.40f))
+                )
+            }
+            if (!selected && cdFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(cdFraction)
+                        .height(3.dp)
+                        .background(accent.copy(alpha = 0.85f))
+                )
+            }
+        }
+    }
+}
+
+private fun portraitSourceOffset(form: HellHeroForm): IntOffset = when (form) {
+    HellHeroForm.HELL_KNIGHT -> IntOffset(38, 34)
+    HellHeroForm.NIGHTBORNE -> IntOffset(18, 24)
+    HellHeroForm.ARCANE_WIZARD -> IntOffset(78, 52)
+    HellHeroForm.ADVENTURER -> IntOffset(10, 6)
+}
+
+private fun portraitSourceSize(form: HellHeroForm): IntSize = when (form) {
+    HellHeroForm.HELL_KNIGHT -> IntSize(42, 42)
+    HellHeroForm.NIGHTBORNE -> IntSize(42, 40)
+    HellHeroForm.ARCANE_WIZARD -> IntSize(64, 64)
+    HellHeroForm.ADVENTURER -> IntSize(26, 26)
+}
+
 @Composable
 private fun HeroPortraitBox(
     sheet: LoadedHellActorSheet?,
@@ -949,20 +1397,32 @@ private fun HeroPortraitBox(
     ) {
         if (sheet != null) {
             Canvas(modifier = Modifier.size(44.dp)) {
-                val srcOffset = if (form == HellHeroForm.NIGHTBORNE) IntOffset(18, 24) else IntOffset(38, 34)
-                val srcSize = if (form == HellHeroForm.NIGHTBORNE) IntSize(42, 40) else IntSize(42, 42)
+                // Potongan potret dijepit ke batas frame aktor (arcane_wizard 231x190, adventurer 50x37)
+                // lalu diskalakan "fit" tanpa terpotong dan terpusat, tetap piksel tajam.
+                val wantOffset = portraitSourceOffset(form)
+                val wantSize = portraitSourceSize(form)
+                val srcX = wantOffset.x.coerceIn(0, (sheet.frameWidth - 1).coerceAtLeast(0))
+                val srcY = wantOffset.y.coerceIn(0, (sheet.frameHeight - 1).coerceAtLeast(0))
+                val srcW = wantSize.width.coerceAtMost(sheet.frameWidth - srcX).coerceAtLeast(1)
+                val srcH = wantSize.height.coerceAtMost(sheet.frameHeight - srcY).coerceAtLeast(1)
+                val fit = minOf(size.width / srcW, size.height / srcH)
+                val dstW = (srcW * fit).toInt().coerceAtLeast(1)
+                val dstH = (srcH * fit).toInt().coerceAtLeast(1)
                 drawImage(
                     image = sheet.sheet,
-                    srcOffset = srcOffset,
-                    srcSize = srcSize,
-                    dstOffset = IntOffset.Zero,
-                    dstSize = IntSize(size.width.toInt(), size.height.toInt()),
+                    srcOffset = IntOffset(srcX, srcY),
+                    srcSize = IntSize(srcW, srcH),
+                    dstOffset = IntOffset(
+                        ((size.width - dstW) * 0.5f).toInt(),
+                        ((size.height - dstH) * 0.5f).toInt()
+                    ),
+                    dstSize = IntSize(dstW, dstH),
                     filterQuality = FilterQuality.None
                 )
             }
         } else {
             Text(
-                text = if (form == HellHeroForm.NIGHTBORNE) "N" else "K",
+                text = form.hudPortraitLetter(),
                 fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 20.sp,
@@ -1053,13 +1513,15 @@ private fun FlatGradientBar(
 }
 
 private enum class HellBtnIcon {
-    PAUSE, LEFT, RIGHT, UP, SWORD, DASH, FLAME, VOID, MAGIC, ULT, SWAP
+    PAUSE, LEFT, RIGHT, UP, SWORD, DASH, FLAME, VOID, MAGIC, ULT
 }
 
 @Composable
 private fun HoldCircleMoveButton(
     size: Dp,
     iconKind: HellBtnIcon,
+    iconAtlas: DriveUiIconAtlas? = null,
+    driveIconName: String? = null,
     onHeldChanged: (Boolean) -> Unit
 ) {
     Box(
@@ -1082,7 +1544,21 @@ private fun HoldCircleMoveButton(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.size(size * 0.45f)) {
-            drawMinimalIcon(iconKind, Color.White)
+            val side = this.size.minDimension.roundToInt().coerceAtLeast(1)
+            val drawn = iconAtlas != null &&
+                driveIconName != null &&
+                drawDriveUiIcon(
+                    atlas = iconAtlas,
+                    name = driveIconName,
+                    dstOffset = IntOffset(
+                        ((this.size.width - side) * 0.5f).roundToInt(),
+                        ((this.size.height - side) * 0.5f).roundToInt()
+                    ),
+                    dstSize = IntSize(side, side)
+                )
+            if (!drawn) {
+                drawMinimalIcon(iconKind, Color.White)
+            }
         }
     }
 }
@@ -1095,7 +1571,9 @@ private fun HoldCircleActionButton(
     iconKind: HellBtnIcon,
     label: String,
     onHeldChanged: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    iconAtlas: DriveUiIconAtlas? = null,
+    driveIconName: String? = null
 ) {
     Box(
         modifier = modifier
@@ -1117,12 +1595,29 @@ private fun HoldCircleActionButton(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawMinimalIcon(
-                kind = iconKind,
-                color = Color.White,
-                centerOverride = Offset(this.size.width * 0.5f, this.size.height * 0.41f),
-                scale = this.size.minDimension * 0.22f
-            )
+            val cx = this.size.width * 0.5f
+            val cy = this.size.height * 0.41f
+            val scale = this.size.minDimension * 0.22f
+            val iconSide = (scale * 1.9f).roundToInt().coerceAtLeast(1)
+            val drawn = iconAtlas != null &&
+                driveIconName != null &&
+                drawDriveUiIcon(
+                    atlas = iconAtlas,
+                    name = driveIconName,
+                    dstOffset = IntOffset(
+                        (cx - iconSide * 0.5f).roundToInt(),
+                        (cy - iconSide * 0.5f).roundToInt()
+                    ),
+                    dstSize = IntSize(iconSide, iconSide)
+                )
+            if (!drawn) {
+                drawMinimalIcon(
+                    kind = iconKind,
+                    color = Color.White,
+                    centerOverride = Offset(cx, cy),
+                    scale = scale
+                )
+            }
         }
         Text(
             text = label,
@@ -1145,6 +1640,8 @@ private fun CircleActionButton(
     iconKind: HellBtnIcon,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
+    iconAtlas: DriveUiIconAtlas? = null,
+    driveIconName: String? = null,
     label: String = "",
     glow: Boolean = false,
     badge: String = "",
@@ -1189,12 +1686,34 @@ private fun CircleActionButton(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val icOffsetY = if (label.isNotEmpty()) -this.size.height * 0.09f else 0f
-                drawMinimalIcon(
-                    kind = iconKind,
-                    color = if (onCooldown) Color(0x88B4B0C8) else Color.White,
-                    centerOverride = Offset(this.size.width * 0.5f, this.size.height * 0.5f + icOffsetY),
-                    scale = this.size.minDimension * 0.22f
-                )
+                val cx = this.size.width * 0.5f
+                val cy = this.size.height * 0.5f + icOffsetY
+                val scale = this.size.minDimension * 0.22f
+                val iconSide = if (label.isNotEmpty()) {
+                    (scale * 1.85f).roundToInt().coerceAtLeast(1)
+                } else {
+                    (this.size.minDimension * 0.48f).roundToInt().coerceAtLeast(1)
+                }
+                val drawn = iconAtlas != null &&
+                    driveIconName != null &&
+                    drawDriveUiIcon(
+                        atlas = iconAtlas,
+                        name = driveIconName,
+                        dstOffset = IntOffset(
+                            (cx - iconSide * 0.5f).roundToInt(),
+                            (cy - iconSide * 0.5f).roundToInt()
+                        ),
+                        dstSize = IntSize(iconSide, iconSide),
+                        alpha = if (onCooldown) 0.42f else 1f
+                    )
+                if (!drawn) {
+                    drawMinimalIcon(
+                        kind = iconKind,
+                        color = if (onCooldown) Color(0x88B4B0C8) else Color.White,
+                        centerOverride = Offset(cx, cy),
+                        scale = scale
+                    )
+                }
                 if (chargeProgress > 0.01f) {
                     val arcStrokeWidth = 5.dp.toPx()
                     val inset = arcStrokeWidth * 0.5f + 2f
@@ -1236,8 +1755,9 @@ private fun CircleActionButton(
             }
             if (label.isNotEmpty()) {
                 val labelSize = when {
-                    size >= 76.dp -> 11.sp
-                    label.length >= 8 -> 7.5.sp
+                    size >= 72.dp -> 11.sp
+                    label.length >= 9 -> 6.8.sp
+                    label.length >= 7 -> 7.5.sp
                     else -> 9.sp
                 }
                 Text(
@@ -1326,23 +1846,6 @@ private fun DrawScope.drawMinimalIcon(
                 lineTo(c.x + scale * 0.05f, c.y + scale * 0.50f)
             }
             drawPath(p, color, style = stroke)
-        }
-        HellBtnIcon.SWAP -> {
-            val thin = Stroke(width = (scale * 0.20f).coerceAtLeast(2f), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            val p = Path().apply {
-                moveTo(c.x - scale * 0.65f, c.y - scale * 0.34f)
-                lineTo(c.x + scale * 0.55f, c.y - scale * 0.34f)
-                moveTo(c.x + scale * 0.22f, c.y - scale * 0.66f)
-                lineTo(c.x + scale * 0.55f, c.y - scale * 0.34f)
-                lineTo(c.x + scale * 0.22f, c.y - scale * 0.02f)
-
-                moveTo(c.x + scale * 0.65f, c.y + scale * 0.34f)
-                lineTo(c.x - scale * 0.55f, c.y + scale * 0.34f)
-                moveTo(c.x - scale * 0.22f, c.y + scale * 0.02f)
-                lineTo(c.x - scale * 0.55f, c.y + scale * 0.34f)
-                lineTo(c.x - scale * 0.22f, c.y + scale * 0.66f)
-            }
-            drawPath(p, color, style = thin)
         }
         HellBtnIcon.SWORD -> {
             drawLine(color, Offset(c.x - scale * 0.65f, c.y + scale * 0.65f), Offset(c.x + scale * 0.65f, c.y - scale * 0.65f), stroke.width * 1.2f, StrokeCap.Round)

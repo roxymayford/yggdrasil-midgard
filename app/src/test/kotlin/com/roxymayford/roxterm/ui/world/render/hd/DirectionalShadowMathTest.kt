@@ -562,7 +562,7 @@ class DirectionalShadowMathTest {
 
         // 2. Platform terbuka Stringstar & bilik Surga -> WALL_RECEIVER_NONE (tanpa dinding bilik Neraka lagi).
         assertTrue(world.booths.none { it.zone == WorldZone.HELL })
-        assertEquals(23, world.hellBattlePlatforms.size)
+        assertEquals(21, world.hellBattlePlatforms.size)
         val hellPlat = world.hellBattlePlatforms.first()
         val hellPlatKind = DirectionalShadowMath.findVerticalWallReceiver(
             world = world,

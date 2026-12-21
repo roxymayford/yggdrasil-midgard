@@ -42,6 +42,83 @@
       "height": 400,
       "anchorX": 100,
       "anchorY": 386
+    },
+    "moss_mound": {
+      "image": "moss_mound.png",
+      "width": 138,
+      "height": 38,
+      "anchorX": 69,
+      "anchorY": 38
+    },
+    "coral_wildflowers": {
+      "image": "coral_wildflowers.png",
+      "width": 24,
+      "height": 22,
+      "anchorX": 12,
+      "anchorY": 22
+    },
+    "red_grass_tuft": {
+      "image": "red_grass_tuft.png",
+      "width": 30,
+      "height": 32,
+      "anchorX": 15,
+      "anchorY": 32
+    },
+    "terracotta_bracket_ledge": {
+      "image": "terracotta_bracket_ledge.png",
+      "width": 160,
+      "height": 30,
+      "anchorX": 80,
+      "anchorY": 0
+    },
+    "moss_cliff_stone": {
+      "image": "moss_cliff_stone.png",
+      "width": 32,
+      "height": 20,
+      "anchorX": 16,
+      "anchorY": 20
+    },
+    "hanging_stars_short": {
+      "image": "hanging_stars_short.png",
+      "width": 88,
+      "height": 48,
+      "anchorX": 44,
+      "anchorY": 0
+    },
+    "hanging_stars_tall": {
+      "image": "hanging_stars_tall.png",
+      "width": 92,
+      "height": 136,
+      "anchorX": 46,
+      "anchorY": 0
+    },
+    "twisted_red_tree": {
+      "image": "twisted_red_tree.png",
+      "width": 86,
+      "height": 108,
+      "anchorX": 43,
+      "anchorY": 108
+    },
+    "twisted_shadow_tree": {
+      "image": "twisted_shadow_tree.png",
+      "width": 88,
+      "height": 108,
+      "anchorX": 44,
+      "anchorY": 108
+    },
+    "crimson_altar_sign": {
+      "image": "crimson_altar_sign.png",
+      "width": 104,
+      "height": 30,
+      "anchorX": 52,
+      "anchorY": 30
+    },
+    "gothic_pillar": {
+      "image": "gothic_pillar.png",
+      "width": 32,
+      "height": 96,
+      "anchorX": 16,
+      "anchorY": 96
     }
   }
 }

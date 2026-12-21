@@ -128,6 +128,120 @@
           "frameCount": 7,
           "fps": 12.0,
           "loop": true
+        },
+        "attack_combo_2hit": {
+          "row": 6,
+          "frameCount": 10,
+          "fps": 15.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 14,
+          "frameCount": 6,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack_nomove": {
+          "row": 15,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack2_nomove": {
+          "row": 16,
+          "frameCount": 6,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack_combo_nomove": {
+          "row": 17,
+          "frameCount": 10,
+          "fps": 15.0,
+          "loop": false
+        },
+        "crouch": {
+          "row": 18,
+          "frameCount": 1,
+          "fps": 8.0,
+          "loop": true
+        },
+        "crouch_full": {
+          "row": 19,
+          "frameCount": 3,
+          "fps": 10.0,
+          "loop": false
+        },
+        "crouch_transition": {
+          "row": 20,
+          "frameCount": 1,
+          "fps": 10.0,
+          "loop": false
+        },
+        "crouch_walk": {
+          "row": 21,
+          "frameCount": 8,
+          "fps": 11.0,
+          "loop": true
+        },
+        "crouch_attack": {
+          "row": 22,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "death_nomove": {
+          "row": 23,
+          "frameCount": 10,
+          "fps": 11.0,
+          "loop": false
+        },
+        "jump_fall_between": {
+          "row": 24,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": false
+        },
+        "roll": {
+          "row": 25,
+          "frameCount": 12,
+          "fps": 15.0,
+          "loop": false
+        },
+        "slide": {
+          "row": 26,
+          "frameCount": 2,
+          "fps": 12.0,
+          "loop": true
+        },
+        "slide_full": {
+          "row": 27,
+          "frameCount": 4,
+          "fps": 13.0,
+          "loop": false
+        },
+        "slide_start": {
+          "row": 28,
+          "frameCount": 1,
+          "fps": 12.0,
+          "loop": false
+        },
+        "slide_end": {
+          "row": 29,
+          "frameCount": 1,
+          "fps": 12.0,
+          "loop": false
+        },
+        "turn_around": {
+          "row": 30,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "wall_climb_nomove": {
+          "row": 31,
+          "frameCount": 7,
+          "fps": 12.0,
+          "loop": true
         }
       }
     },
@@ -612,6 +726,24 @@
           "frameCount": 3,
           "fps": 10.0,
           "loop": false
+        },
+        "idle2": {
+          "row": 7,
+          "frameCount": 5,
+          "fps": 9.0,
+          "loop": true
+        },
+        "attack2": {
+          "row": 8,
+          "frameCount": 7,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 9,
+          "frameCount": 10,
+          "fps": 14.0,
+          "loop": false
         }
       }
     },
@@ -656,6 +788,30 @@
           "frameCount": 10,
           "fps": 11.0,
           "loop": false
+        },
+        "idle2": {
+          "row": 6,
+          "frameCount": 6,
+          "fps": 9.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 7,
+          "frameCount": 10,
+          "fps": 13.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 8,
+          "frameCount": 10,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 9,
+          "frameCount": 7,
+          "fps": 14.0,
+          "loop": false
         }
       }
     },
@@ -693,6 +849,18 @@
           "row": 4,
           "frameCount": 4,
           "fps": 10.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 5,
+          "frameCount": 8,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 6,
+          "frameCount": 12,
+          "fps": 14.0,
           "loop": false
         }
       }
@@ -732,6 +900,18 @@
           "frameCount": 4,
           "fps": 10.0,
           "loop": false
+        },
+        "attack2": {
+          "row": 5,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 6,
+          "frameCount": 11,
+          "fps": 14.0,
+          "loop": false
         }
       }
     },
@@ -762,6 +942,680 @@
         "death": {
           "row": 3,
           "frameCount": 4,
+          "fps": 10.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 4,
+          "frameCount": 8,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 5,
+          "frameCount": 6,
+          "fps": 13.0,
+          "loop": false
+        }
+      }
+    },
+    "arcane_wizard": {
+      "image": "arcane_wizard.png",
+      "frameWidth": 231,
+      "frameHeight": 190,
+      "footY": 141,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 6,
+          "fps": 9.0,
+          "loop": true
+        },
+        "run": {
+          "row": 1,
+          "frameCount": 8,
+          "fps": 12.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 2,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": false
+        },
+        "fall": {
+          "row": 3,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": true
+        },
+        "attack1": {
+          "row": 4,
+          "frameCount": 8,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 5,
+          "frameCount": 8,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 6,
+          "frameCount": 4,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 7,
+          "frameCount": 7,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "adventurer": {
+      "image": "adventurer.png",
+      "frameWidth": 50,
+      "frameHeight": 37,
+      "footY": 36,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 4,
+          "fps": 8.0,
+          "loop": true
+        },
+        "idle2": {
+          "row": 1,
+          "frameCount": 4,
+          "fps": 8.0,
+          "loop": true
+        },
+        "run": {
+          "row": 2,
+          "frameCount": 6,
+          "fps": 12.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 3,
+          "frameCount": 4,
+          "fps": 10.0,
+          "loop": false
+        },
+        "smrslt": {
+          "row": 4,
+          "frameCount": 4,
+          "fps": 13.0,
+          "loop": false
+        },
+        "fall": {
+          "row": 5,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": true
+        },
+        "crouch": {
+          "row": 6,
+          "frameCount": 4,
+          "fps": 8.0,
+          "loop": true
+        },
+        "stand": {
+          "row": 7,
+          "frameCount": 3,
+          "fps": 10.0,
+          "loop": false
+        },
+        "slide": {
+          "row": 8,
+          "frameCount": 2,
+          "fps": 12.0,
+          "loop": true
+        },
+        "swrd_drw": {
+          "row": 9,
+          "frameCount": 4,
+          "fps": 12.0,
+          "loop": false
+        },
+        "swrd_shte": {
+          "row": 10,
+          "frameCount": 4,
+          "fps": 12.0,
+          "loop": false
+        },
+        "attack1": {
+          "row": 11,
+          "frameCount": 5,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 12,
+          "frameCount": 6,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 13,
+          "frameCount": 6,
+          "fps": 15.0,
+          "loop": false
+        },
+        "air_attack1": {
+          "row": 14,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "air_attack2": {
+          "row": 15,
+          "frameCount": 3,
+          "fps": 14.0,
+          "loop": false
+        },
+        "air_attack3_rdy": {
+          "row": 16,
+          "frameCount": 1,
+          "fps": 10.0,
+          "loop": false
+        },
+        "air_attack3_loop": {
+          "row": 17,
+          "frameCount": 2,
+          "fps": 12.0,
+          "loop": true
+        },
+        "air_attack3_end": {
+          "row": 18,
+          "frameCount": 3,
+          "fps": 13.0,
+          "loop": false
+        },
+        "cast": {
+          "row": 19,
+          "frameCount": 4,
+          "fps": 12.0,
+          "loop": false
+        },
+        "cast_loop": {
+          "row": 20,
+          "frameCount": 4,
+          "fps": 10.0,
+          "loop": true
+        },
+        "items": {
+          "row": 21,
+          "frameCount": 3,
+          "fps": 10.0,
+          "loop": false
+        },
+        "crnr_grb": {
+          "row": 22,
+          "frameCount": 4,
+          "fps": 8.0,
+          "loop": true
+        },
+        "crnr_clmb": {
+          "row": 23,
+          "frameCount": 5,
+          "fps": 11.0,
+          "loop": false
+        },
+        "crnr_jmp": {
+          "row": 24,
+          "frameCount": 2,
+          "fps": 11.0,
+          "loop": false
+        },
+        "wall_slide": {
+          "row": 25,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": true
+        },
+        "ladder_climb": {
+          "row": 26,
+          "frameCount": 4,
+          "fps": 10.0,
+          "loop": true
+        },
+        "hurt": {
+          "row": 27,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "die": {
+          "row": 28,
+          "frameCount": 7,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "slime": {
+      "image": "slime.png",
+      "frameWidth": 156,
+      "frameHeight": 156,
+      "footY": 87,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 14,
+          "fps": 10.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 1,
+          "frameCount": 6,
+          "fps": 11.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 2,
+          "frameCount": 19,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 3,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 4,
+          "frameCount": 11,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "bat": {
+      "image": "bat.png",
+      "frameWidth": 87,
+      "frameHeight": 87,
+      "footY": 62,
+      "animations": {
+        "fly": {
+          "row": 0,
+          "frameCount": 11,
+          "fps": 12.0,
+          "loop": true
+        },
+        "fly_to_fall": {
+          "row": 1,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "fall": {
+          "row": 2,
+          "frameCount": 5,
+          "fps": 12.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 3,
+          "frameCount": 11,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 4,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 5,
+          "frameCount": 4,
+          "fps": 12.0,
+          "loop": false
+        }
+      }
+    },
+    "rat": {
+      "image": "rat.png",
+      "frameWidth": 70,
+      "frameHeight": 70,
+      "footY": 45,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 10,
+          "fps": 10.0,
+          "loop": true
+        },
+        "run": {
+          "row": 1,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 2,
+          "frameCount": 12,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 3,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 4,
+          "frameCount": 6,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "karasu_tengu": {
+      "image": "karasu_tengu.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "footY": 128,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 6,
+          "fps": 9.0,
+          "loop": true
+        },
+        "idle2": {
+          "row": 1,
+          "frameCount": 5,
+          "fps": 9.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 2,
+          "frameCount": 8,
+          "fps": 11.0,
+          "loop": true
+        },
+        "run": {
+          "row": 3,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 4,
+          "frameCount": 15,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack1": {
+          "row": 5,
+          "frameCount": 6,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 6,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 7,
+          "frameCount": 3,
+          "fps": 13.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 8,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 9,
+          "frameCount": 6,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "yamabushi_tengu": {
+      "image": "yamabushi_tengu.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "footY": 128,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 6,
+          "fps": 9.0,
+          "loop": true
+        },
+        "idle2": {
+          "row": 1,
+          "frameCount": 5,
+          "fps": 9.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 2,
+          "frameCount": 8,
+          "fps": 11.0,
+          "loop": true
+        },
+        "run": {
+          "row": 3,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 4,
+          "frameCount": 15,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack1": {
+          "row": 5,
+          "frameCount": 3,
+          "fps": 13.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 6,
+          "frameCount": 6,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 7,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 8,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 9,
+          "frameCount": 6,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "fallen_king": {
+      "image": "fallen_king.png",
+      "frameWidth": 160,
+      "frameHeight": 111,
+      "footY": 105,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 8,
+          "fps": 9.0,
+          "loop": true
+        },
+        "run": {
+          "row": 1,
+          "frameCount": 8,
+          "fps": 13.0,
+          "loop": true
+        },
+        "jump": {
+          "row": 2,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": false
+        },
+        "fall": {
+          "row": 3,
+          "frameCount": 2,
+          "fps": 10.0,
+          "loop": true
+        },
+        "attack1": {
+          "row": 4,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 5,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 6,
+          "frameCount": 4,
+          "fps": 14.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 7,
+          "frameCount": 4,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 8,
+          "frameCount": 6,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "minotaur_warlord": {
+      "image": "minotaur_warlord.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "footY": 128,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 10,
+          "fps": 9.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 1,
+          "frameCount": 12,
+          "fps": 11.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 2,
+          "frameCount": 5,
+          "fps": 13.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 3,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 4,
+          "frameCount": 5,
+          "fps": 11.0,
+          "loop": false
+        }
+      }
+    },
+    "gorgon_queen": {
+      "image": "gorgon_queen.png",
+      "frameWidth": 128,
+      "frameHeight": 128,
+      "footY": 128,
+      "animations": {
+        "idle": {
+          "row": 0,
+          "frameCount": 7,
+          "fps": 9.0,
+          "loop": true
+        },
+        "idle2": {
+          "row": 1,
+          "frameCount": 5,
+          "fps": 9.0,
+          "loop": true
+        },
+        "walk": {
+          "row": 2,
+          "frameCount": 13,
+          "fps": 11.0,
+          "loop": true
+        },
+        "run": {
+          "row": 3,
+          "frameCount": 7,
+          "fps": 12.0,
+          "loop": true
+        },
+        "attack": {
+          "row": 4,
+          "frameCount": 16,
+          "fps": 15.0,
+          "loop": false
+        },
+        "attack2": {
+          "row": 5,
+          "frameCount": 7,
+          "fps": 14.0,
+          "loop": false
+        },
+        "attack3": {
+          "row": 6,
+          "frameCount": 10,
+          "fps": 14.0,
+          "loop": false
+        },
+        "special": {
+          "row": 7,
+          "frameCount": 5,
+          "fps": 12.0,
+          "loop": false
+        },
+        "hurt": {
+          "row": 8,
+          "frameCount": 3,
+          "fps": 12.0,
+          "loop": false
+        },
+        "death": {
+          "row": 9,
+          "frameCount": 3,
           "fps": 10.0,
           "loop": false
         }

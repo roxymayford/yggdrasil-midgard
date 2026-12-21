@@ -234,11 +234,12 @@ class HdFrameContext {
 
         when (currentZone) {
             WorldZone.HELL -> {
-                gradeR = 1.00f
-                gradeG = 0.34f
-                gradeB = 0.20f
-                gradeAlpha = if (isUltraOrHigher) 0.14f else 0.10f
-                vignetteStrength = baseVignette + 0.06f
+                // Palet twilight sapphire Stringstar agar langit biru & awan periwinkle tidak berubah ungu.
+                gradeR = 0.56f
+                gradeG = 0.74f
+                gradeB = 1.00f
+                gradeAlpha = if (isUltraOrHigher) 0.05f else 0.03f
+                vignetteStrength = (baseVignette - 0.04f).coerceAtLeast(0.06f)
             }
             WorldZone.HEAVEN -> {
                 gradeR = 1.00f

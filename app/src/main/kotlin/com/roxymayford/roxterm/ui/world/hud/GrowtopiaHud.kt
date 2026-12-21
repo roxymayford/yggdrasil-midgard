@@ -516,6 +516,7 @@ fun GrowtopiaCollapsedHeaderBar(
     val gemSummary = remember(uiState.agentNodes) {
         GrowtopiaHudLogic.summarizeAgentCounts(uiState.agentNodes)
     }
+    val iconAtlas = rememberDriveUiIconAtlas()
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -534,12 +535,19 @@ fun GrowtopiaCollapsedHeaderBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Canvas(modifier = Modifier.size(12.dp)) {
-                    drawPixelChevron(
-                        pointingUp = false,
-                        color = GrowtopiaGoldTrim,
-                        outlineColor = GrowtopiaOutline
+                if (!DrivePixelIcon(
+                        atlas = iconAtlas,
+                        name = "arrow_down",
+                        modifier = Modifier.size(12.dp)
                     )
+                ) {
+                    Canvas(modifier = Modifier.size(12.dp)) {
+                        drawPixelChevron(
+                            pointingUp = false,
+                            color = GrowtopiaGoldTrim,
+                            outlineColor = GrowtopiaOutline
+                        )
+                    }
                 }
                 GrowtopiaOutlinedPixelText(
                     text = "HUD",
@@ -749,6 +757,7 @@ private fun RealmTitleBadge(
 
 @Composable
 private fun GrowtopiaHideHeaderButton(onClick: () -> Unit) {
+    val iconAtlas = rememberDriveUiIconAtlas()
     GrowtopiaWoodButton(
         onClick = onClick,
         containerColor = GrowtopiaPanelBevel,
@@ -758,12 +767,19 @@ private fun GrowtopiaHideHeaderButton(onClick: () -> Unit) {
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         accessibilityLabel = "Sembunyikan header HUD"
     ) {
-        Canvas(modifier = Modifier.size(16.dp)) {
-            drawPixelChevron(
-                pointingUp = true,
-                color = GrowtopiaGoldTrim,
-                outlineColor = GrowtopiaOutline
+        if (!DrivePixelIcon(
+                atlas = iconAtlas,
+                name = "arrow_up",
+                modifier = Modifier.size(14.dp)
             )
+        ) {
+            Canvas(modifier = Modifier.size(16.dp)) {
+                drawPixelChevron(
+                    pointingUp = true,
+                    color = GrowtopiaGoldTrim,
+                    outlineColor = GrowtopiaOutline
+                )
+            }
         }
     }
 }

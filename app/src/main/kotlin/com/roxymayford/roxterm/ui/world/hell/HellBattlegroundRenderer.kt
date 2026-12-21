@@ -28,8 +28,8 @@ import kotlin.math.sin
 
 /**
  * Perender 60 Hz bebas alokasi heap untuk **Hell Battleground**:
- * - Wujud tempur hero (**NightBorne** / **Hell Knight** + aura **Sanctuary Shield**) + **Pixel Explode Morph**,
- * - Seluruh 15 jenis entitas musuh (Stringstar Arena + Sky-Island Battleground & Boss Phase 3 Frost Guardian)
+ * - Wujud tempur 4 hero (**Hell Knight**, **NightBorne**, **Arcane Wizard**, **Adventurer**) + aura buff persisten Wizard + **Pixel Explode Morph**,
+ * - Seluruh 23 jenis entitas musuh (grand **240×32** Stringstar & Sky-Island Arena + Boss Phase 3 Frost Guardian)
  *   beserta cincin **Hex Slow** & mini HP bar,
  * - Seluruh efek & telegraph **PVFX Foundry**,
  * - Segel merah gerbang Neraka saat timeout kematian `180s`,
@@ -92,6 +92,12 @@ object HellBattlegroundRenderer {
     private val statusOverdriveGold = Color(0xEEFFE066)
     private val statusOverdriveViolet = Color(0xDDD08AFF)
     private val statusHasteSpark = Color(0xCC70F5C8)
+    private val wizAegisCyanFill = Color(0x2468E8FF)
+    private val wizAegisCyanRing = Color(0xCC68E8FF)
+    private val wizRegenEmeraldRing = Color(0xC866F298)
+    private val wizManaWardIceRing = Color(0xC8A8F0FF)
+    private val wizSovereignGoldFill = Color(0x24FFE066)
+    private val wizSovereignGoldRing = Color(0xEEFFE066)
     private val statusTagBgPaint = Paint().apply {
         style = Paint.Style.FILL
         color = 0xDE120A1E.toInt()
@@ -136,6 +142,19 @@ object HellBattlegroundRenderer {
             )
         }
 
+        // Cincin buff persisten Arcane Wizard (tampil di bawah/sekitar SEMUA hero aktif!)
+        if (controller.hasActiveWizardBuff) {
+            drawWizardPersistentBuffRing(
+                drawScope = drawScope,
+                controller = controller,
+                worldX = playerX,
+                worldFootY = playerY,
+                cameraOriginX = cameraOriginX,
+                cameraOriginY = cameraOriginY,
+                worldScale = worldScale
+            )
+        }
+
         // Aura Charge Attack berdenyut + percikan naik di sekitar hero saat menahan tombol ATK
         if (controller.isChargingAttack && controller.heroChargeRatio > 0.08f) {
             drawChargeAura(
@@ -143,7 +162,7 @@ object HellBattlegroundRenderer {
                 worldX = playerX,
                 worldFootY = playerY,
                 chargeRatio = controller.heroChargeRatio,
-                isKnight = controller.activeForm == HellHeroForm.HELL_KNIGHT,
+                activeForm = controller.activeForm,
                 elapsedMs = controller.heroAnimElapsedMs,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
@@ -324,14 +343,22 @@ object HellBattlegroundRenderer {
                         worldTopY = e.y - e.kind.heightPx - 8f,
                         ratio = (e.hp / e.maxHp).coerceIn(0f, 1f),
                         widthWorld = when (e.kind) {
-                            HellEnemyKind.MINOTAUR -> 48f
+                            HellEnemyKind.MINOTAUR_WARLORD,
+                            HellEnemyKind.FALLEN_KING -> 56f
+                            HellEnemyKind.MINOTAUR,
+                            HellEnemyKind.GORGON_QUEEN -> 48f
                             HellEnemyKind.EVIL_WIZARD,
                             HellEnemyKind.NECROMANCER,
                             HellEnemyKind.GORGON,
                             HellEnemyKind.KITSUNE,
+                            HellEnemyKind.KARASU_TENGU,
+                            HellEnemyKind.YAMABUSHI_TENGU,
                             HellEnemyKind.MIMIC -> 40f
                             HellEnemyKind.FIRE_WORM,
                             HellEnemyKind.MUSHROOM -> 36f
+                            HellEnemyKind.SLIME,
+                            HellEnemyKind.BAT,
+                            HellEnemyKind.RAT,
                             HellEnemyKind.REAPER_WRAITH,
                             HellEnemyKind.FLYING_EYE,
                             HellEnemyKind.GOBLIN -> 30f
@@ -494,12 +521,83 @@ object HellBattlegroundRenderer {
         )
     }
 
+    private fun drawWizardPersistentBuffRing(
+        drawScope: DrawScope,
+        controller: HellBattlegroundController,
+        worldX: Float,
+        worldFootY: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        worldScale: Float
+    ) {
+        val sx = (worldX - cameraOriginX) * worldScale
+        if (sx < -80f || sx > drawScope.size.width + 80f) return
+        val footSy = (worldFootY - cameraOriginY) * worldScale
+        val centerSy = (worldFootY - 26f - cameraOriginY) * worldScale
+        val tSec = controller.heroAnimElapsedMs * 0.001f
+        val pulse = 1f + 0.06f * sin((tSec * 4.5f).toDouble()).toFloat()
+
+        val hasSovereign = controller.wizSovereignBlessSec > 0f
+        val hasAegis = controller.wizAegisBuffSec > 0f
+        val hasRegen = controller.wizRegenBuffSec > 0f
+        val hasWard = controller.wizManaWardSec > 0f
+
+        val ringW = 42f * pulse * worldScale
+        val ringH = 12f * pulse * worldScale
+        val baseFill = if (hasSovereign) wizSovereignGoldFill else wizAegisCyanFill
+        val baseStroke = if (hasSovereign) wizSovereignGoldRing else if (hasAegis) wizAegisCyanRing else if (hasRegen) wizRegenEmeraldRing else wizManaWardIceRing
+
+        // Subtle glowing oval directly under the hero's feet
+        drawScope.drawOval(
+            color = baseFill,
+            topLeft = Offset(sx - ringW * 0.5f, footSy - ringH * 0.5f),
+            size = Size(ringW, ringH)
+        )
+        drawScope.drawOval(
+            color = baseStroke,
+            topLeft = Offset(sx - ringW * 0.5f, footSy - ringH * 0.5f),
+            size = Size(ringW, ringH),
+            style = auraStrokeThin
+        )
+
+        // Inner body ward / sovereign halo
+        if (hasWard || hasSovereign) {
+            val haloR = (if (hasSovereign) 30f else 24f) * pulse * worldScale
+            drawScope.drawCircle(
+                color = if (hasSovereign) wizSovereignGoldRing else wizManaWardIceRing,
+                radius = haloR,
+                center = Offset(sx, centerSy),
+                style = auraStrokeThin
+            )
+        }
+
+        // Rotating arcane/gold pixel motes around hero (zero allocation)
+        val px = maxOf(2f, 2.5f * worldScale)
+        val moteCount = 4 + (if (hasSovereign) 2 else 0)
+        for (i in 0 until moteCount) {
+            val ang = tSec * 2.4f + i * (PI.toFloat() * 2f / moteCount)
+            val rx = cos(ang.toDouble()).toFloat() * 24f * worldScale
+            val ry = sin(ang.toDouble()).toFloat() * 7f * worldScale
+            val col = when {
+                hasSovereign && i % 2 == 0 -> wizSovereignGoldRing
+                hasRegen && i % 3 == 1 -> wizRegenEmeraldRing
+                hasAegis -> wizAegisCyanRing
+                else -> wizManaWardIceRing
+            }
+            drawScope.drawRect(
+                color = col,
+                topLeft = Offset(sx + rx - px * 0.5f, footSy - 6f * worldScale + ry - px * 0.5f),
+                size = Size(px, px)
+            )
+        }
+    }
+
     private fun drawChargeAura(
         drawScope: DrawScope,
         worldX: Float,
         worldFootY: Float,
         chargeRatio: Float,
-        isKnight: Boolean,
+        activeForm: HellHeroForm,
         elapsedMs: Long,
         cameraOriginX: Float,
         cameraOriginY: Float,
@@ -511,9 +609,27 @@ object HellBattlegroundRenderer {
         val pulse = 1f + 0.09f * sin((tSec * 14f).toDouble()).toFloat()
         val isMax = chargeRatio >= 0.98f
         val flashOn = isMax && ((elapsedMs / 80L) % 2L == 0L)
-        val outerColor = if (flashOn) chargeMaxFlash else if (isKnight) chargeGoldOuter else chargeVioletOuter
-        val innerColor = if (flashOn) chargeMaxFlash else if (isKnight) chargeGoldInner else chargeVioletInner
-        val sparkColor = if (isMax) chargeMaxFlash else if (isKnight) chargeGoldSpark else chargeVioletSpark
+        val outerColor = when {
+            flashOn -> chargeMaxFlash
+            activeForm == HellHeroForm.HELL_KNIGHT -> chargeGoldOuter
+            activeForm == HellHeroForm.ARCANE_WIZARD -> wizAegisCyanFill
+            activeForm == HellHeroForm.ADVENTURER -> wizRegenEmeraldRing.copy(alpha = 0.30f)
+            else -> chargeVioletOuter
+        }
+        val innerColor = when {
+            flashOn -> chargeMaxFlash
+            activeForm == HellHeroForm.HELL_KNIGHT -> chargeGoldInner
+            activeForm == HellHeroForm.ARCANE_WIZARD -> wizAegisCyanRing
+            activeForm == HellHeroForm.ADVENTURER -> wizRegenEmeraldRing
+            else -> chargeVioletInner
+        }
+        val sparkColor = when {
+            isMax -> chargeMaxFlash
+            activeForm == HellHeroForm.HELL_KNIGHT -> chargeGoldSpark
+            activeForm == HellHeroForm.ARCANE_WIZARD -> wizManaWardIceRing
+            activeForm == HellHeroForm.ADVENTURER -> wizRegenEmeraldRing
+            else -> chargeVioletSpark
+        }
 
         val outerR = (18f + chargeRatio * 18f) * pulse * worldScale
         val innerR = (12f + chargeRatio * 11f) * pulse * worldScale
@@ -671,21 +787,33 @@ object HellBattlegroundRenderer {
         HellEnemyKind.GOBLIN -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.HURT -> "hurt"
-            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.ATTACK -> when (enemy.attackVariant) {
+                1 -> "attack2"
+                2 -> "attack3"
+                else -> "attack"
+            }
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "run"
             else -> "idle"
         }
         HellEnemyKind.MUSHROOM -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.HURT -> "hurt"
-            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.ATTACK -> when (enemy.attackVariant) {
+                1 -> "attack2"
+                2 -> "attack3"
+                else -> "attack"
+            }
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "run"
             else -> "idle"
         }
         HellEnemyKind.FLYING_EYE -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.HURT -> "hurt"
-            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.ATTACK -> when (enemy.attackVariant) {
+                1 -> "attack2"
+                2 -> "attack3"
+                else -> "attack"
+            }
             else -> "flight"
         }
         HellEnemyKind.MINOTAUR -> when (enemy.aiState) {
@@ -698,18 +826,31 @@ object HellBattlegroundRenderer {
         HellEnemyKind.GORGON -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.HURT -> "hurt"
-            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "special" else "attack"
+            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) {
+                "special"
+            } else {
+                when (enemy.attackVariant) {
+                    1 -> "attack2"
+                    2 -> "attack3"
+                    else -> "attack"
+                }
+            }
             HellEnemyAiState.CHASE -> "run"
             HellEnemyAiState.PATROL -> "walk"
-            else -> "idle"
+            else -> if ((enemy.animElapsedMs / 3_500L) % 2L == 1L) "idle2" else "idle"
         }
         HellEnemyKind.KITSUNE -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.HURT -> "hurt"
-            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.JUMPING, HellEnemyAiState.BLINK -> "jump"
+            HellEnemyAiState.ATTACK -> when (enemy.attackVariant) {
+                1 -> "attack2"
+                2 -> "attack3"
+                else -> "attack"
+            }
             HellEnemyAiState.CHASE -> "run"
             HellEnemyAiState.PATROL -> "walk"
-            else -> "idle"
+            else -> if ((enemy.animElapsedMs / 3_500L) % 2L == 1L) "idle2" else "idle"
         }
         HellEnemyKind.FROST_GUARDIAN -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
@@ -717,6 +858,75 @@ object HellBattlegroundRenderer {
             HellEnemyAiState.ATTACK -> "attack"
             HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
             else -> "idle"
+        }
+        HellEnemyKind.SLIME -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.BAT -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> if (enemy.stunRemainingSec > 0.25f) "fall" else "fly_to_fall"
+            HellEnemyAiState.ATTACK -> "attack"
+            else -> "fly"
+        }
+        HellEnemyKind.RAT -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "run"
+            else -> "idle"
+        }
+        HellEnemyKind.KARASU_TENGU,
+        HellEnemyKind.YAMABUSHI_TENGU -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.JUMPING -> "jump"
+            HellEnemyAiState.ATTACK -> when (enemy.attackVariant) {
+                1 -> "attack2"
+                2 -> "attack3"
+                else -> "attack1"
+            }
+            HellEnemyAiState.CHASE -> "run"
+            HellEnemyAiState.PATROL -> "walk"
+            else -> if ((enemy.animElapsedMs / 3_500L) % 2L == 1L) "idle2" else "idle"
+        }
+        HellEnemyKind.FALLEN_KING -> when {
+            enemy.aiState == HellEnemyAiState.DEAD -> "death"
+            enemy.aiState == HellEnemyAiState.HURT -> "hurt"
+            enemy.aiState == HellEnemyAiState.JUMPING -> if (enemy.vy <= 0f) "jump" else "fall"
+            enemy.aiState == HellEnemyAiState.ATTACK -> when (enemy.attackVariant) {
+                1 -> "attack2"
+                2 -> "attack3"
+                else -> "attack1"
+            }
+            enemy.aiState == HellEnemyAiState.CHASE || enemy.aiState == HellEnemyAiState.PATROL -> "run"
+            else -> "idle"
+        }
+        HellEnemyKind.MINOTAUR_WARLORD -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.GORGON_QUEEN -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) {
+                "special"
+            } else {
+                when (enemy.attackVariant) {
+                    1 -> "attack2"
+                    2 -> "attack3"
+                    else -> "attack"
+                }
+            }
+            HellEnemyAiState.CHASE -> "run"
+            HellEnemyAiState.PATROL -> "walk"
+            else -> if ((enemy.animElapsedMs / 3_500L) % 2L == 1L) "idle2" else "idle"
         }
     }
 
