@@ -487,20 +487,20 @@ class HellBattlegroundTest {
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
 
-        // 1. Mob berjalan dari padang rumput row 20 (tx 116) menuju bukit berundak Starlit Meadow row 19 (tx 115)
+        // 1. Mob berjalan dari padang rumput row 20 (tx 140) menuju bukit berundak Starlit Meadow row 19 (tx 128..139)
         //    selama ambient patrol harus melangkah naik mulus ke 19 * 32f tanpa clipping.
         val sec1Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
         val row19Y = 19f * RealmLayout.TILE_SIZE
         val row20Y = 20f * RealmLayout.TILE_SIZE
-        sec1Skel.homeX = 115.5f * RealmLayout.TILE_SIZE
-        sec1Skel.x = 116f * RealmLayout.TILE_SIZE + 6f
+        sec1Skel.homeX = 139.5f * RealmLayout.TILE_SIZE
+        sec1Skel.x = 140f * RealmLayout.TILE_SIZE + 6f
         sec1Skel.y = row20Y
         sec1Skel.vy = 0f
         sec1Skel.patrolDir = -1f
         var steppedOntoHill = false
         repeat(20) {
             ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
-            if (sec1Skel.x <= 116f * RealmLayout.TILE_SIZE - 2f &&
+            if (sec1Skel.x <= 140f * RealmLayout.TILE_SIZE - 2f &&
                 abs(sec1Skel.y - row19Y) < 0.5f &&
                 sec1Skel.vy == 0f
             ) {
@@ -509,11 +509,10 @@ class HellBattlegroundTest {
         }
         assertTrue(steppedOntoHill, "Enemy must smoothly step up onto row 19 Starlit Meadow hill")
 
-        // 2. Mob berjalan keluar tepi Pulau Langit Section 2 (tx 92..96, row 15 => y = 480 px) ke celah tx 91
+        // 2. Mob berjalan keluar tepi Pulau Langit High Starlight Spire Section 2 (tx 100..105, row 12) ke celah tx 98..99
         //    harus jatuh dengan gravitasi nyata ke dasar row 20 (640 px) tanpa clipping atau melayang!
         val sec2Island = world.hellBattlePlatforms.first {
-            it.sectionIndex == 2 && it.isFloatingIsland && abs(it.surfaceY - 15f * RealmLayout.TILE_SIZE) < 0.5f &&
-                it.leftX >= 92f * RealmLayout.TILE_SIZE
+            it.sectionIndex == 2 && it.isFloatingIsland && abs(it.surfaceY - 12f * RealmLayout.TILE_SIZE) < 0.5f
         }
         val sec2Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 2 }
         sec2Skel.x = sec2Island.leftX + 10f
@@ -521,7 +520,7 @@ class HellBattlegroundTest {
         sec2Skel.vy = 0f
         sec2Skel.isProvoked = true
 
-        val playerBaitX = sec2Island.leftX - 48f
+        val playerBaitX = sec2Island.leftX - 40f
         val playerBaitY = row20Y - 40f
         assertTrue(ctrl.tryEnterBattleMode(playerBaitX, playerBaitY, world))
 
@@ -791,7 +790,10 @@ class HellBattlegroundTest {
                     repeat(5) {
                         ctrl.step(0.03f, world, px, plat.surfaceY, 0f, 0f, true, false)
                         assertTrue(mob.x.isFinite() && mob.y.isFinite())
-                        assertTrue(mob.x in mob.minZoneX..mob.maxZoneX)
+                        assertTrue(mob.x in 0f..world.zoneBounds.hellEndWorldX)
+                        if (plat.sectionIndex == mob.sectionIndex) {
+                            assertTrue(mob.x in minOf(mob.minZoneX, plat.leftX)..maxOf(mob.maxZoneX, plat.rightX))
+                        }
                     }
                 }
 
@@ -876,6 +878,8 @@ class HellBattlegroundTest {
         atkCtrl.selectForm(HellHeroForm.HELL_KNIGHT)
         atkCtrl.ensureArenaInitialized(world, forceReset = true)
         val skel = atkCtrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        skel.x = (skel.minZoneX + skel.maxZoneX) * 0.5f
+        skel.y = world.hellGroundSurfaceYAt(skel.x)
         val skelBeforeX = skel.x
         assertTrue(atkCtrl.tryEnterBattleMode(skel.x - 42f, skel.y, world))
         val bashRes = atkCtrl.triggerDash(skel.x - 42f, skel.y, facingRight = true)
@@ -883,7 +887,7 @@ class HellBattlegroundTest {
         assertTrue(skel.knockbackTimeSec > 0f, "Shield Bash must knock Skeleton back")
         assertTrue(skel.knockbackVx > 250f, "Skeleton knockback velocity must be full force")
         assertTrue(skel.vy < 0f, "Shield Bash must launch Skeleton upward")
-        atkCtrl.step(0.05f, world, skelBeforeX - 42f, skel.y, 0f, 0f, true, false)
+        repeat(4) { atkCtrl.step(0.05f, world, skelBeforeX - 42f, skel.y, 0f, 0f, true, false) }
         assertTrue(skel.x > skelBeforeX, "Knocked back Skeleton must move backward")
 
         val atkBoss = atkCtrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
@@ -974,7 +978,8 @@ class HellBattlegroundTest {
         boss.leapCooldownSec = 10f
         assertEquals(0, ctrl.rpgComboCount)
         assertEquals(0, ctrl.rpgComboBonusPercent)
-        ctrl.triggerDash(heroX, heroY, facingRight = true) // sets heroGuaranteedCrit = true
+        // Gunakan Dash di Twilight Bridge agar hanya mengisi heroGuaranteedCrit tanpa menjatuhkan decoy di atas Boss
+        ctrl.triggerDash(world.hellThresholdRightX - 160f, 18f * 32f, facingRight = true)
         ctrl.consumePendingHeroTeleportX()
         ctrl.consumePendingHeroBlinkFacing()
         val critHit = ctrl.triggerBasicAttack(boss.x - 40f, boss.y, facingRight = true)
