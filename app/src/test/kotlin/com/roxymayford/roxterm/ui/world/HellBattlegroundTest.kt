@@ -623,31 +623,44 @@ class HellBattlegroundTest {
         assertTrue(ctrl.heroShieldHp > 0f, "Knight SANCTUARY must grant heroShieldHp > 0f")
         assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "holy_vfx_02_pillar" })
 
-        // 2. Swap ke NightBorne: DASH (Phantom Blink) menetapkan teleport ke belakang target, VOLLEY menembak 3 bolt, HEX debuff + +20 SP!
+        // 2. Swap ke NightBorne dan verifikasi DASH (Phantom Blink), VOLLEY (3 bolt), & HEX (debuff + +8 SP)
         assertTrue(ctrl.requestSwapForm(heroX, heroY))
         assertEquals(HellHeroForm.NIGHTBORNE, ctrl.activeForm)
-        val dashRes = ctrl.triggerDash(heroX, heroY, facingRight = true)
+
+        val shadowCtrl = HellBattlegroundController()
+        shadowCtrl.selectForm(HellHeroForm.NIGHTBORNE)
+        shadowCtrl.ensureArenaInitialized(world, forceReset = true)
+        val shadowTarget = shadowCtrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        shadowTarget.facingRight = true
+        val shadowHeroX = shadowTarget.x - 64f
+        val shadowHeroY = shadowTarget.y
+        assertTrue(shadowCtrl.tryEnterBattleMode(shadowHeroX, shadowHeroY, world))
+
+        val dashRes = shadowCtrl.triggerDash(shadowHeroX, shadowHeroY, facingRight = true)
         assertTrue(dashRes.triggered)
-        val blinkX = ctrl.consumePendingHeroTeleportX()
-        val blinkFacing = ctrl.consumePendingHeroBlinkFacing()
-        assertTrue(blinkX != null && blinkX < target.x, "NightBorne Phantom Blink must teleport behind target facing right")
+        val blinkX = shadowCtrl.consumePendingHeroTeleportX()
+        val blinkFacing = shadowCtrl.consumePendingHeroBlinkFacing()
+        assertTrue(
+            blinkX != null && blinkX < shadowTarget.x,
+            "NightBorne Phantom Blink must teleport behind target facing right"
+        )
         assertEquals(true, blinkFacing)
 
-        val volleyRes = ctrl.triggerSkill(heroX, heroY, facingRight = true)
+        val volleyRes = shadowCtrl.triggerSkill(shadowHeroX, shadowHeroY, facingRight = true)
         assertTrue(volleyRes.triggered)
-        val volleyBolts = ctrl.activeVfx.count { it.active && it.stripId == "dark_vfx_01_bolt" }
+        val volleyBolts = shadowCtrl.activeVfx.count { it.active && it.stripId == "dark_vfx_01_bolt" }
         assertEquals(3, volleyBolts, "NightBorne VOLLEY must spawn 3 dark_vfx_01_bolt projectiles")
 
         // HEX harus mengunci target hidup terdekat, memberi slow + poison, & memulihkan +8 SP!
-        val hexCastX = target.x - 16f
-        val spBeforeHex = ctrl.heroSp
-        val hexRes = ctrl.triggerMagicSpell(hexCastX, target.y, facingRight = true)
+        val hexCastX = shadowTarget.x - 16f
+        val spBeforeHex = shadowCtrl.heroSp
+        val hexRes = shadowCtrl.triggerMagicSpell(hexCastX, shadowTarget.y, facingRight = true)
         assertTrue(hexRes.triggered)
-        assertTrue(target.slowRemainingSec > 0f, "NightBorne HEX must apply slowRemainingSec > 0f")
-        assertTrue(target.poisonRemainingSec > 0f, "NightBorne HEX must apply poisonRemainingSec > 0f")
+        assertTrue(shadowTarget.slowRemainingSec > 0f, "NightBorne HEX must apply slowRemainingSec > 0f")
+        assertTrue(shadowTarget.poisonRemainingSec > 0f, "NightBorne HEX must apply poisonRemainingSec > 0f")
         assertEquals(
             spBeforeHex - HellHeroForm.NIGHTBORNE.magicSpCost + 8f,
-            ctrl.heroSp,
+            shadowCtrl.heroSp,
             1.0f,
             "NightBorne HEX must spend 32 SP and restore +8 SP on hit"
         )
