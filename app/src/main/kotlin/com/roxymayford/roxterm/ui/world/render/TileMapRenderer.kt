@@ -1110,7 +1110,7 @@ object TileMapRenderer {
             paint.color = 0xFF1A3D34.toInt()
             canvas.drawRect(x + 4f + (seed % 3), y + s - 1f, x + 7f + (seed % 3), y + s + 1f, paint)
             if ((tx + seed) % 2 == 0) {
-                canvas.drawRect(x + 19f - (seed % 4), y + s, x + 23f - (seed % 4), y + s + 2f, paint)
+                canvas.drawRect(x + 19f - (seed % 4), (y + s).toFloat(), x + 23f - (seed % 4), y + s + 2f, paint)
             }
         }
     }
