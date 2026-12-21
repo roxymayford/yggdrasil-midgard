@@ -1335,7 +1335,8 @@ class HellBattlegroundTest {
         for (kind in kinds) {
             val ctrl = HellBattlegroundController()
             ctrl.ensureArenaInitialized(world, forceReset = true)
-            val mobs = ctrl.enemies.filter { it.kind == kind }
+            // Abaikan slot Skeleton minion panggilan Necromancer di Sky-Island (sectionIndex = 6, mulai DEAD).
+            val mobs = ctrl.enemies.filter { it.kind == kind && it.sectionIndex < 6 && !it.isSummonedMinion }
             assertTrue(mobs.isNotEmpty(), "Roster harus memuat $kind")
             var trials = 0
 
