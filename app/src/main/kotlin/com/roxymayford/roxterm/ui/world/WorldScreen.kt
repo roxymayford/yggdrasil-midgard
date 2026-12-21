@@ -3145,7 +3145,9 @@ private fun WorldPlatformerViewport(
                 cameraOriginY = effectiveCamY,
                 visibleWorldW = visibleWorldW,
                 visibleWorldH = visibleWorldH,
-                worldScale = worldScale
+                worldScale = worldScale,
+                elapsedMs = simulation.elapsedMs,
+                reduceFlashing = uiState.reduceFlashing
             )
 
             val isSnowstormActiveNow = simulation.seasonController.isSnowstormActive

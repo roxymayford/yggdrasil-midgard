@@ -67,14 +67,21 @@ data class NestShelterBounds(
 }
 
 /**
- * Satu platform obsidian khusus arena tempur di dalam Hell Battleground (Section 2 & Boss Sanctum).
+ * Satu platform atau pulau langit khusus arena tempur di dalam Stringstar Fields (`WorldZone.HELL`).
+ *
+ * @property thicknessTiles ketebalan vertikal struktur dalam satuan ubin (`2` untuk pulau langit padat,
+ *   `1` untuk jembatan/balkon terakota satu arah).
+ * @property isFloatingIsland `true` apabila merupakan pulau langit padat 2-ubin berlumut, `false` untuk
+ *   jembatan/balkon cantilever terakota tipis.
  */
 @Immutable
 data class HellArenaPlatform(
     val sectionIndex: Int,
     val leftX: Float,
     val rightX: Float,
-    val surfaceY: Float
+    val surfaceY: Float,
+    val thicknessTiles: Int = 1,
+    val isFloatingIsland: Boolean = false
 )
 
 /**
@@ -136,6 +143,15 @@ data class RealmWorld(
     /** Koordinat Y dunia dasar bedrock cekungan danau. */
     val lakeBottomWorldY: Float
         get() = RealmLayout.BEDROCK_START_ROW * RealmLayout.TILE_SIZE.toFloat()
+
+    /**
+     * Mengembalikan koordinat Y permukaan lantai solid yang tersambung ke tanah dasar di zona
+     * Stringstar/Hell pada posisi dunia [worldX] (memindai `GROUND_SURFACE_ROW - 2` hingga
+     * `GROUND_SURFACE_ROW`), sehingga pulau langit melayang (`row <= 16`) dan jembatan satu arah
+     * tidak pernah dikira sebagai permukaan tanah dasar.
+     */
+    fun hellGroundSurfaceYAt(worldX: Float): Float =
+        RealmLayout.hellGroundSurfaceYAt(tileMap, worldX)
 }
 
 /**
@@ -177,11 +193,12 @@ object RealmLayout {
     const val SIDE_INNER_MARGIN_TILES = 5
     const val LAVA_PIT_WIDTH_TILES = 2
 
-    // Perluasan Hell Battleground ke kiri: Ruang Boss Khusus (29 tile) + Gerbang Threshold (9 tile) + Arcane Halls (26 tile) = 64 tile!
-    const val HELL_BOSS_SANCTUM_WIDTH_TILES = 29
-    const val HELL_THRESHOLD_WIDTH_TILES = 9
-    const val HELL_ARCANE_HALLS_WIDTH_TILES = 26
-    const val HELL_OUTSKIRTS_WIDTH_TILES = 22
+    // Perluasan Stringstar Fields (96 tile total):
+    // Astral Sanctum (30) + Twilight Bridge (10) + Floating Canopy (28) + Starlit Meadow (28) = 96 tile.
+    const val HELL_BOSS_SANCTUM_WIDTH_TILES = 30
+    const val HELL_THRESHOLD_WIDTH_TILES = 10
+    const val HELL_ARCANE_HALLS_WIDTH_TILES = 28
+    const val HELL_OUTSKIRTS_WIDTH_TILES = 28
     const val HELL_BATTLEGROUND_EXTENSION_TILES =
         HELL_BOSS_SANCTUM_WIDTH_TILES + HELL_THRESHOLD_WIDTH_TILES + HELL_ARCANE_HALLS_WIDTH_TILES
     const val HELL_TOTAL_WIDTH_TILES =
@@ -191,7 +208,7 @@ object RealmLayout {
     private const val BASE_CENTER_TILE_X =
         HELL_TOTAL_WIDTH_TILES + EARTH_LEFT_RADIUS_TILES
 
-    /** Koordinat X spawn bawaan (pusat White Door di peta 14-bilik seimbang). */
+    /** Koordinat X spawn bawaan (pusat White Door di peta dasar). */
     const val DEFAULT_SPAWN_X = BASE_CENTER_TILE_X * TILE_SIZE + 16f
 
     /** Koordinat Y permukaan tanah spawn bawaan (`row 20`). */
@@ -201,6 +218,23 @@ object RealmLayout {
     const val DOOR_HALF_WIDTH_PX = 24f
     const val DOOR_HALF_HEIGHT_PX = 36f
     const val INTERACT_DURATION_MS = 520L
+
+    internal fun hellGroundSurfaceYAt(tileMap: TileMap, worldX: Float): Float {
+        val tx = (worldX / TILE_SIZE).toInt().coerceIn(0, tileMap.width - 1)
+        for (row in (GROUND_SURFACE_ROW - 2)..GROUND_SURFACE_ROW) {
+            val tile = tileMap.tileAt(tx, row)
+            val isGroundSolid =
+                tile == TileType.OBSIDIAN_TOP ||
+                    tile == TileType.OBSIDIAN_BRICK ||
+                    tile == TileType.BEDROCK
+            val isConnectedToGround =
+                row == GROUND_SURFACE_ROW || tileMap.isSolid(tx, row + 1)
+            if (isGroundSolid && isConnectedToGround) {
+                return row * TILE_SIZE.toFloat()
+            }
+        }
+        return GROUND_SURFACE_ROW * TILE_SIZE.toFloat()
+    }
 
     /**
      * Membangun dunia *Seven Sins Realm* dengan ketiga zona Neraka, Bumi, dan Surga sama besar
@@ -273,114 +307,90 @@ object RealmLayout {
         builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
 
         val torches = ArrayList<TorchAnchor>(boothCount + 16)
-        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(8)
+        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(16)
 
-        // ── SECTION 4 (Kiri Jauh): RUANG BOSS KHUSUS "DEMON LORD'S SANCTUM" (tx 1..28) ──
-        // 3 platform tempur simetris untuk menghindar Meteor Rain, Fire Tornado, & platform leap Boss!
-        val sanctumLeft = Triple(3, 8, LOWER_BOOTH_ROW)
-        val sanctumMid = Triple(12, 18, UPPER_BOOTH_ROW)
-        val sanctumRight = Triple(21, 26, LOWER_BOOTH_ROW)
-        for ((sx0, sx1, sRow) in listOf(sanctumLeft, sanctumMid, sanctumRight)) {
-            builder.fillRect(sx0, sRow, sx1, sRow, TileType.ONE_WAY_HELL)
-            builder.setTile(sx0, sRow - 1, TileType.BOOTH_TRIM)
-            builder.setTile(sx1, sRow - 1, TileType.BOOTH_TRIM)
-            builder.fillBgRect(sx0 + 1, sRow - 3, sx1 - 1, sRow - 1, TileType.BG_WALL)
+        fun fillSolidMossyTerrace(x0: Int, x1: Int, surfaceRow: Int) {
+            builder.fillRect(x0, surfaceRow, x1, surfaceRow, TileType.OBSIDIAN_TOP)
+            builder.fillRect(x0, surfaceRow + 1, x1, SUBSURFACE_ROW, TileType.OBSIDIAN_BRICK)
+        }
+
+        fun addFloatingSkyIsland(sectionIndex: Int, x0: Int, x1: Int, topRow: Int) {
+            builder.fillRect(x0, topRow, x1, topRow, TileType.OBSIDIAN_TOP)
+            builder.fillRect(x0, topRow + 1, x1, topRow + 1, TileType.OBSIDIAN_BRICK)
             hellBattlePlatforms.add(
                 HellArenaPlatform(
-                    sectionIndex = 4,
-                    leftX = sx0 * TILE_SIZE.toFloat(),
-                    rightX = (sx1 + 1) * TILE_SIZE.toFloat(),
-                    surfaceY = sRow * TILE_SIZE.toFloat()
-                )
-            )
-        }
-        for (tx in listOf(4, 15, 25)) {
-            torches.add(
-                TorchAnchor(
-                    x = tx * TILE_SIZE + 16f,
-                    y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
-                    isBrazier = true,
-                    zone = WorldZone.HELL
+                    sectionIndex = sectionIndex,
+                    leftX = x0 * TILE_SIZE.toFloat(),
+                    rightX = (x1 + 1) * TILE_SIZE.toFloat(),
+                    surfaceY = topRow * TILE_SIZE.toFloat(),
+                    thicknessTiles = 2,
+                    isFloatingIsland = true
                 )
             )
         }
 
-        // ── SECTION 3: CRIMSON THRESHOLD (Gerbang Pemisah Ruang Boss, tx 29..37, bebas mob!) ──
-        builder.fillBgRect(30, GROUND_SURFACE_ROW - 6, 31, GROUND_SURFACE_ROW - 1, TileType.BG_WALL)
-        builder.fillBgRect(35, GROUND_SURFACE_ROW - 6, 36, GROUND_SURFACE_ROW - 1, TileType.BG_WALL)
-        builder.fillBgRect(30, GROUND_SURFACE_ROW - 6, 36, GROUND_SURFACE_ROW - 5, TileType.BG_WALL)
-        torches.add(
-            TorchAnchor(
-                x = 32 * TILE_SIZE + 16f,
-                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
-                isBrazier = true,
-                zone = WorldZone.HELL
-            )
-        )
-        torches.add(
-            TorchAnchor(
-                x = 34 * TILE_SIZE + 16f,
-                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
-                isBrazier = true,
-                zone = WorldZone.HELL
-            )
-        )
-
-        // ── SECTION 2: ARCANE OBSIDIAN HALLS (Zona Wizard & Platform Multi-Tier, tx 38..63) ──
-        val hallLeft = Triple(39, 44, LOWER_BOOTH_ROW)
-        val hallMid = Triple(47, 53, UPPER_BOOTH_ROW)
-        val hallRight = Triple(56, 62, LOWER_BOOTH_ROW)
-        for ((hx0, hx1, hRow) in listOf(hallLeft, hallMid, hallRight)) {
-            builder.fillRect(hx0, hRow, hx1, hRow, TileType.ONE_WAY_HELL)
-            builder.setTile(hx0, hRow - 1, TileType.BOOTH_TRIM)
-            builder.setTile(hx1, hRow - 1, TileType.BOOTH_TRIM)
-            builder.fillBgRect(hx0 + 1, hRow - 3, hx1 - 1, hRow - 1, TileType.BG_WALL)
+        fun addTerracottaLedge(
+            sectionIndex: Int,
+            x0: Int,
+            x1: Int,
+            row: Int,
+            trimLeft: Boolean = false,
+            trimRight: Boolean = false
+        ) {
+            builder.fillRect(x0, row, x1, row, TileType.ONE_WAY_HELL)
+            if (trimLeft) {
+                builder.setTile(x0, row - 1, TileType.BOOTH_TRIM)
+            }
+            if (trimRight) {
+                builder.setTile(x1, row - 1, TileType.BOOTH_TRIM)
+            }
             hellBattlePlatforms.add(
                 HellArenaPlatform(
-                    sectionIndex = 2,
-                    leftX = hx0 * TILE_SIZE.toFloat(),
-                    rightX = (hx1 + 1) * TILE_SIZE.toFloat(),
-                    surfaceY = hRow * TILE_SIZE.toFloat()
-                )
-            )
-        }
-        for (tx in listOf(42, 50, 59)) {
-            torches.add(
-                TorchAnchor(
-                    x = tx * TILE_SIZE + 16f,
-                    y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
-                    isBrazier = false,
-                    zone = WorldZone.HELL
+                    sectionIndex = sectionIndex,
+                    leftX = x0 * TILE_SIZE.toFloat(),
+                    rightX = (x1 + 1) * TILE_SIZE.toFloat(),
+                    surfaceY = row * TILE_SIZE.toFloat(),
+                    thicknessTiles = 1,
+                    isFloatingIsland = false
                 )
             )
         }
 
-        // ── SECTION 1: STARLIT MEADOW OUTSKIRTS (2 platform pemandangan Stringstar, tx 64..85, tanpa BG_WALL) ──
-        val sec1Left = Triple(66, 71, LOWER_BOOTH_ROW)
-        val sec1Right = Triple(74, 79, UPPER_BOOTH_ROW)
-        for ((px0, px1, pRow) in listOf(sec1Left, sec1Right)) {
-            builder.fillRect(px0, pRow, px1, pRow, TileType.ONE_WAY_HELL)
-            builder.setTile(px0, pRow - 1, TileType.BOOTH_TRIM)
-            builder.setTile(px1, pRow - 1, TileType.BOOTH_TRIM)
-            hellBattlePlatforms.add(
-                HellArenaPlatform(
-                    sectionIndex = 1,
-                    leftX = px0 * TILE_SIZE.toFloat(),
-                    rightX = (px1 + 1) * TILE_SIZE.toFloat(),
-                    surfaceY = pRow * TILE_SIZE.toFloat()
-                )
-            )
-        }
+        // ── SECTION 4 · ASTRAL SANCTUM (tx 1..29) ──
+        fillSolidMossyTerrace(x0 = 1, x1 = 4, surfaceRow = GROUND_SURFACE_ROW - 1)
+        fillSolidMossyTerrace(x0 = 25, x1 = 28, surfaceRow = GROUND_SURFACE_ROW - 1)
+        addTerracottaLedge(sectionIndex = 4, x0 = 5, x1 = 9, row = 17, trimLeft = true, trimRight = true)
+        addTerracottaLedge(sectionIndex = 4, x0 = 20, x1 = 24, row = 17, trimLeft = true, trimRight = true)
+        addFloatingSkyIsland(sectionIndex = 4, x0 = 12, x1 = 17, topRow = 14)
 
-        // Obor di tepi kolam lava Neraka & lentera penyambut di gerbang masuk Surga.
-        torches.add(
-            TorchAnchor(
-                x = (lavaStartTileX - 1) * TILE_SIZE + 16f,
-                y = (GROUND_SURFACE_ROW - 1) * TILE_SIZE + 12f,
-                isBrazier = true,
-                zone = WorldZone.HELL
-            )
-        )
+        // ── SECTION 3 · TWILIGHT BRIDGE (tx 30..39, bebas mob!) ──
+        fillSolidMossyTerrace(x0 = 30, x1 = 30, surfaceRow = GROUND_SURFACE_ROW - 1)
+        fillSolidMossyTerrace(x0 = 39, x1 = 39, surfaceRow = GROUND_SURFACE_ROW - 1)
+        builder.fillRect(32, GROUND_SURFACE_ROW, 37, GROUND_SURFACE_ROW, TileType.LAVA)
+        builder.fillRect(31, LOWER_BOOTH_ROW, 38, LOWER_BOOTH_ROW, TileType.ONE_WAY_HELL)
+        builder.fillBgRect(30, 14, 31, LOWER_BOOTH_ROW, TileType.BG_WALL)
+        builder.fillBgRect(38, 14, 39, LOWER_BOOTH_ROW, TileType.BG_WALL)
+
+        // ── SECTION 2 · FLOATING CANOPY (tx 40..67, Sky-Island Sanctuary) ──
+        fillSolidMossyTerrace(x0 = 50, x1 = 55, surfaceRow = GROUND_SURFACE_ROW - 1)
+        // 1. West Canopy Island + cantilever wings
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 41, x1 = 45, topRow = 15)
+        addTerracottaLedge(sectionIndex = 2, x0 = 39, x1 = 40, row = 17)
+        addTerracottaLedge(sectionIndex = 2, x0 = 46, x1 = 48, row = 17, trimRight = true)
+        // 2. High Starlight Spire Island + terracotta balcony
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 50, x1 = 55, topRow = 12)
+        addTerracottaLedge(sectionIndex = 2, x0 = 56, x1 = 58, row = 14, trimRight = true)
+        // 3. East Canopy Island + cantilever wing
+        addFloatingSkyIsland(sectionIndex = 2, x0 = 60, x1 = 64, topRow = 15)
+        addTerracottaLedge(sectionIndex = 2, x0 = 65, x1 = 67, row = 17, trimRight = true)
+
+        // ── SECTION 1 · STARLIT MEADOW (tx 68..95, berbatasan dengan Bumi) ──
+        fillSolidMossyTerrace(x0 = 74, x1 = 83, surfaceRow = GROUND_SURFACE_ROW - 1)
+        addFloatingSkyIsland(sectionIndex = 1, x0 = 75, x1 = 80, topRow = 14)
+        addTerracottaLedge(sectionIndex = 1, x0 = 81, x1 = 85, row = 16, trimRight = true)
+        addTerracottaLedge(sectionIndex = 1, x0 = 86, x1 = 89, row = 18, trimRight = true)
+
+        // Lentera penyambut di gerbang masuk Surga.
         torches.add(
             TorchAnchor(
                 x = (heavenStartTileX + 1) * TILE_SIZE + 16f,
@@ -522,6 +532,44 @@ object RealmLayout {
             )
         }
 
+        val tileMap = builder.build()
+
+        // Obor & anglo Stringstar ditempatkan sesudah TileMap terbentuk agar menempel persis di
+        // permukaan hellGroundSurfaceYAt(...) atau permukaan jembatan terakota (tanpa terpendam/melayang).
+        val hellGroundTorches = listOf(
+            4 to true,
+            15 to true,
+            25 to true,
+            43 to false,
+            54 to false,
+            62 to false,
+            77 to false,
+            (lavaStartTileX - 1) to true
+        )
+        for ((tx, isBrazier) in hellGroundTorches) {
+            val torchX = tx * TILE_SIZE + 16f
+            val surfaceY = hellGroundSurfaceYAt(tileMap, torchX)
+            torches.add(
+                TorchAnchor(
+                    x = torchX,
+                    y = surfaceY - 20f,
+                    isBrazier = isBrazier,
+                    zone = WorldZone.HELL
+                )
+            )
+        }
+        val bridgeSurfaceY = LOWER_BOOTH_ROW * TILE_SIZE.toFloat()
+        for (tx in listOf(32, 37)) {
+            torches.add(
+                TorchAnchor(
+                    x = tx * TILE_SIZE + 16f,
+                    y = bridgeSurfaceY - 20f,
+                    isBrazier = true,
+                    zone = WorldZone.HELL
+                )
+            )
+        }
+
         val spawnX = centerTileX * TILE_SIZE + 16f
         val spawnY = GROUND_SURFACE_ROW * TILE_SIZE.toFloat()
         val yggdrasilX = (centerTileX - 4) * TILE_SIZE + 16f
@@ -535,7 +583,7 @@ object RealmLayout {
         val fishingRackX = nestX - 88f
 
         return RealmWorld(
-            tileMap = builder.build(),
+            tileMap = tileMap,
             zoneBounds = zoneBounds,
             booths = booths,
             torches = torches,

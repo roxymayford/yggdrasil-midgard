@@ -1128,23 +1128,46 @@ object TileMapRenderer {
                 canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
             }
             TileType.OBSIDIAN_TOP, TileType.OBSIDIAN_BRICK -> {
-                paint.color = 0xFF081B1D.toInt()
-                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), (y + s).toFloat(), paint)
-                paint.color = 0xFF132E2A.toInt()
-                canvas.drawRect(x + 2f, y + 4f, x + s * 0.45f, y + s * 0.45f, paint)
-                canvas.drawRect(x + s * 0.55f, y + s * 0.55f, x + s - 2f, y + s - 3f, paint)
-
                 val exposedNorth = (autotileMask and TileMap.MASK_NORTH) == 0
-                if (exposedNorth || tileType == TileType.OBSIDIAN_TOP) {
-                    paint.color = 0xFF120D18.toInt()
-                    canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), y + 1f, paint)
-                    paint.color = 0xFF52B788.toInt()
-                    canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 4f, paint)
-                    paint.color = 0xFF2E7D5B.toInt()
-                    canvas.drawRect(x.toFloat(), y + 4f, (x + s).toFloat(), y + 7f, paint)
-                    paint.color = 0xFFFFA872.toInt()
-                    canvas.drawRect(x + 6f, y + 2f, x + 10f, y + 4f, paint)
-                    canvas.drawRect(x + 20f, y + 2f, x + 24f, y + 4f, paint)
+                val exposedSouth = (autotileMask and TileMap.MASK_SOUTH) == 0
+                val seed = (tx * 31 + ty * 17) and 7
+
+                // Lapisan dasar lumut zamrud gelap mulus (#051417); jika sisi bawah terbuka, sisakan ruang ujung bergerigi.
+                paint.color = 0xFF051417.toInt()
+                val bodyBottom = if (exposedSouth) (y + s - 6).toFloat() else (y + s).toFloat()
+                canvas.drawRect(x.toFloat(), y.toFloat(), (x + s).toFloat(), bodyBottom, paint)
+
+                // Tekstur organik halus di dalam blok agar tidak datar tanpa garis kotak grid.
+                paint.color = 0xFF0E2623.toInt()
+                canvas.drawRect(x + 4f + seed, y + 10f, x + 10f + seed, y + 14f, paint)
+                canvas.drawRect(x + 18f - seed * 0.5f, y + 18f, x + 24f - seed * 0.5f, y + 22f, paint)
+
+                if (exposedNorth) {
+                    // Puncak rumput lumut subur (#1A3D34 / #2B5B47) + aksen daun koral hangat (#E88868).
+                    paint.color = 0xFF1A3D34.toInt()
+                    canvas.drawRect(x.toFloat(), y + 2f, (x + s).toFloat(), y + 9f, paint)
+                    paint.color = 0xFF2B5B47.toInt()
+                    canvas.drawRect(x.toFloat(), y + 1f, (x + s).toFloat(), y + 5f, paint)
+                    // Jumbai lumut menggantung tidak rata ke bawah.
+                    paint.color = 0xFF1A3D34.toInt()
+                    canvas.drawRect(x + 2f + (seed % 3) * 2f, y + 9f, x + 9f + (seed % 3) * 2f, y + 12f, paint)
+                    canvas.drawRect(x + 18f, y + 9f, x + 27f, y + 11f, paint)
+                    // Aksen daun/kelopak koral hangat di atas crest lumut.
+                    paint.color = 0xFFE88868.toInt()
+                    canvas.drawRect(x + 5f + (seed % 4), y + 1f, x + 9f + (seed % 4), y + 3f, paint)
+                    canvas.drawRect(x + 21f - (seed % 3), y + 2f, x + 25f - (seed % 3), y + 4f, paint)
+                }
+
+                if (exposedSouth) {
+                    // Ujung bawah pulau melayang berlumut bergerigi organik (transparent air di sela-sela).
+                    paint.color = 0xFF051417.toInt()
+                    canvas.drawRect(x + 1f, y + s - 6f, x + 10f, y + s - 2f, paint)
+                    canvas.drawRect(x + 12f, y + s - 6f, x + 22f, y + s - 1f, paint)
+                    canvas.drawRect(x + 24f, y + s - 6f, x + s - 1f, y + s - 3f, paint)
+                    paint.color = 0xFF1A3D34.toInt()
+                    canvas.drawRect(x + 3f, y + s - 3f, x + 8f, y + s - 1f, paint)
+                    canvas.drawRect(x + 15f, y + s - 2f, x + 20f, (y + s).toFloat(), paint)
+                    canvas.drawRect(x + 26f, y + s - 4f, x + 30f, y + s - 2f, paint)
                 }
             }
             TileType.DIRT -> {

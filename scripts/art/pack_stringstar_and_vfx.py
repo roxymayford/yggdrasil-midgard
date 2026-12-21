@@ -13,6 +13,7 @@ Generates:
 
 from __future__ import annotations
 
+import argparse
 import json
 import pathlib
 from typing import Any
@@ -36,23 +37,40 @@ PREVIEW_PATH = REPO_ROOT / "art" / "tmp" / "stringstar_pack_preview.png"
 
 # Stringstar color palette (RGBA)
 C_ABYSS = (0, 27, 35, 255)         # #001B23
+C_INT_BASE = (5, 20, 23, 255)      # #051417 (rich dark-emerald-black interior)
+C_INT_MOSS = (14, 38, 37, 255)     # #0E2625 (subtle organic moss flecks)
+C_INT_ROOT = (66, 34, 40, 255)     # #422228 (occasional warm coral root specks)
 C_EARTH_DARK = (8, 27, 29, 255)    # #081B1D
 C_EARTH_MID = (19, 46, 42, 255)    # #132E2A
 C_MOSS_DARK = (27, 38, 30, 255)    # #1B261E
+C_CREST_DARK = (26, 61, 52, 255)   # #1A3D34 (dark-emerald grass & vine moss)
+C_CREST_SAGE = (43, 91, 71, 255)   # #2B5B47 (sage grass & sunlit leaf highlight)
 C_MOSS_MID = (42, 62, 51, 255)     # #2A3E33
 C_MOSS_HI = (59, 108, 101, 255)    # #3B6C65
 C_CORAL_DARK = (47, 38, 38, 255)   # #2F2626
 C_CORAL_SHD = (99, 40, 42, 255)    # #63282A
 C_CORAL_MID = (114, 60, 60, 255)   # #723C3C
 C_CORAL_HI = (161, 65, 74, 255)    # #A1414A
+C_LEAF_DARK = (180, 79, 69, 255)   # #B44F45 (warm coral-terracotta leaf dark)
+C_LEAF_MID = (220, 122, 89, 255)   # #DC7A59 (warm coral-terracotta leaf mid)
+C_LEAF_HI = (240, 164, 116, 255)   # #F0A474 (warm coral-terracotta leaf highlight)
+C_PLANK_SHD = (122, 51, 47, 255)   # #7A332F (cantilever plank underside shadow)
+C_PLANK_MID = (166, 75, 65, 255)   # #A64B41 (cantilever plank body)
+C_PLANK_HI = (223, 126, 88, 255)   # #DF7E58 (cantilever plank top highlight)
+C_VINE_RAIL = (19, 43, 43, 255)    # #132B2B (dark vine under-rail & vine loops)
 C_AMBER_MID = (203, 112, 83, 255)  # #CB7053
 C_AMBER_HI = (218, 169, 130, 255)  # #DAA982
 C_AMBER_GLOW = (225, 185, 143, 255)  # #E1B98F
+C_ARCH_SHD = (16, 29, 48, 255)     # #101D30 (twilight archway recessed mortar)
+C_ARCH_DARK = (23, 41, 66, 255)    # #172942 (twilight-indigo ruined archway base)
+C_ARCH_MID = (34, 58, 90, 255)     # #223A5A (twilight-indigo weathered stone)
 C_WALL_DARK = (22, 37, 58, 255)    # #16253A
 C_WALL_MID = (30, 49, 72, 255)     # #1E3148
 C_VIOLET_DARK = (38, 33, 77, 255)  # #26214D
 C_VIOLET_MID = (52, 53, 95, 255)   # #34355F
 C_SLATE_HI = (64, 88, 111, 255)    # #40586F
+C_MIST_SOFT = (54, 82, 122, 86)    # Soft translucent twilight mist
+C_MIST_LIGHT = (78, 114, 162, 68)  # Upper mist wisp
 C_TRANS = (0, 0, 0, 0)
 
 
@@ -79,34 +97,49 @@ def build_backgrounds() -> dict[str, tuple[int, int]]:
     return results
 
 
-def _make_base_earth_16(ts: Image.Image) -> Image.Image:
-    """Create a seamless 16x16 dark teal-emerald mossy earth interior tile."""
-    # Sample authentic moss patch from tileset.png row 9 c1..c2
-    patch = ts.crop((16, 144, 32, 160)).copy()
-    out = Image.new("RGBA", (16, 16), C_EARTH_DARK)
-    px_src = patch.load()
+# Seamless 16x16 organic interior pattern ('.'=#051417, 'm'=#0E2625 moss fleck, 'r'=#422228 coral root speck)
+_INTERIOR_16_PATTERN = (
+    "..mm............",
+    ".mmm............",
+    "................",
+    "..........mm....",
+    ".........mmm....",
+    "..r.............",
+    "................",
+    "......mmm.......",
+    ".....mmmm.......",
+    "................",
+    "............r...",
+    "...........rr...",
+    "...mm...........",
+    "..mmm...........",
+    "................",
+    "................",
+)
+
+
+def _make_base_earth_16(_ts: Image.Image) -> Image.Image:
+    """Create a seamless 16x16 rich dark-emerald-black (#051417) interior with organic moss & coral root flecks."""
+    out = Image.new("RGBA", (16, 16), C_INT_BASE)
     px = out.load()
-    for y in range(16):
-        for x in range(16):
-            c = px_src[x, y]
-            if c[:3] == (0, 27, 35):
-                # Subtle organic variation between #081B1D and #001B23
-                px[x, y] = C_EARTH_DARK if ((x * 7 + y * 13) % 5 != 0) else C_ABYSS
-            elif c[:3] == (27, 38, 30):
-                px[x, y] = C_EARTH_MID if ((x + y) % 3 == 0) else C_MOSS_DARK
+    for y, row in enumerate(_INTERIOR_16_PATTERN):
+        for x, ch in enumerate(row):
+            if ch == "m":
+                px[x, y] = C_INT_MOSS
+            elif ch == "r":
+                px[x, y] = C_INT_ROOT
             else:
-                px[x, y] = c
-    # Ensure seamless tileability across x=0/15 and y=0/15
-    for i in range(16):
-        if i % 4 == 0:
-            px[0, i] = C_EARTH_DARK
-            px[15, i] = C_EARTH_DARK
-            px[i, 0] = C_EARTH_DARK
-            px[i, 15] = C_EARTH_DARK
+                px[x, y] = C_INT_BASE
     return out
 
 
-def _make_obsidian_autotile(base16: Image.Image, ts: Image.Image, mask: int) -> Image.Image:
+def _make_obsidian_autotile(
+    base16: Image.Image,
+    _ts: Image.Image,
+    mask: int,
+    *,
+    opaque_only: bool = False,
+) -> Image.Image:
     """Build 32x32 Stringstar ground/autotile cell for 4-bit cardinal mask (N=1,E=2,S=4,W=8)."""
     has_n = (mask & 1) != 0
     has_e = (mask & 2) != 0
@@ -116,269 +149,429 @@ def _make_obsidian_autotile(base16: Image.Image, ts: Image.Image, mask: int) -> 
     tile = base16.copy()
     px = tile.load()
 
-    # Exposed North edge: lush moss-grass top & warm coral leaf accents (from tileset ground crest)
+    # Determine organic silhouette bounds in 16x16 (1x) space
     if not has_n:
-        crest = ts.crop((96, 142, 112, 147))
-        coral_crest = ts.crop((224, 142, 240, 147))
-        cpx = crest.load()
-        crpx = coral_crest.load()
-        for y in range(5):
-            for x in range(16):
-                mc = cpx[x, y]
-                cc = crpx[x, y]
-                if y == 0:
-                    # Solid mossy surface top edge (alpha: false requires opaque pixels)
-                    if cc[:3] in ((114, 60, 60), (161, 65, 74), (99, 40, 42)):
-                        px[x, y] = C_CORAL_MID if (x % 3 == 0) else C_MOSS_MID
-                    elif mc[3] > 0 and mc[:3] != (0, 27, 35):
-                        px[x, y] = C_MOSS_HI if (x % 5 == 1) else C_MOSS_MID
-                    else:
-                        px[x, y] = C_MOSS_DARK
-                elif y == 1:
-                    if cc[:3] in ((161, 65, 74), (114, 60, 60)) and x in (2, 3, 10, 11):
-                        px[x, y] = C_CORAL_HI if x in (3, 11) else C_CORAL_MID
-                    elif mc[:3] == (42, 62, 51):
-                        px[x, y] = C_MOSS_MID
-                    else:
-                        px[x, y] = C_MOSS_DARK
-                elif y == 2:
-                    if x in (3, 11, 12):
-                        px[x, y] = C_CORAL_SHD
-                    elif (x + y) % 2 == 0 or mc[:3] == (27, 38, 30):
-                        px[x, y] = C_MOSS_DARK
-                    else:
-                        px[x, y] = C_EARTH_MID
-                elif y == 3:
-                    if x in (4, 5, 11):
-                        px[x, y] = C_MOSS_DARK
-                    elif x in (12,):
-                        px[x, y] = C_CORAL_DARK
-                elif y == 4 and x in (5, 13):
-                    px[x, y] = C_MOSS_DARK
+        if opaque_only:
+            top_y = [0] * 16
+        else:
+            top_y = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+            if not has_w:
+                top_y[0] = 1
+                top_y[1] = 0
+            if not has_e:
+                top_y[15] = 1
+                top_y[14] = 0
+    else:
+        top_y = [0] * 16
 
-    # Exposed West edge
-    if not has_w:
-        for y in range(16):
-            px[0, y] = C_ABYSS if y % 3 == 0 else C_MOSS_DARK
-            if y % 4 in (1, 2) and (has_n or y >= 2):
-                px[1, y] = C_MOSS_MID if y % 4 == 1 else C_MOSS_DARK
+    if not has_s and not opaque_only:
+        # Sculpted ragged mossy underside (matches horizontally across x=0/15 at y=12; asymmetric organic lobes)
+        moss_bot = [12, 12, 13, 13, 12, 11, 12, 13, 13, 12, 11, 12, 12, 13, 12, 12]
+        if not has_w:
+            moss_bot[0] = 10
+            moss_bot[1] = 11
+        if not has_e:
+            moss_bot[15] = 10
+            moss_bot[14] = 11
+        # Asymmetric tapered vine tufts & tiny coral root tips (not evenly spaced sticks)
+        vine_drops: dict[int, tuple[int, tuple[int, int, int, int]]] = {}
+        if has_w:
+            vine_drops[2] = (14, C_CREST_DARK)
+            vine_drops[3] = (15, C_LEAF_HI)
+        else:
+            vine_drops[3] = (14, C_CREST_DARK)
+            vine_drops[4] = (15, C_LEAF_HI)
+        vine_drops[8] = (15, C_CREST_SAGE)
+        if has_e:
+            vine_drops[13] = (15, C_LEAF_MID)
+        else:
+            vine_drops[12] = (14, C_LEAF_MID)
+        bot_y = [max(moss_bot[x], vine_drops[x][0] if x in vine_drops else moss_bot[x]) for x in range(16)]
+    else:
+        moss_bot = [15] * 16
+        vine_drops = {}
+        bot_y = [15] * 16
 
-    # Exposed East edge
-    if not has_e:
-        for y in range(16):
-            px[15, y] = C_ABYSS if y % 3 == 1 else C_MOSS_DARK
-            if y % 4 in (0, 2) and (has_n or y >= 2):
-                px[14, y] = C_MOSS_MID if y % 4 == 0 else C_MOSS_DARK
+    # Organic East/West vine cliff profiles (match seamlessly at y=0 and y=15 when stacked vertically)
+    if not has_w and not opaque_only:
+        left_x = [0, 0, 1, 0, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0, 0, 0]
+        if not has_n:
+            left_x[0] = 1
+        if not has_s:
+            left_x[11] = max(left_x[11], 1)
+            left_x[12] = max(left_x[12], 2)
+    else:
+        left_x = [0] * 16
 
-    # Exposed South edge
-    if not has_s:
+    if not has_e and not opaque_only:
+        right_x = [15, 15, 15, 14, 15, 15, 14, 15, 15, 14, 14, 15, 15, 15, 15, 15]
+        if not has_n:
+            right_x[0] = 14
+        if not has_s:
+            right_x[11] = min(right_x[11], 14)
+            right_x[12] = min(right_x[12], 13)
+    else:
+        right_x = [15] * 16
+
+    # 1. Carve true alpha outside the organic silhouette
+    for y in range(16):
         for x in range(16):
-            px[x, 15] = C_ABYSS if x % 3 == 2 else C_MOSS_DARK
-            if x % 4 in (1, 2):
-                px[x, 14] = C_MOSS_MID if x % 4 == 1 else C_MOSS_DARK
+            if y < top_y[x] or y > bot_y[x] or x < left_x[y] or x > right_x[y]:
+                px[x, y] = C_TRANS
 
-    # Subtle outer corner crispness when adjacent edges are exposed
-    if not has_n and not has_w:
-        px[0, 0] = C_MOSS_DARK
-        px[1, 1] = C_MOSS_MID
-    if not has_n and not has_e:
-        px[15, 0] = C_MOSS_DARK
-        px[14, 1] = C_MOSS_MID
-    if not has_s and not has_w:
-        px[0, 15] = C_ABYSS
-    if not has_s and not has_e:
-        px[15, 15] = C_ABYSS
+    # 2. Exposed North grass crest + scattered warm coral-terracotta fallen leaves
+    if not has_n:
+        # Leaf spots (x, offset_from_top_y, color) — adjusted away from rounded outer corners
+        leaf_coords: list[tuple[int, int, tuple[int, int, int, int]]] = [
+            (2 if has_w else 3, 0, C_LEAF_MID),
+            (3 if has_w else 4, 1, C_LEAF_DARK),
+            (7, 0, C_LEAF_HI),
+            (8, 0, C_LEAF_MID),
+            (8, 1, C_LEAF_DARK),
+            (13 if has_e else 12, 0, C_LEAF_MID),
+            (14 if has_e else 13, 1, C_LEAF_DARK),
+        ]
+        leaf_map = {(lx, top_y[lx] + lo): lc for lx, lo, lc in leaf_coords if lx in range(16)}
+
+        for x in range(16):
+            ty = top_y[x]
+            if x < left_x[ty] or x > right_x[ty]:
+                continue
+            # Crest thickness varies organically (2-3px)
+            crest_depth = 3 if (x % 4 in (1, 2)) else 2
+            for dy in range(crest_depth + 1):
+                y = ty + dy
+                if y > bot_y[x] or x < left_x[y] or x > right_x[y]:
+                    continue
+                if (x, y) in leaf_map:
+                    px[x, y] = leaf_map[(x, y)]
+                elif dy == 0:
+                    # Top-most grass tuft: sage highlight with dark-emerald variation
+                    px[x, y] = C_CREST_SAGE if (x % 3 != 1) else C_CREST_DARK
+                elif dy == 1:
+                    px[x, y] = C_CREST_DARK if (x % 2 == 0) else C_CREST_SAGE
+                elif dy == 2:
+                    px[x, y] = C_CREST_DARK if (x % 3 != 0) else C_INT_MOSS
+                else:
+                    px[x, y] = C_INT_MOSS
+
+    # 3. Exposed West mossy vine cliff wall (lit from top-left)
+    if not has_w and not opaque_only:
+        for y in range(16):
+            lx = left_x[y]
+            if y < top_y[lx] or y > moss_bot[lx]:
+                continue
+            px[lx, y] = C_CREST_SAGE if (y % 4 in (1, 2)) else C_CREST_DARK
+            if lx + 1 <= right_x[y]:
+                if y in (4, 10):
+                    px[lx + 1, y] = C_LEAF_DARK
+                elif y % 3 != 0:
+                    px[lx + 1, y] = C_CREST_DARK
+                else:
+                    px[lx + 1, y] = C_INT_MOSS
+            if lx + 2 <= right_x[y] and y % 4 in (1, 3):
+                px[lx + 2, y] = C_INT_MOSS
+
+    # 4. Exposed East mossy vine cliff wall (cooler shaded side)
+    if not has_e and not opaque_only:
+        for y in range(16):
+            rx = right_x[y]
+            if y < top_y[rx] or y > moss_bot[rx]:
+                continue
+            px[rx, y] = C_CREST_DARK if (y % 3 != 0) else C_INT_MOSS
+            if rx - 1 >= left_x[y]:
+                if y == 6:
+                    px[rx - 1, y] = C_LEAF_DARK
+                elif y % 4 == 1:
+                    px[rx - 1, y] = C_CREST_DARK
+                else:
+                    px[rx - 1, y] = C_INT_MOSS
+            if rx - 2 >= left_x[y] and y % 5 == 2:
+                px[rx - 2, y] = C_INT_MOSS
+
+    # 5. Exposed South ragged mossy underside & dangling vine/root tips
+    if not has_s and not opaque_only:
+        for x in range(16):
+            mb = moss_bot[x]
+            if mb < top_y[x] or x < left_x[mb] or x > right_x[mb]:
+                continue
+            # Rounded mossy lobes along the bottom overhang
+            if mb - 2 >= top_y[x] and x >= left_x[mb - 2] and x <= right_x[mb - 2]:
+                if px[x, mb - 2] == C_INT_BASE and (x % 3 != 1):
+                    px[x, mb - 2] = C_INT_MOSS
+            if mb - 1 >= top_y[x] and x >= left_x[mb - 1] and x <= right_x[mb - 1]:
+                px[x, mb - 1] = C_CREST_DARK if (x % 3 != 2) else C_INT_MOSS
+            px[x, mb] = C_CREST_SAGE if (x in (1, 5, 6, 11)) else C_CREST_DARK
+
+            if x in vine_drops:
+                tip_y, tip_col = vine_drops[x]
+                for vy in range(mb + 1, tip_y + 1):
+                    if vy == tip_y:
+                        px[x, vy] = tip_col
+                    elif vy == tip_y - 1 and tip_col in (C_LEAF_HI, C_LEAF_DARK):
+                        px[x, vy] = C_INT_ROOT
+                    else:
+                        px[x, vy] = C_CREST_DARK
+
+    # 6. Rounded leafy corner highlights where N/S and E/W meet
+    if not has_n and not has_w and not opaque_only:
+        px[1, 1] = C_CREST_SAGE
+        px[2, 1] = C_CREST_SAGE
+        px[1, 2] = C_CREST_DARK
+    if not has_n and not has_e and not opaque_only:
+        px[14, 1] = C_CREST_SAGE
+        px[13, 1] = C_CREST_DARK
+        px[14, 2] = C_CREST_DARK
+    if not has_s and not has_w and not opaque_only:
+        px[1, 11] = C_CREST_DARK
+        px[2, 12] = C_CREST_SAGE
+    if not has_s and not has_e and not opaque_only:
+        px[14, 11] = C_CREST_DARK
+        px[13, 11] = C_CREST_DARK
 
     return tile.resize((32, 32), Image.Resampling.NEAREST)
 
 
 def _make_obsidian_brick(base16: Image.Image) -> Image.Image:
-    """Create 32x32 Stringstar mossy stone/earth subterranean block (index 2)."""
-    tile = base16.copy()
-    px = tile.load()
-    # Clean 16x16 staggered mossy stone strata in Stringstar palette
-    for y in range(16):
-        for x in range(16):
-            if y in (0, 8):
-                px[x, y] = C_ABYSS
-            elif (y < 8 and x in (0, 15)) or (y >= 8 and x in (7, 8)):
-                px[x, y] = C_ABYSS
-            elif y in (1, 9):
-                px[x, y] = C_MOSS_MID if ((x + y) % 3 == 0) else C_EARTH_MID
-            elif (x * 5 + y * 3) % 11 == 0:
-                px[x, y] = C_CORAL_SHD
-            elif (x * 3 + y * 7) % 9 == 0:
-                px[x, y] = C_MOSS_DARK
-            else:
-                px[x, y] = C_EARTH_DARK
-    return tile.resize((32, 32), Image.Resampling.NEAREST)
+    """Create 32x32 seamless Stringstar dark-emerald-black subsurface tile (index 2, NO brick gridlines)."""
+    return base16.resize((32, 32), Image.Resampling.NEAREST)
 
 
-def _make_oneway_hell(ts: Image.Image) -> Image.Image:
-    """Create 32x32 Stringstar terracotta-amber ledge with dark vine brackets (index 67)."""
-    # Extract terracotta ledge + full vine bracket from tileset.png (x=96..112, y=64..80)
-    # In x=96..112, the curving vine bracket occupies x=101..111 (local x=5..15, y=6..14).
-    left_bracket = ts.crop((96, 64, 112, 80))
-    mid_ledge = ts.crop((112, 64, 128, 80))
+def _make_oneway_hell(_ts: Image.Image) -> Image.Image:
+    """Create 32x32 Stringstar terracotta-amber cantilever plank with delicate vine loops (index 67)."""
     tile = Image.new("RGBA", (16, 16), C_TRANS)
-    mpx = mid_ledge.load()
-    lpx = left_bracket.load()
     px = tile.load()
 
-    # Flush terracotta-amber horizontal ledge at y=0..5
-    for y in range(6):
-        for x in range(16):
-            px[x, y] = mpx[x, y]
-    # Preserve authentic terracotta/moss rim + full hanging vine brackets (symmetrical pair)
-    for y in range(16):
-        for x in range(16):
-            if y < 6:
-                c_top = lpx[x, y]
-                if c_top[3] > 0 and x in range(4, 12):
-                    px[x, y] = c_top
-            else:
-                # Mirror local x=8..15 (tileset x=104..111) onto left half (x=0..7) and right half (x=8..15)
-                if x >= 8:
-                    c_br = lpx[x, y]
-                    if c_br[3] > 0:
-                        px[x, y] = c_br
-                else:
-                    c_br = lpx[15 - x, y]
-                    if c_br[3] > 0:
-                        px[x, y] = c_br
+    # y=0: Flush top terracotta-amber highlight (#DF7E58) with subtle specular & moss touches
+    for x in range(16):
+        if x in (6, 7):
+            px[x, 0] = C_CREST_SAGE
+        elif x in (2, 11):
+            px[x, 0] = C_LEAF_HI
+        else:
+            px[x, 0] = C_PLANK_HI
+
+    # y=1..2: Terracotta plank body (#A64B41) with subtle beveled grain & mossy seam
+    for x in range(16):
+        if x in (5, 13):
+            px[x, 1] = C_PLANK_SHD
+            px[x, 2] = C_PLANK_SHD
+        elif x == 6:
+            px[x, 1] = C_CREST_DARK
+            px[x, 2] = C_PLANK_MID
+        elif x in (1, 9):
+            px[x, 1] = C_PLANK_HI
+            px[x, 2] = C_PLANK_MID
+        else:
+            px[x, 1] = C_PLANK_MID
+            px[x, 2] = C_PLANK_MID if (x % 3 != 0) else C_PLANK_SHD
+
+    # y=3: Plank underside shadow (#7A332F) + dark vine under-rail prep
+    for x in range(16):
+        px[x, 3] = C_VINE_RAIL if x in (3, 12) else C_PLANK_SHD
+
+    # y=4: Dark vine under-rail (#132B2B) with emerald moss nodes
+    for x in range(16):
+        if x in (3, 4, 11, 12):
+            px[x, 4] = C_CREST_DARK
+        else:
+            px[x, 4] = C_VINE_RAIL
+
+    # y=5..11: Delicate hanging vine loops under the cantilever plank (true alpha around loops)
+    vine_pixels = [
+        # Left delicate vine loop (x=2..5, y=5..10)
+        (2, 5, C_VINE_RAIL), (5, 5, C_CREST_DARK),
+        (2, 6, C_CREST_DARK), (4, 6, C_VINE_RAIL), (5, 6, C_CREST_SAGE),
+        (2, 7, C_VINE_RAIL), (3, 7, C_CREST_DARK), (4, 7, C_VINE_RAIL),
+        (3, 8, C_CREST_SAGE), (3, 9, C_CREST_DARK), (3, 10, C_VINE_RAIL),
+        # Center tiny leaf drop
+        (8, 5, C_CREST_DARK), (8, 6, C_VINE_RAIL),
+        # Right delicate vine loop (x=10..13, y=5..10)
+        (10, 5, C_CREST_DARK), (13, 5, C_VINE_RAIL),
+        (10, 6, C_CREST_SAGE), (11, 6, C_VINE_RAIL), (13, 6, C_CREST_DARK),
+        (11, 7, C_VINE_RAIL), (12, 7, C_CREST_DARK), (13, 7, C_VINE_RAIL),
+        (12, 8, C_CREST_SAGE), (12, 9, C_CREST_DARK), (12, 10, C_VINE_RAIL),
+    ]
+    for vx, vy, vc in vine_pixels:
+        px[vx, vy] = vc
+
     return tile.resize((32, 32), Image.Resampling.NEAREST)
 
 
 def _make_bg_wall() -> Image.Image:
-    """Create 32x32 Stringstar dark twilight mossy ruin/foliage pillar backdrop (index 9)."""
-    tile = Image.new("RGBA", (16, 16), C_WALL_DARK)
+    """Create 32x32 low-contrast twilight-indigo ruined archway stone with subtle mossy ivy (index 9)."""
+    tile = Image.new("RGBA", (16, 16), C_ARCH_DARK)
     px = tile.load()
+    # Soft ruined stone courses + arched rib shadow (low contrast #101D30 / #172942 / #223A5A)
     for y in range(16):
         for x in range(16):
-            # Subtle fluted twilight ruin pillars + mortar lines
-            if y in (0, 8):
-                px[x, y] = C_ABYSS
-            elif x in (0, 8):
-                px[x, y] = C_WALL_DARK
-            elif x in (2, 3, 10, 11):
-                px[x, y] = C_WALL_MID if (y % 4 != 0) else C_VIOLET_DARK
-            elif x in (5, 13):
-                px[x, y] = C_VIOLET_DARK
+            if y in (0, 8) and x % 4 != 2:
+                px[x, y] = C_ARCH_SHD
+            elif (y < 8 and x in (0, 15) and y != 4) or (y >= 8 and x in (7, 8) and y != 12):
+                px[x, y] = C_ARCH_SHD
+            elif y in (1, 9) and x not in (0, 7, 8, 15):
+                # Subtle top-left bevel on weathered stone blocks
+                px[x, y] = C_ARCH_MID
+            elif (x in (2, 3, 10, 11) and y in (2, 3, 4, 10, 11, 12)):
+                px[x, y] = C_ARCH_MID if (x + y) % 2 == 0 else C_ARCH_DARK
             else:
-                px[x, y] = C_WALL_DARK
-    # Hanging moss & twilight foliage accents
-    moss_pts = [
-        (1, 1, C_MOSS_DARK), (2, 1, C_MOSS_MID), (3, 1, C_MOSS_DARK),
-        (2, 2, C_MOSS_MID), (2, 3, C_MOSS_DARK),
-        (9, 1, C_MOSS_DARK), (10, 1, C_MOSS_MID), (10, 2, C_MOSS_DARK),
-        (6, 9, C_MOSS_DARK), (7, 9, C_MOSS_MID), (7, 10, C_MOSS_DARK),
-        (14, 9, C_MOSS_DARK), (15, 9, C_MOSS_MID), (15, 10, C_MOSS_DARK),
-        (4, 12, C_VIOLET_MID), (12, 5, C_VIOLET_MID),
+                px[x, y] = C_ARCH_DARK
+
+    # Subtle mossy ivy tendrils draping gently down the stone joints
+    ivy_pts = [
+        (1, 1, C_INT_MOSS), (2, 1, C_CREST_DARK), (3, 1, C_INT_MOSS),
+        (2, 2, C_CREST_DARK), (2, 3, C_INT_MOSS), (3, 3, C_CREST_DARK), (3, 4, C_INT_MOSS),
+        (12, 1, C_INT_MOSS), (13, 1, C_CREST_DARK), (13, 2, C_INT_MOSS),
+        (13, 3, C_CREST_DARK), (14, 2, C_INT_MOSS),
+        (6, 9, C_INT_MOSS), (7, 9, C_CREST_DARK), (7, 10, C_INT_MOSS),
+        (8, 10, C_CREST_DARK), (8, 11, C_INT_MOSS),
+        (14, 9, C_INT_MOSS), (15, 9, C_CREST_DARK), (15, 10, C_INT_MOSS),
     ]
-    for mx, my, mc in moss_pts:
+    for mx, my, mc in ivy_pts:
         px[mx, my] = mc
     return tile.resize((32, 32), Image.Resampling.NEAREST)
 
 
-def _make_booth_trim(ts: Image.Image) -> Image.Image:
-    """Create 32x32 mossy purple rocks & glowing coral wildflower tuft, bottom-aligned at y=32 (index 11)."""
+def _make_booth_trim(_ts: Image.Image) -> Image.Image:
+    """Create 32x32 crisp purple-indigo mossy stone & glowing coral meadow flowers, bottom-aligned at y=32 (index 11)."""
     tile = Image.new("RGBA", (16, 16), C_TRANS)
-    # Small mossy purple rock (64..80, 86..96 -> 16x10)
-    small_rock = ts.crop((64, 86, 80, 96))
-    tile.alpha_composite(small_rock, (0, 6))
-    # Wildflower tuft (144..160, 120..128 -> 16x8) shifted right for balanced silhouette
-    flower = ts.crop((144, 120, 160, 128))
-    tile.alpha_composite(flower, (2, 8))
-    # Add glowing coral-amber highlights to the wildflower blooms
     px = tile.load()
-    for fx, fy, fc in [
-        (11, 7, C_CORAL_HI),
-        (12, 7, C_AMBER_HI),
-        (13, 9, C_AMBER_MID),
-        (14, 10, C_CORAL_HI),
-    ]:
+
+    # Left/center sculpted purple-indigo mossy stone (x=1..9, y=8..15)
+    stone_rows = [
+        (8,  [(4, C_SLATE_HI), (5, C_SLATE_HI), (6, C_VIOLET_MID)]),
+        (9,  [(3, C_SLATE_HI), (4, C_VIOLET_MID), (5, C_VIOLET_MID), (6, C_VIOLET_DARK), (7, C_CREST_DARK)]),
+        (10, [(2, C_CREST_SAGE), (3, C_VIOLET_MID), (4, C_VIOLET_MID), (5, C_VIOLET_DARK), (6, C_VIOLET_DARK), (7, C_CREST_SAGE), (8, C_CREST_DARK)]),
+        (11, [(2, C_CREST_DARK), (3, C_VIOLET_MID), (4, C_VIOLET_DARK), (5, C_VIOLET_DARK), (6, C_INT_MOSS), (7, C_VIOLET_MID), (8, C_VIOLET_DARK)]),
+        (12, [(1, C_CREST_SAGE), (2, C_CREST_DARK), (3, C_VIOLET_DARK), (4, C_VIOLET_DARK), (5, C_CREST_DARK), (6, C_VIOLET_DARK), (7, C_VIOLET_DARK), (8, C_CREST_DARK), (9, C_INT_MOSS)]),
+        (13, [(1, C_CREST_DARK), (2, C_INT_MOSS), (3, C_CREST_DARK), (4, C_VIOLET_DARK), (5, C_CREST_SAGE), (6, C_CREST_DARK), (7, C_VIOLET_DARK), (8, C_INT_MOSS), (9, C_CREST_DARK)]),
+        (14, [(1, C_INT_MOSS), (2, C_CREST_DARK), (3, C_CREST_SAGE), (4, C_CREST_DARK), (5, C_INT_MOSS), (6, C_CREST_DARK), (7, C_CREST_DARK), (8, C_INT_MOSS), (9, C_INT_BASE)]),
+        (15, [(1, C_INT_BASE), (2, C_INT_MOSS), (3, C_CREST_DARK), (4, C_INT_MOSS), (5, C_INT_BASE), (6, C_CREST_DARK), (7, C_INT_MOSS), (8, C_INT_BASE), (9, C_INT_BASE)]),
+    ]
+    for sy, cols in stone_rows:
+        for sx, sc in cols:
+            px[sx, sy] = sc
+
+    # Right glowing coral meadow flowers rising from mossy tuft (x=10..14, y=6..15)
+    flower_pts = [
+        # Tall main bloom
+        (12, 6, C_LEAF_HI), (13, 6, C_LEAF_MID),
+        (11, 7, C_LEAF_MID), (12, 7, C_LEAF_HI), (13, 7, C_LEAF_DARK),
+        (12, 8, C_LEAF_DARK),
+        (12, 9, C_CREST_SAGE),
+        (12, 10, C_CREST_DARK), (11, 10, C_CREST_SAGE),
+        # Smaller side coral bud
+        (14, 9, C_LEAF_HI), (14, 10, C_LEAF_DARK),
+        (13, 11, C_CREST_SAGE), (14, 11, C_CREST_DARK),
+        # Lower stems & mossy base flush at y=15
+        (12, 11, C_CREST_DARK),
+        (11, 12, C_CREST_SAGE), (12, 12, C_CREST_DARK), (13, 12, C_CREST_DARK),
+        (10, 13, C_CREST_DARK), (11, 13, C_CREST_DARK), (12, 13, C_INT_MOSS), (13, 13, C_CREST_SAGE),
+        (10, 14, C_INT_MOSS), (11, 14, C_CREST_DARK), (12, 14, C_CREST_DARK), (13, 14, C_INT_MOSS), (14, 14, C_CREST_DARK),
+        (10, 15, C_INT_BASE), (11, 15, C_INT_MOSS), (12, 15, C_INT_BASE), (13, 15, C_INT_MOSS), (14, 15, C_INT_BASE),
+    ]
+    for fx, fy, fc in flower_pts:
         px[fx, fy] = fc
+
     return tile.resize((32, 32), Image.Resampling.NEAREST)
 
 
 def _make_hazard_pit_frames() -> tuple[list[Image.Image], Image.Image]:
-    """Build 4 animated coral-amber Stringstar reeds/brambles hazard tiles (3..6) & lava_deep (7)."""
-    # Inspired directly by stringstar fields/example.png bottom-center pit
+    """Build 4 animated swaying glowing coral-red meadow reeds + twilight mist (3..6) & lava_deep (7)."""
     frames: list[Image.Image] = []
-    # Stalk positions in 16x16 grid: (x, top_y, has_coral_tip, phase_offset)
+    # (base_x, top_y, is_coral, phase_offset)
     stalks = [
-        (1, 5, False, 0),
-        (3, 3, True, 1),
-        (5, 6, False, 2),
-        (7, 4, True, 3),
+        (1, 6, False, 0),
+        (3, 4, True, 1),
+        (5, 7, False, 2),
+        (7, 3, True, 3),
         (9, 6, False, 0),
-        (11, 3, True, 1),
-        (13, 5, False, 2),
-        (15, 4, True, 3),
+        (11, 4, True, 1),
+        (13, 6, False, 2),
+        (15, 5, True, 3),
     ]
     for f_idx in range(4):
         t = Image.new("RGBA", (16, 16), C_TRANS)
         px = t.load()
-        # Dark mossy pit floor bed (y=11..15)
-        for y in range(11, 16):
-            for x in range(16):
-                if y == 11:
-                    px[x, y] = C_MOSS_DARK if x % 2 == 0 else C_CORAL_DARK
-                elif y == 12:
-                    px[x, y] = C_CORAL_SHD if x % 3 == 1 else C_MOSS_MID
-                elif y == 13:
-                    px[x, y] = C_CORAL_MID if (x + f_idx) % 4 == 0 else C_EARTH_MID
-                else:
-                    px[x, y] = C_ABYSS if (x + y) % 3 != 0 else C_EARTH_DARK
 
-        # Reeds & glowing coral-amber brambles swaying gently across 4 frames
+        # Organic drifting twilight mist wisps (no rectangular horizontal band; wraps seamlessly)
+        mist_shift = f_idx * 2
+        wisp_rows = [
+            (6, (1, 2, 9, 10), C_MIST_LIGHT),
+            (7, (0, 1, 2, 3, 8, 9, 10, 11), C_MIST_LIGHT),
+            (8, (2, 3, 4, 5, 11, 12, 13, 14), C_MIST_SOFT),
+            (9, (0, 1, 4, 5, 6, 7, 13, 14, 15), C_MIST_SOFT),
+            (10, (1, 2, 3, 6, 7, 8, 9, 12, 13, 14), C_MIST_SOFT),
+            (11, (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), C_MIST_SOFT),
+        ]
+        for my, cols, mcol in wisp_rows:
+            for ox in cols:
+                px[(ox + mist_shift) % 16, my] = mcol
+
+        # Rising glowing twilight pollen specks (above/between reeds)
+        mote_a_x = (4 + f_idx) % 16
+        mote_b_x = (12 - f_idx) % 16
+        px[mote_a_x, 2 + (f_idx % 2)] = (240, 164, 116, 190)
+        px[mote_b_x, 3 - (f_idx % 2)] = (255, 229, 143, 180)
+
+        # Dark mossy pit bed (y=12..15) connecting seamlessly to adjacent obsidian & lava_deep
+        for y in range(12, 16):
+            for x in range(16):
+                if y == 12:
+                    px[x, y] = C_CREST_DARK if x % 2 == 0 else C_INT_MOSS
+                elif y == 13:
+                    px[x, y] = C_INT_ROOT if x % 3 == 1 else C_INT_MOSS
+                elif y == 14:
+                    px[x, y] = C_INT_ROOT if (x + f_idx) % 5 == 0 else C_INT_BASE
+                else:
+                    px[x, y] = C_INT_BASE if (x + y) % 4 != 0 else C_INT_MOSS
+
+        # Swaying glowing coral-red & emerald meadow reeds (100% opaque pixels)
         for sx, top_y, is_coral, ph in stalks:
-            sway = (1 if ((f_idx + ph) % 4 in (1, 2)) else 0)
+            sway = 1 if ((f_idx + ph) % 4 in (1, 2)) else 0
             tip_x = max(0, min(15, sx + sway))
             for y in range(top_y, 13):
                 cx = tip_x if y < top_y + 3 else sx
                 if is_coral:
                     if y == top_y:
-                        # Animated sparkle pulse on coral-amber tips
-                        px[cx, y] = C_AMBER_GLOW if ((f_idx + ph) % 2 == 0) else C_AMBER_MID
+                        px[cx, y] = C_LEAF_HI if ((f_idx + ph) % 2 == 0) else C_LEAF_MID
                     elif y == top_y + 1:
-                        px[cx, y] = C_CORAL_HI
+                        px[cx, y] = C_LEAF_MID
+                        if cx + 1 < 16:
+                            px[cx + 1, y] = C_LEAF_DARK
                     elif y <= top_y + 3:
-                        px[cx, y] = C_CORAL_MID
+                        px[cx, y] = C_LEAF_DARK
                         if cx + 1 < 16 and y == top_y + 2:
                             px[cx + 1, y] = C_CORAL_SHD
                     else:
-                        px[cx, y] = C_CORAL_SHD if y % 2 == 0 else C_CORAL_DARK
+                        px[cx, y] = C_CORAL_SHD if y % 2 == 0 else C_INT_ROOT
                 else:
                     if y == top_y:
-                        px[cx, y] = C_MOSS_HI if ((f_idx + ph) % 4 == 0) else C_MOSS_MID
+                        px[cx, y] = C_CREST_SAGE if ((f_idx + ph) % 4 == 0) else C_CREST_DARK
                     elif y <= top_y + 3:
-                        px[cx, y] = C_MOSS_MID
+                        px[cx, y] = C_CREST_SAGE if y == top_y + 1 else C_CREST_DARK
                     else:
-                        px[cx, y] = C_MOSS_DARK
-                # Thorny base clusters
-                if y == 10 and sx > 0:
-                    px[sx - 1, y] = C_CORAL_SHD if is_coral else C_MOSS_DARK
+                        px[cx, y] = C_CREST_DARK if y % 2 == 0 else C_INT_MOSS
+                if y == 11 and sx > 0:
+                    px[sx - 1, y] = C_INT_ROOT if is_coral else C_CREST_DARK
 
         frames.append(t.resize((32, 32), Image.Resampling.NEAREST))
 
-    # lava_deep (index 7): opaque dark abyssal pit floor with organic coral-amber root embers
-    deep = Image.new("RGBA", (16, 16), C_ABYSS)
+    # lava_deep (index 7): opaque dark abyssal bed with organic moss & glowing coral root embers
+    deep = Image.new("RGBA", (16, 16), C_INT_BASE)
     dpx = deep.load()
     for y in range(16):
         for x in range(16):
             if (x, y) in ((2, 3), (3, 4), (4, 4), (10, 2), (11, 3), (6, 10), (7, 11), (13, 12), (14, 13)):
-                dpx[x, y] = C_CORAL_SHD
+                dpx[x, y] = C_INT_ROOT
             elif (x, y) in ((3, 3), (11, 2), (7, 10), (14, 12)):
-                dpx[x, y] = C_CORAL_HI
+                dpx[x, y] = C_LEAF_DARK
             elif (x, y) in ((3, 2), (14, 11)):
-                dpx[x, y] = C_AMBER_MID
+                dpx[x, y] = C_LEAF_MID
             elif (x * 3 + y * 7) % 9 == 0:
-                dpx[x, y] = C_MOSS_DARK
-            elif (x * 5 + y * 2) % 11 == 0:
-                dpx[x, y] = C_EARTH_DARK
+                dpx[x, y] = C_INT_MOSS
             else:
-                dpx[x, y] = C_ABYSS
+                dpx[x, y] = C_INT_BASE
     return frames, deep.resize((32, 32), Image.Resampling.NEAREST)
 
 
@@ -393,8 +586,8 @@ def update_hell_tiles() -> dict[str, Any]:
     lava_frames, lava_deep = _make_hazard_pit_frames()
 
     replacements: dict[int, Image.Image] = {
-        1: _make_obsidian_autotile(base16, ts, mask=14),  # obsidian_top (N exposed, E/S/W connected)
-        2: _make_obsidian_brick(base16),                  # obsidian_brick
+        1: _make_obsidian_autotile(base16, ts, mask=14, opaque_only=True),   # obsidian_top (alpha: false)
+        2: _make_obsidian_brick(base16),                                      # obsidian_brick (alpha: false)
         3: lava_frames[0],
         4: lava_frames[1],
         5: lava_frames[2],
@@ -776,13 +969,222 @@ def build_preview_qa_sheet(
     return canvas.size
 
 
+CREATIVE_TILES_QA_PATH = REPO_ROOT / "art" / "tmp" / "stringstar_creative_tiles_qa.png"
+
+
+def build_creative_tiles_qa() -> tuple[int, int]:
+    """Render art/tmp/stringstar_creative_tiles_qa.png testing 2-tile floating island, cantilever, hill & reed pit."""
+    sheet = Image.open(OUT_TILES / "realm_tiles_sheet.png").convert("RGBA")
+    sky = Image.open(OUT_BG / "hell_sky.png").convert("RGBA")
+    far = Image.open(OUT_BG / "hell_far.png").convert("RGBA")
+    near = Image.open(OUT_BG / "hell_near.png").convert("RGBA")
+
+    W, H = 1200, 830
+    canvas = Image.new("RGBA", (W, H), (14, 18, 28, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    def tile_at(idx: int) -> Image.Image:
+        r, c = divmod(idx, 8)
+        return sheet.crop((c * 32, r * 32, (c + 1) * 32, (r + 1) * 32))
+
+    # ── 1. Composite World Test (640x320 scaled 1.5x -> 960x480? Use integer 1x or 2x: 640x288 at 1x + 512x256 zoomed!)
+    draw.text((16, 10), "1. COMPOSITE TEST: 2-TILE FLOATING SKY-ISLAND (AUTOTILES 12..27) + CANTILEVER (67) + STEPPED HILL + REED PIT (3..6)", fill=(240, 195, 130, 255))
+    comp_w, comp_h = 640, 320
+    scene = Image.new("RGBA", (comp_w, comp_h), C_TRANS)
+    scene.alpha_composite(sky.crop((0, 40, 640, 360)))
+    scene.alpha_composite(far.crop((0, 40, 640, 360)))
+    scene.alpha_composite(near.crop((0, 40, 640, 360)))
+
+    # Build a 20x10 tile map (640x320) using real cardinal 4-bit autotile logic
+    gw, gh = 20, 10
+    fg = [[None for _ in range(gw)] for _ in range(gh)]
+    bg = [[None for _ in range(gw)] for _ in range(gh)]
+
+    # Ground + stepped cliff hill (left x=0..6 step row 7..9, center reed pit x=7..10 row 8, right x=11..19 row 8..9)
+    for gx in range(0, 7):
+        fg[7][gx] = "OBS"
+        fg[8][gx] = "OBS"
+        fg[9][gx] = "OBS"
+    for gx in range(7, 11):
+        fg[8][gx] = f"LAVA_{gx - 7}"
+        fg[9][gx] = "OBS"
+    for gx in range(11, 20):
+        fg[8][gx] = "OBS"
+        fg[9][gx] = "OBS"
+
+    # Stepped hill on right x=15..19 row 7
+    for gx in range(15, 20):
+        fg[7][gx] = "OBS"
+
+    # 2-tile-thick Floating Mossy Sky-Island at x=6..11, y=2..3
+    for gy in (2, 3):
+        for gx in range(6, 12):
+            fg[gy][gx] = "OBS"
+
+    # Terracotta cantilever wings (67) flanking the floating island + stepped ledge
+    for gx in (4, 5, 12, 13):
+        fg[2][gx] = "ONEWAY"
+    for gx in (12, 13):
+        fg[6][gx] = "ONEWAY"
+
+    # Twilight archway bg_wall (9) framing left hill & pit
+    for gy in (4, 5, 6):
+        bg[gy][5] = 9
+        bg[gy][11] = 9
+    bg[4][6] = 9
+    bg[4][10] = 9
+
+    # Booth trim flowers/rocks (11)
+    fg[6][4] = 11
+    fg[1][12] = 11
+    fg[7][12] = 11
+
+    # Render bg first, then fg with exact N=1,E=2,S=4,W=8 autotile mask
+    for gy in range(gh):
+        for gx in range(gw):
+            if bg[gy][gx] is not None:
+                scene.alpha_composite(tile_at(bg[gy][gx]), (gx * 32, gy * 32))
+
+    for gy in range(gh):
+        for gx in range(gw):
+            cell = fg[gy][gx]
+            if cell is None:
+                continue
+            if cell == "OBS":
+                m = 0
+                if gy > 0 and fg[gy - 1][gx] == "OBS":
+                    m |= 1
+                if gx + 1 < gw and fg[gy][gx + 1] == "OBS":
+                    m |= 2
+                if gy + 1 < gh and fg[gy + 1][gx] == "OBS":
+                    m |= 4
+                if gx > 0 and fg[gy][gx - 1] == "OBS":
+                    m |= 8
+                idx = 12 + m
+            elif cell == "ONEWAY":
+                idx = 67
+            elif isinstance(cell, str) and cell.startswith("LAVA_"):
+                idx = 3 + (int(cell.split("_")[1]) % 4)
+            else:
+                idx = int(cell)
+            scene.alpha_composite(tile_at(idx), (gx * 32, gy * 32))
+
+    # Overlay Stringstar props (tree_small, moss_rock, moss_bush, hanging_stars) at 1x world scale
+    moss_rock = Image.open(OUT_PROPS / "moss_rock.png").convert("RGBA")
+    moss_bush = Image.open(OUT_PROPS / "moss_bush.png").convert("RGBA")
+    hanging = Image.open(OUT_PROPS / "hanging_stars.png").convert("RGBA")
+    tree_small = Image.open(OUT_PROPS / "tree_small.png").convert("RGBA")
+    scene.alpha_composite(moss_rock, (6 * 32 + 16, 2 * 32 - moss_rock.height))
+    scene.alpha_composite(moss_bush, (9 * 32, 2 * 32 - moss_bush.height))
+    scene.alpha_composite(hanging, (7 * 32, 4 * 32 - 4))
+    scene.alpha_composite(tree_small, (16 * 32, 7 * 32 - tree_small.height))
+
+    canvas.alpha_composite(scene, (16, 34))
+    # Zoomed 2x crop of the floating island + cantilever + reed pit (right panel)
+    island_crop = scene.crop((112, 32, 368, 224))
+    canvas.alpha_composite(island_crop.resize((512, 384), Image.Resampling.NEAREST), (672, 34))
+    draw.text((672, 424), "2x Nearest Zoom: Sky-Island + Cantilever + Ragged Underside", fill=(190, 215, 235, 255))
+
+    # ── 2. All 16 Autotile Masks (12..27) + Special Hell Tiles over Checkerboard
+    draw.text((16, 444), "2. ALL 16 OBSIDIAN AUTOTILES (12..27) + HELL TILES OVER CHECKERBOARD (ZERO HALOS)", fill=(240, 195, 130, 255))
+
+    def draw_checker(x0: int, y0: int, w: int, h: int, cell: int = 8) -> None:
+        for cy in range(0, h, cell):
+            for cx in range(0, w, cell):
+                c = (52, 56, 72, 255) if ((cx // cell + cy // cell) % 2 == 0) else (38, 42, 56, 255)
+                draw.rectangle([x0 + cx, y0 + cy, min(x0 + w - 1, x0 + cx + cell - 1), min(y0 + h - 1, y0 + cy + cell - 1)], fill=c)
+
+    for m in range(16):
+        col = m % 8
+        row = m // 8
+        bx = 16 + col * 80
+        by = 468 + row * 92
+        draw_checker(bx, by, 64, 64)
+        t = tile_at(12 + m).resize((64, 64), Image.Resampling.NEAREST)
+        canvas.alpha_composite(t, (bx, by))
+        nesw = "".join(k for b, k in ((1, "N"), (2, "E"), (4, "S"), (8, "W")) if m & b) or "-"
+        draw.text((bx, by + 67), f"{12 + m}:m{m}({nesw})", fill=(195, 215, 235, 255))
+
+    special_tiles = [
+        (1, "1:top"), (2, "2:int"), (67, "67:1way"), (9, "9:bg"),
+        (11, "11:trim"), (3, "3:reed0"), (4, "4:reed1"), (5, "5:reed2"),
+        (6, "6:reed3"), (7, "7:deep"),
+    ]
+    for i, (tid, lbl) in enumerate(special_tiles):
+        col = i % 5
+        row = i // 5
+        bx = 672 + col * 102
+        by = 468 + row * 92
+        draw_checker(bx, by, 64, 64)
+        canvas.alpha_composite(tile_at(tid).resize((64, 64), Image.Resampling.NEAREST), (bx, by))
+        draw.text((bx, by + 67), lbl, fill=(195, 215, 235, 255))
+
+    # ── 3. 3x3 Seamlessness & Edge Checks
+    draw.text((16, 666), "3. 3x3 SEAMLESS TILING CHECK (INTERIOR, SKY-ISLAND 4x2, REED PIT 4-FRAME, BG ARCHWAY)", fill=(240, 195, 130, 255))
+
+    # 3a. 3x3 Interior (idx 27 = mask 15)
+    for r in range(3):
+        for c in range(3):
+            canvas.alpha_composite(tile_at(27), (16 + c * 32, 692 + r * 32))
+    draw.text((16, 794), "3x3 Interior (27)", fill=(180, 200, 220, 255))
+
+    # 3b. 4x2 Sky Island isolated check over twilight sky
+    draw_checker(148, 692, 192, 96)
+    sky_patch = sky.crop((0, 100, 192, 196))
+    canvas.alpha_composite(sky_patch, (148, 692))
+    island_grid = [
+        [18, 26, 26, 24],
+        [15, 23, 23, 21],
+    ]
+    for r in range(2):
+        for c in range(4):
+            canvas.alpha_composite(tile_at(island_grid[r][c]), (148 + 32 + c * 32, 692 + 16 + r * 32))
+    canvas.alpha_composite(tile_at(67), (148, 692 + 16))
+    canvas.alpha_composite(tile_at(67), (148 + 160, 692 + 16))
+    draw.text((148, 794), "Cantilever + 4x2 Sky-Island", fill=(180, 200, 220, 255))
+
+    # 3c. 3x3 BG Wall archway (idx 9)
+    for r in range(3):
+        for c in range(3):
+            canvas.alpha_composite(tile_at(9), (370 + c * 32, 692 + r * 32))
+    draw.text((370, 794), "3x3 BG Arch (9)", fill=(180, 200, 220, 255))
+
+    # 3d. 4-frame Reed Pit strip over sky + deep floor
+    for f_i in range(4):
+        fx = 496 + f_i * 44
+        canvas.alpha_composite(sky.crop((0, 120, 32, 184)), (fx, 692))
+        canvas.alpha_composite(tile_at(3 + f_i), (fx, 692))
+        canvas.alpha_composite(tile_at(7), (fx, 724))
+        draw.text((fx, 760), f"f{f_i}", fill=(180, 200, 220, 255))
+    draw.text((496, 794), "4-Frame Reed Pit (3..6 over 7)", fill=(180, 200, 220, 255))
+
+    CREATIVE_TILES_QA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(CREATIVE_TILES_QA_PATH, format="PNG", optimize=True)
+    return canvas.size
+
+
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--tiles-only",
+        action="store_true",
+        help="Only update Hell indices in realm_tiles_sheet.png and render creative tiles QA image.",
+    )
+    args = parser.parse_args()
+
+    if args.tiles_only:
+        tile_info = update_hell_tiles()
+        qa_size = build_creative_tiles_qa()
+        print(json.dumps({"tiles": tile_info, "creative_tiles_qa": qa_size}, indent=2))
+        return
+
     bg_info = build_backgrounds()
     tile_info = update_hell_tiles()
     props_meta = build_stringstar_props()
     worm_info = build_fire_worm_actor()
     pvfx_info = build_new_pvfx()
     preview_size = build_preview_qa_sheet(props_meta, worm_info, pvfx_info)
+    qa_size = build_creative_tiles_qa()
 
     summary = {
         "backgrounds": bg_info,
@@ -794,6 +1196,7 @@ def main() -> None:
         },
         "pvfx": pvfx_info,
         "preview": preview_size,
+        "creative_tiles_qa": qa_size,
     }
     print(json.dumps(summary, indent=2))
 

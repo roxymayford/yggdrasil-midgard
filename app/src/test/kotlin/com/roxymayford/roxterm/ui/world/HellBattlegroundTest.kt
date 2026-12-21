@@ -166,25 +166,44 @@ class HellBattlegroundTest {
         for (diff in HellDifficulty.entries) {
             ctrl.setDifficulty(diff, world)
             ctrl.ensureArenaInitialized(world, forceReset = true)
-            val skels = ctrl.enemies.count { it.kind == HellEnemyKind.SKELETON }
+            val skels = ctrl.enemies.filter { it.kind == HellEnemyKind.SKELETON }
             val fireWorms = ctrl.enemies.filter { it.kind == HellEnemyKind.FIRE_WORM }
-            val wizards = ctrl.enemies.count { it.kind == HellEnemyKind.EVIL_WIZARD }
-            val bosses = ctrl.enemies.count { it.kind == HellEnemyKind.DEMON_LORD }
+            val wizards = ctrl.enemies.filter { it.kind == HellEnemyKind.EVIL_WIZARD }
+            val bosses = ctrl.enemies.filter { it.kind == HellEnemyKind.DEMON_LORD }
 
-            assertTrue(skels > wizards, "Skeletons ($skels) must outnumber Wizards ($wizards) on $diff")
+            assertTrue(skels.size > wizards.size, "Skeletons (${skels.size}) must outnumber Wizards (${wizards.size}) on $diff")
+            val firstSec1Skel = skels.first { it.sectionIndex == 1 }
+            assertEquals(world.hellGroundSurfaceYAt(firstSec1Skel.homeX), firstSec1Skel.homeY, 0.01f)
+            assertTrue(
+                firstSec1Skel.homeX > world.hellArcaneHallsRightX &&
+                    world.zoneBounds.hellEndWorldX - firstSec1Skel.homeX < 280f,
+                "First Skeleton must spawn in Section 1 near Earth border on hellGroundSurfaceYAt"
+            )
             assertEquals(diff.fireWormCount, fireWorms.size, "Fire Worm count mismatch on $diff")
             assertEquals(1, fireWorms.first().sectionIndex, "First Fire Worm must spawn in Section 1 near Earth border")
+            assertEquals(world.hellGroundSurfaceYAt(fireWorms.first().homeX), fireWorms.first().homeY, 0.01f)
             assertTrue(
                 fireWorms.first().homeX > world.hellArcaneHallsRightX &&
-                    world.zoneBounds.hellEndWorldX - fireWorms.first().homeX < 260f,
+                    world.zoneBounds.hellEndWorldX - fireWorms.first().homeX < 360f,
                 "First Fire Worm must spawn near Earth border in Section 1"
             )
             assertTrue(
-                fireWorms.drop(1).all { it.sectionIndex == 2 },
-                "Additional Fire Worms must spawn in Section 2"
+                fireWorms.drop(1).all { it.sectionIndex == 2 && abs(it.homeY - world.hellGroundSurfaceYAt(it.homeX)) < 0.01f },
+                "Additional Fire Worms must spawn in Section 2 on hellGroundSurfaceYAt"
             )
-            assertTrue(wizards in 1..3, "Wizards ($wizards) must be 1..3 on $diff")
-            assertEquals(1, bosses, "Boss count must always be exactly 1 on $diff")
+            assertTrue(wizards.size in 1..3, "Wizards (${wizards.size}) must be 1..3 on $diff")
+            val sec2Islands = world.hellBattlePlatforms.filter { it.sectionIndex == 2 && it.isFloatingIsland }
+            assertTrue(
+                wizards.all { wiz ->
+                    wiz.sectionIndex == 2 && sec2Islands.any { island ->
+                        wiz.homeX in island.leftX..island.rightX && abs(wiz.homeY - island.surfaceY) < 0.01f
+                    }
+                },
+                "Evil Wizards must spawn atop Section 2 floating Sky-Islands"
+            )
+            assertEquals(1, bosses.size, "Boss count must always be exactly 1 on $diff")
+            assertEquals(4, bosses.first().sectionIndex, "Demon Lord must spawn in Section 4")
+            assertEquals(world.hellGroundSurfaceYAt(bosses.first().homeX), bosses.first().homeY, 0.01f)
 
             for (kind in HellEnemyKind.entries) {
                 val gold = ctrl.goldRewardFor(kind, diff)
@@ -215,7 +234,7 @@ class HellBattlegroundTest {
         assertFalse(ctrl.isBattleModeActive)
         assertFalse(initEvents.enteredBattleModeNow)
         assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
-        assertEquals(8, ctrl.platforms.size)
+        assertEquals(13, ctrl.platforms.size)
 
         val patrollingMobs = ctrl.enemies.filter { it.kind != HellEnemyKind.DEMON_LORD && it.isAlive }
         assertTrue(patrollingMobs.isNotEmpty())
@@ -376,6 +395,66 @@ class HellBattlegroundTest {
             ctrl.step(0.05f, world, skel.x, world.spawnY, 0f, 0f, true, false)
         }
         assertEquals(world.spawnY, skel.y, 1.5f, "Enemy off platform must fall smoothly to floor and never float")
+    }
+
+    @Test
+    fun `enemies step smoothly onto row 19 hills and fall with gravity when walking off floating sky islands`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+
+        // 1. Mob berjalan dari padang rumput row 20 (tx 84) menuju bukit berundak Starlit Meadow row 19 (tx 83)
+        //    selama ambient patrol harus melangkah naik mulus ke 19 * 32f tanpa clipping.
+        val sec1Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 1 }
+        val row19Y = 19f * RealmLayout.TILE_SIZE
+        val row20Y = 20f * RealmLayout.TILE_SIZE
+        sec1Skel.homeX = 83.5f * RealmLayout.TILE_SIZE
+        sec1Skel.x = 84f * RealmLayout.TILE_SIZE + 6f
+        sec1Skel.y = row20Y
+        sec1Skel.vy = 0f
+        sec1Skel.patrolDir = -1f
+        var steppedOntoHill = false
+        repeat(20) {
+            ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
+            if (sec1Skel.x <= 84f * RealmLayout.TILE_SIZE - 2f &&
+                abs(sec1Skel.y - row19Y) < 0.5f &&
+                sec1Skel.vy == 0f
+            ) {
+                steppedOntoHill = true
+            }
+        }
+        assertTrue(steppedOntoHill, "Enemy must smoothly step up onto row 19 Starlit Meadow hill")
+
+        // 2. Mob berjalan keluar tepi Pulau Langit Section 2 (tx 60..64, row 15 => y = 480 px) ke celah tx 59
+        //    harus jatuh dengan gravitasi nyata ke dasar row 20 (640 px) tanpa clipping atau melayang!
+        val sec2Island = world.hellBattlePlatforms.first {
+            it.sectionIndex == 2 && it.isFloatingIsland && abs(it.surfaceY - 15f * RealmLayout.TILE_SIZE) < 0.5f &&
+                it.leftX >= 60f * RealmLayout.TILE_SIZE
+        }
+        val sec2Skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.sectionIndex == 2 }
+        sec2Skel.x = sec2Island.leftX + 10f
+        sec2Skel.y = sec2Island.surfaceY
+        sec2Skel.vy = 0f
+        sec2Skel.isProvoked = true
+
+        val playerBaitX = sec2Island.leftX - 48f
+        val playerBaitY = row20Y - 40f
+        assertTrue(ctrl.tryEnterBattleMode(playerBaitX, playerBaitY, world))
+
+        var sawMidAirFall = false
+        repeat(50) {
+            ctrl.step(0.04f, world, playerBaitX, playerBaitY, 0f, 0f, false, false)
+            if (sec2Skel.x < sec2Island.leftX &&
+                sec2Skel.y > sec2Island.surfaceY + 4f &&
+                sec2Skel.y < row20Y - 4f &&
+                sec2Skel.vy > 0f
+            ) {
+                sawMidAirFall = true
+            }
+            assertTrue(sec2Skel.y <= row20Y + 0.5f, "Enemy must never clip below row 20 ground")
+        }
+        assertTrue(sawMidAirFall, "Enemy walking off row 15 floating Sky-Island must experience real gravity fall")
+        assertEquals(row20Y, sec2Skel.y, 1.0f, "Enemy must land cleanly on row 20 ground after falling off Sky-Island")
     }
 
     @Test

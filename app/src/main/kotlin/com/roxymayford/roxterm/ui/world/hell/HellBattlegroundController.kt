@@ -2,6 +2,7 @@ package com.roxymayford.roxterm.ui.world.hell
 
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.RealmWorld
+import com.roxymayford.roxterm.ui.world.tile.TileType
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
 import kotlin.math.PI
 import kotlin.math.abs
@@ -96,6 +97,7 @@ class HellBattlegroundController {
     val activeVfx: Array<HellActiveVfx> = Array(MAX_VFX_SLOTS) { HellActiveVfx() }
     val floatingTexts: Array<HellFloatingText> = Array(MAX_FLOATING_TEXTS) { HellFloatingText() }
 
+    private var currentWorld: RealmWorld? = null
     private var arenaLeftX: Float = 48f
     private var bossSanctumRightX: Float = 928f
     private var thresholdRightX: Float = 1216f
@@ -113,6 +115,32 @@ class HellBattlegroundController {
     private var tickHeroHurt: Boolean = false
     private var tickMorphBurst: Boolean = false
 
+    private fun floorSurfaceYAt(x: Float): Float =
+        currentWorld?.hellGroundSurfaceYAt(x) ?: floorY
+
+    private fun isReedPitAt(worldX: Float): Boolean {
+        val world = currentWorld ?: return false
+        val tx = (worldX / RealmLayout.TILE_SIZE).toInt().coerceIn(0, world.tileMap.width - 1)
+        if (tx in 32..37) return true
+        if (tx >= world.lavaStartTileX && world.zoneBounds.zoneAtTile(tx) == WorldZone.HELL) {
+            return true
+        }
+        return world.tileMap.tileAt(tx, RealmLayout.GROUND_SURFACE_ROW) == TileType.LAVA
+    }
+
+    private fun safeGroundSpawnX(rawX: Float, minX: Float, maxX: Float): Float {
+        val clamped = rawX.coerceIn(minX, maxX)
+        if (!isReedPitAt(clamped)) return clamped
+        val tilePx = RealmLayout.TILE_SIZE.toFloat()
+        for (step in 1..12) {
+            val left = (clamped - step * tilePx).coerceIn(minX, maxX)
+            if (!isReedPitAt(left)) return left
+            val right = (clamped + step * tilePx).coerceIn(minX, maxX)
+            if (!isReedPitAt(right)) return right
+        }
+        return clamped
+    }
+
     /** Menentukan seksi Hell berdasarkan koordinat X pemain. */
     fun resolveSectionAt(worldX: Float): HellSection = when {
         worldX <= bossSanctumRightX -> HellSection.SEC_4_BOSS_SANCTUM
@@ -123,6 +151,7 @@ class HellBattlegroundController {
 
     /** Menyetel ulang arena 4-seksi Hell berdasarkan geometri [world] dan [difficulty] aktif. */
     fun ensureArenaInitialized(world: RealmWorld, forceReset: Boolean = false) {
+        currentWorld = world
         val left = RealmLayout.TILE_SIZE * 1.5f
         val right = (world.lavaStartTileX - 1) * RealmLayout.TILE_SIZE.toFloat()
         val fY = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat()
@@ -467,6 +496,7 @@ class HellBattlegroundController {
         playerGrounded: Boolean,
         isNearYggdrasil: Boolean
     ): HellStepEvents {
+        currentWorld = world
         ensureArenaInitialized(world)
         val dt = dtSec.coerceIn(0f, 0.05f)
         if (dt <= 0f) return HellStepEvents()
@@ -733,6 +763,9 @@ class HellBattlegroundController {
         val sec4Left = arenaLeftX + 64f
         val sec4Right = bossSanctumRightX - 64f
 
+        val sec2FloatingIslands = currentWorld?.hellBattlePlatforms
+            ?.filter { it.sectionIndex == 2 && it.isFloatingIsland }
+            .orEmpty()
         val sec2Plats = platforms.filter { it.sectionIndex == 2 }
         val mobHp = HellEnemyKind.SKELETON.baseMaxHp * difficulty.mobHpMult
         val fwHp = HellEnemyKind.FIRE_WORM.baseMaxHp * difficulty.mobHpMult
@@ -741,14 +774,16 @@ class HellBattlegroundController {
         val sec1Skels = (difficulty.skeletonCount + 1) / 2
         val sec2Skels = difficulty.skeletonCount - sec1Skels
         for (i in 0 until sec1Skels) {
-            val sx = if (i == 0) {
-                (sec1Right - 44f).coerceIn(sec1Left, sec1Right)
+            val rawSx = if (i == 0) {
+                sec1Right - 44f
             } else {
                 val rem = (sec1Skels - 1).coerceAtLeast(1)
                 val spanEnd = (sec1Right - 190f).coerceAtLeast(sec1Left + 24f)
                 val frac = (i - 0.3f) / (rem + 0.4f)
                 sec1Left + (spanEnd - sec1Left) * frac
             }
+            val sx = safeGroundSpawnX(rawSx, sec1Left, sec1Right)
+            val sy = floorSurfaceYAt(sx)
             enemies.add(
                 HellEnemyEntity(
                     slotId = slot++,
@@ -757,7 +792,7 @@ class HellBattlegroundController {
                     minZoneX = sec1Left,
                     maxZoneX = sec1Right,
                     homeX = sx,
-                    homeY = floorY,
+                    homeY = sy,
                     maxHp = mobHp,
                     hp = mobHp,
                     attackCooldownSec = 1.1f + i * 0.4f,
@@ -769,22 +804,26 @@ class HellBattlegroundController {
         // ── FIRE WORM: 1 di Section 1 dekat perbatasan Bumi, sisanya di lantai dasar Section 2 ──
         for (i in 0 until difficulty.fireWormCount) {
             val inSec1 = (i == 0)
-            val fx = if (inSec1) {
-                (sec1Right - 135f).coerceIn(sec1Left, sec1Right)
+            val minZ = if (inSec1) sec1Left else sec2Left
+            val maxZ = if (inSec1) sec1Right else sec2Right
+            val rawFx = if (inSec1) {
+                sec1Right - 140f
             } else {
                 val sec2WormCount = (difficulty.fireWormCount - 1).coerceAtLeast(1)
                 val frac = ((i - 1) + 0.5f) / sec2WormCount
                 sec2Left + (sec2Right - sec2Left) * frac
             }
+            val fx = safeGroundSpawnX(rawFx, minZ, maxZ)
+            val fy = floorSurfaceYAt(fx)
             enemies.add(
                 HellEnemyEntity(
                     slotId = slot++,
                     kind = HellEnemyKind.FIRE_WORM,
                     sectionIndex = if (inSec1) 1 else 2,
-                    minZoneX = if (inSec1) sec1Left else sec2Left,
-                    maxZoneX = if (inSec1) sec1Right else sec2Right,
+                    minZoneX = minZ,
+                    maxZoneX = maxZ,
                     homeX = fx,
-                    homeY = floorY,
+                    homeY = fy,
                     maxHp = fwHp,
                     hp = fwHp,
                     attackCooldownSec = 1.4f + i * 0.45f,
@@ -796,7 +835,8 @@ class HellBattlegroundController {
         // ── SECTION 2 (Floating Canopy): Skeleton lantai + 1–3 Evil Wizard (platform atas, spawn rate dinamis!) ──
         for (i in 0 until sec2Skels) {
             val frac = (i + 0.6f) / (sec2Skels + 0.2f)
-            val sx = sec2Left + (sec2Right - sec2Left) * frac
+            val sx = safeGroundSpawnX(sec2Left + (sec2Right - sec2Left) * frac, sec2Left, sec2Right)
+            val sy = floorSurfaceYAt(sx)
             enemies.add(
                 HellEnemyEntity(
                     slotId = slot++,
@@ -805,7 +845,7 @@ class HellBattlegroundController {
                     minZoneX = sec2Left,
                     maxZoneX = sec2Right,
                     homeX = sx,
-                    homeY = floorY,
+                    homeY = sy,
                     maxHp = mobHp,
                     hp = mobHp,
                     attackCooldownSec = 1.2f + i * 0.45f,
@@ -816,9 +856,24 @@ class HellBattlegroundController {
 
         val wzHp = HellEnemyKind.EVIL_WIZARD.baseMaxHp * difficulty.mobHpMult
         for (i in 0 until difficulty.wizardCount) {
-            val plat = if (sec2Plats.isNotEmpty()) sec2Plats[i % sec2Plats.size] else null
-            val wx = plat?.centerX ?: (sec2Left + (sec2Right - sec2Left) * ((i + 0.5f) / difficulty.wizardCount))
-            val wy = plat?.surfaceY ?: floorY
+            val wx: Float
+            val wy: Float
+            if (sec2FloatingIslands.isNotEmpty()) {
+                val island = sec2FloatingIslands[i % sec2FloatingIslands.size]
+                wx = (island.leftX + island.rightX) * 0.5f
+                wy = island.surfaceY
+            } else if (sec2Plats.isNotEmpty()) {
+                val plat = sec2Plats[i % sec2Plats.size]
+                wx = plat.centerX
+                wy = plat.surfaceY
+            } else {
+                wx = safeGroundSpawnX(
+                    sec2Left + (sec2Right - sec2Left) * ((i + 0.5f) / difficulty.wizardCount),
+                    sec2Left,
+                    sec2Right
+                )
+                wy = floorSurfaceYAt(wx)
+            }
             // Wizard pertama selalu aktif; wizard tambahan bergantung pada spawn chance (kalau tidak spawn awal, masuk antrean respawn!)
             val startsSpawned = (i == 0) || (nextUnitFloat() <= difficulty.wizardSpawnChance)
             enemies.add(
@@ -845,6 +900,7 @@ class HellBattlegroundController {
 
         // ── SECTION 4 (Demon Lord's Sanctum): RUANG KHUSUS 1 BOSS OVERLORD (susah bahkan di EASY!) ──
         val bossX = (sec4Left + sec4Right) * 0.46f
+        val bossY = floorSurfaceYAt(bossX)
         val bossMaxHp = HellEnemyKind.DEMON_LORD.baseMaxHp * difficulty.bossHpMult
         enemies.add(
             HellEnemyEntity(
@@ -854,7 +910,7 @@ class HellBattlegroundController {
                 minZoneX = sec4Left,
                 maxZoneX = sec4Right,
                 homeX = bossX,
-                homeY = floorY,
+                homeY = bossY,
                 maxHp = bossMaxHp,
                 hp = bossMaxHp,
                 attackCooldownSec = 1.5f,
@@ -884,6 +940,8 @@ class HellBattlegroundController {
                         enemy.hp = enemy.maxHp
                         enemy.x = enemy.homeX
                         enemy.y = enemy.homeY
+                        enemy.vx = 0f
+                        enemy.vy = 0f
                         enemy.aiState = HellEnemyAiState.PATROL
                         enemy.phaseTwoTriggered = false
                         enemy.bossAwakened = false
@@ -910,9 +968,14 @@ class HellBattlegroundController {
         val patrolMinX = if (currentPlat != null) maxOf(enemy.minZoneX, currentPlat.leftX + 14f) else enemy.minZoneX
         val patrolMaxX = if (currentPlat != null) minOf(enemy.maxZoneX, currentPlat.rightX - 14f) else enemy.maxZoneX
         val stepX = enemy.patrolDir * (enemy.kind.moveSpeed * 0.42f) * dt
-        enemy.x = (enemy.x + stepX).coerceIn(patrolMinX, patrolMaxX)
-        if (abs(enemy.x - enemy.homeX) > 90f || enemy.x <= patrolMinX + 2f || enemy.x >= patrolMaxX - 2f) {
+        val candidateX = (enemy.x + stepX).coerceIn(patrolMinX, patrolMaxX)
+        if (currentPlat == null && isReedPitAt(candidateX)) {
             enemy.patrolDir *= -1f
+        } else {
+            enemy.x = candidateX
+            if (abs(enemy.x - enemy.homeX) > 90f || enemy.x <= patrolMinX + 2f || enemy.x >= patrolMaxX - 2f) {
+                enemy.patrolDir *= -1f
+            }
         }
         enemy.facingRight = enemy.patrolDir > 0f
     }
@@ -1025,10 +1088,11 @@ class HellBattlegroundController {
             spawnFloatingText("PHASE II: TACTICAL ENRAGE!", enemy.x, enemy.y - 140f, 0xFFFF5260L, isCrit = true)
             if (difficulty.enableFireTornado) {
                 val tDir = if (playerX >= enemy.x) 1f else -1f
+                val tornadoX = enemy.x + tDir * 44f
                 spawnVfx(
                     stripId = "hell_fire_tornado",
-                    x = enemy.x + tDir * 44f,
-                    y = floorY - 38f,
+                    x = tornadoX,
+                    y = floorSurfaceYAt(tornadoX) - 38f,
                     scale = 1.60f,
                     facingRight = tDir > 0f,
                     durationSec = 3.8f,
@@ -1313,7 +1377,8 @@ class HellBattlegroundController {
                 // 1. ANTI-CAMP PLATFORM LEAP: jika pemain di platform atas atau beda ketinggian > 34 px -> kejar dengan lompatan!
                 val heightDiff = abs(playerY - enemy.y)
                 if (heightDiff > 34f && enemy.leapCooldownSec <= 0f && dist < 480f) {
-                    val targetPlat = if (playerY < floorY - 24f) {
+                    val groundAtTarget = floorSurfaceYAt(predictedPlayerX)
+                    val targetPlat = if (playerY < groundAtTarget - 24f) {
                         findPlatformNearInSection(4, predictedPlayerX, playerY)
                     } else {
                         null
@@ -1323,7 +1388,7 @@ class HellBattlegroundController {
                     } else {
                         predictedPlayerX
                     }
-                    enemy.leapTargetY = targetPlat?.surfaceY ?: floorY
+                    enemy.leapTargetY = targetPlat?.surfaceY ?: floorSurfaceYAt(enemy.leapTargetX)
                     enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.4f else 4.6f
                     enemy.activeSkillIndex = 99
                     enemy.lastUsedSkillIndex = 99
@@ -1348,7 +1413,7 @@ class HellBattlegroundController {
                 // 3. ANTI-KITE GAP CLOSER: jika pemain kabur terlalu jauh (> 270 px) -> lompat mencegat jalur lari pemain!
                 if (dist > 270f && enemy.leapCooldownSec <= 0f) {
                     enemy.leapTargetX = predictedPlayerX
-                    enemy.leapTargetY = floorY
+                    enemy.leapTargetY = floorSurfaceYAt(enemy.leapTargetX)
                     enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.8f else 5.0f
                     enemy.activeSkillIndex = 99
                     enemy.lastUsedSkillIndex = 99
@@ -1531,7 +1596,7 @@ class HellBattlegroundController {
                         val count = if (enemy.phaseTwoTriggered) 4 else 3
                         for (m in 0 until count) {
                             val mx = (leadX + (m - (count - 1) * 0.5f) * 92f).coerceIn(enemy.minZoneX, enemy.maxZoneX)
-                            val my = if (m == 1) playerY else floorY
+                            val my = if (m == 1) playerY else floorSurfaceYAt(mx)
                             spawnVfx(
                                 stripId = "hell_meteor_shadow",
                                 x = mx,
@@ -1564,10 +1629,11 @@ class HellBattlegroundController {
                     }
                     else -> {
                         // Hellfire Tornado menyapu lantai Sanctum + memaksa pemain naik ke platform!
+                        val tornadoX = enemy.x + dir * 48f
                         spawnVfx(
                             stripId = "hell_fire_tornado",
-                            x = enemy.x + dir * 48f,
-                            y = floorY - 38f,
+                            x = tornadoX,
+                            y = floorSurfaceYAt(tornadoX) - 38f,
                             scale = 1.65f,
                             facingRight = dir > 0f,
                             durationSec = 3.5f,
@@ -1704,6 +1770,8 @@ class HellBattlegroundController {
         enemy.hp = enemy.maxHp
         enemy.x = enemy.homeX
         enemy.y = enemy.homeY
+        enemy.vx = 0f
+        enemy.vy = 0f
         enemy.aiState = HellEnemyAiState.PATROL
         enemy.phaseTwoTriggered = false
         enemy.bossAwakened = false
@@ -1729,6 +1797,9 @@ class HellBattlegroundController {
             v.elapsedSec += dt
             v.x += v.vx * dt
             v.y += v.vy * dt
+            if (v.stripId == "hell_fire_tornado") {
+                v.y = floorSurfaceYAt(v.x) - 38f
+            }
             if (!v.friendly && v.damage > 0f && !v.hasHit && v.elapsedSec >= v.delayBeforeHitSec) {
                 if (damageHeroIfInRange(v.x, v.y, v.hitRadius, v.damage, playerX, playerY)) {
                     v.hasHit = true
@@ -1882,12 +1953,19 @@ class HellBattlegroundController {
     }
 
     private fun applyEnemyGravityAndSupport(enemy: HellEnemyEntity, dt: Float) {
-        if (enemy.y >= floorY - 1f && enemy.vy >= 0f) {
-            enemy.y = floorY
+        val groundYHere = floorSurfaceYAt(enemy.x)
+        // Langkah naik 1 ubin agar mob melangkah mulus ke atas bukit berundak tanpa clipping
+        if (groundYHere < enemy.y && enemy.y - groundYHere <= 36f && enemy.vy >= 0f) {
+            enemy.y = groundYHere
             enemy.vy = 0f
             return
         }
-        if (enemy.vy >= 0f && findSupportingPlatform(enemy.x, enemy.y) != null) {
+        if (enemy.y >= groundYHere - 1f && enemy.vy >= 0f) {
+            enemy.y = groundYHere
+            enemy.vy = 0f
+            return
+        }
+        if (enemy.vy >= 0f) {
             val plat = findSupportingPlatform(enemy.x, enemy.y)
             if (plat != null) {
                 enemy.y = plat.surfaceY
@@ -1895,7 +1973,7 @@ class HellBattlegroundController {
                 return
             }
         }
-        // Tidak ada pijakan di bawah kaki -> jatuh alami dengan gravitasi hingga mendarat di platform bawah atau lantai!
+        // Tidak ada pijakan di bawah kaki -> jatuh alami dengan gravitasi hingga mendarat di platform bawah atau groundYHere!
         val prevY = enemy.y
         enemy.vy = (enemy.vy + ENEMY_GRAVITY_PX_PER_SEC2 * dt).coerceAtMost(ENEMY_MAX_FALL_SPEED)
         enemy.y += enemy.vy * dt
@@ -1909,8 +1987,8 @@ class HellBattlegroundController {
                 return
             }
         }
-        if (enemy.y >= floorY) {
-            enemy.y = floorY
+        if (enemy.y >= groundYHere) {
+            enemy.y = groundYHere
             enemy.vy = 0f
         }
     }
