@@ -19,7 +19,9 @@ enum class HellSection(
     SEC_2_ARCANE_HALLS(2, "SEC 2 · FLOATING CANOPY", 0xFFB8A2FFL),
     SEC_3_THRESHOLD(3, "SEC 3 · TWILIGHT BRIDGE", 0xFFFFD88CL),
     SEC_4_BOSS_SANCTUM(4, "BOSS SANCTUM · DEMON LORD", 0xFFFF6644L),
-    SEC_5_REAPER_CITADEL(5, "LAST BOSS · REAPER CITADEL", 0xFF7CE8FFL)
+    SEC_5_REAPER_CITADEL(5, "LAST BOSS · REAPER CITADEL", 0xFF7CE8FFL),
+    SEC_6_SKY_BASTION(6, "SKY ISLAND · NECRO BASTION", 0xFFA6E8FFL),
+    SEC_7_FROST_CITADEL(7, "BOSS PHASE 3 · FROST GUARDIAN", 0xFF70D8FFL)
 }
 
 /**
@@ -161,11 +163,11 @@ enum class HellDifficulty(
         wizardGold = 45,
         bossGold = 180,
         lastBossGold = 300,
-        skeletonRespawnSec = 16f,
-        fireWormRespawnSec = 20f,
-        mimicRespawnSec = 22f,
-        wizardRespawnSec = 24f,
-        bossRespawnSec = 30f
+        skeletonRespawnSec = 120f,
+        fireWormRespawnSec = 180f,
+        mimicRespawnSec = 240f,
+        wizardRespawnSec = 300f,
+        bossRespawnSec = 1800f
     ),
     NORMAL(
         label = "NORMAL",
@@ -187,11 +189,11 @@ enum class HellDifficulty(
         wizardGold = 70,
         bossGold = 280,
         lastBossGold = 350,
-        skeletonRespawnSec = 18f,
-        fireWormRespawnSec = 24f,
-        mimicRespawnSec = 26f,
-        wizardRespawnSec = 32f,
-        bossRespawnSec = 45f
+        skeletonRespawnSec = 180f,
+        fireWormRespawnSec = 300f,
+        mimicRespawnSec = 360f,
+        wizardRespawnSec = 420f,
+        bossRespawnSec = 2700f
     ),
     HARD(
         label = "HARD",
@@ -213,15 +215,15 @@ enum class HellDifficulty(
         wizardGold = 95,
         bossGold = 400,
         lastBossGold = 400,
-        skeletonRespawnSec = 20f,
-        fireWormRespawnSec = 28f,
-        mimicRespawnSec = 30f,
-        wizardRespawnSec = 38f,
-        bossRespawnSec = 60f
+        skeletonRespawnSec = 240f,
+        fireWormRespawnSec = 420f,
+        mimicRespawnSec = 480f,
+        wizardRespawnSec = 600f,
+        bossRespawnSec = 3600f
     )
 }
 
-/** Tujuh jenis entitas musuh Stringstar Arena dengan skala piksel & bobot HP berat. */
+/** Lima belas jenis entitas musuh Stringstar & Sky-Island Arena dengan skala piksel & bobot HP berat. */
 enum class HellEnemyKind(
     val actorId: String,
     val displayName: String,
@@ -301,7 +303,15 @@ enum class HellEnemyKind(
         halfWidth = 14f,
         heightPx = 38f,
         drawScale = 1.24f
-    )
+    ),
+    NECROMANCER("necromancer", "Necromancer", 1450f, 138f, 84f, 20f, 68f, 1.18f),
+    GOBLIN("goblin", "Goblin Raider", 780f, 92f, 114f, 16f, 44f, 1.18f),
+    MUSHROOM("mushroom", "Spore Brute", 980f, 102f, 74f, 18f, 48f, 1.18f),
+    FLYING_EYE("flying_eye", "Sky Eye", 720f, 96f, 106f, 16f, 40f, 1.15f),
+    MINOTAUR("minotaur", "Minotaur", 1680f, 148f, 92f, 26f, 76f, 1.22f),
+    GORGON("gorgon", "Gorgon", 1380f, 136f, 96f, 20f, 70f, 1.18f),
+    KITSUNE("kitsune", "Kitsune", 1320f, 130f, 118f, 20f, 66f, 1.18f),
+    FROST_GUARDIAN("frost_guardian", "FROST GUARDIAN", 9200f, 248f, 94f, 48f, 124f, 1.55f)
 }
 
 /** Fase AI musuh Hell agar animasi, ambush Mimic, summon, & telegraph terlihat hidup. */
@@ -365,6 +375,7 @@ class HellEnemyEntity(
     var isDisguisedChest: Boolean = false,
     var isSummonedMinion: Boolean = false,
     var phaseTwoTriggered: Boolean = false,
+    var phaseThreeTriggered: Boolean = false,
     var bossAwakened: Boolean = false,
     var isProvoked: Boolean = false,
     var closePressureSec: Float = 0f,
@@ -465,6 +476,7 @@ data class HellBattleHudSnapshot(
     val activeBossName: String = "DEMON LORD",
     val activeBossAlive: Boolean = true,
     val activeBossPhaseTwo: Boolean = false,
+    val activeBossPhaseThree: Boolean = false,
     val activeBossHpFraction: Float = 1f,
     val activeBossRespawnRemainingSec: Int = 0,
     val deathTimeoutRemainingSec: Int = 0,
@@ -476,6 +488,8 @@ data class HellBattleHudSnapshot(
     val aliveFireWorms: Int = 0,
     val aliveMimics: Int = 0,
     val aliveWizards: Int = 0,
+    val aliveSkyMobs: Int = 0,
+    val isWallClimbing: Boolean = false,
     val isChargingAttack: Boolean = false,
     val heroChargeRatio: Float = 0f,
     val rpgComboCount: Int = 0,

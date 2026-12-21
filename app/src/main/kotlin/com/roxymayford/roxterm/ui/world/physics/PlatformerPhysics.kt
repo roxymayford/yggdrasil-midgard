@@ -64,7 +64,12 @@ class PlayerBody(
     var inWater: Boolean = false,
     var onIce: Boolean = false,
     var justEnteredWater: Boolean = false,
-    var justExitedWater: Boolean = false
+    var justExitedWater: Boolean = false,
+    var wallContactDir: Int = 0,
+    var isWallClinging: Boolean = false,
+    var isWallClimbing: Boolean = false,
+    var justWallJumped: Boolean = false,
+    var blockedClimbWallThisTick: Boolean = false
 ) {
     /** Mengatur ulang posisi dan timer tubuh (misalnya saat respawn atau teleport). */
     fun reset(x: Float, y: Float) {
@@ -89,6 +94,11 @@ class PlayerBody(
         onIce = false
         justEnteredWater = false
         justExitedWater = false
+        wallContactDir = 0
+        isWallClinging = false
+        isWallClimbing = false
+        justWallJumped = false
+        blockedClimbWallThisTick = false
     }
 
     companion object {
@@ -119,11 +129,30 @@ object PlatformerPhysics {
     private const val SNOW_MAX_SPEED_DRAG = 0.14f
     private const val SNOW_DECEL_BOOST = 0.25f
 
+    private const val WALL_PROBE_PX = 1f
+    private const val MIN_CLIMB_WALL_TILES = 3
+    private const val WALL_CLIMB_SPEED = -132f
+    private const val WALL_SLIDE_MAX_SPEED = 56f
+    private const val WALL_JUMP_VX = 195f
+    private const val WALL_JUMP_VY_MULT = 0.96f
+    private const val LEDGE_MANTLE_VY = -275f
+    private const val LEDGE_MANTLE_VX = 135f
+    private const val LEDGE_MANTLE_NUDGE_PX = 4f
+    private const val WALL_HANG_ANIM_VY_THRESHOLD = 10f
+
+    private const val WALL_MODE_NONE = 0
+    private const val WALL_MODE_CLIMB = 1
+    private const val WALL_MODE_MANTLE = 2
+    private const val WALL_MODE_SLIDE = 3
+    private const val WALL_MODE_JUMP = 4
+
     /**
      * Memajukan simulasi [body] sebanyak satu langkah fisika (`dt` bawaan `1/60 s`).
      * Saat [isWaterFrozen] bernilai `true` (musim Salju), permukaan danau [TileType.WATER]
      * membeku menjadi es padat yang licin halus dan aman diinjak; jika pemain sedang berenang
      * saat transisi beku terjadi, pemain otomatis terangkat aman ke atas permukaan es.
+     * Saat [canWallClimb] bernilai `true` (wujud Knight), dinding solid interior setinggi penuh
+     * dapat dipanjat, dicengkeram (*wall-slide*), dan dilompati (*wall-jump*).
      */
     fun step(
         body: PlayerBody,
@@ -132,7 +161,8 @@ object PlatformerPhysics {
         tuning: PlatformerTuning = PlatformerTuning(),
         dt: Float = tuning.fixedDt,
         isWaterFrozen: Boolean = false,
-        snowDragFactor: Float = 0f
+        snowDragFactor: Float = 0f,
+        canWallClimb: Boolean = false
     ) {
         if (dt <= 0f) return
 
@@ -142,6 +172,11 @@ object PlatformerPhysics {
         body.justDoubleJumped = false
         body.justEnteredWater = false
         body.justExitedWater = false
+        body.wallContactDir = 0
+        body.isWallClinging = false
+        body.isWallClimbing = false
+        body.justWallJumped = false
+        body.blockedClimbWallThisTick = false
         body.landedSpeed = 0f
 
         // Pengaman anti-terjebak: bila danau membeku saat pemain berada di dalam air, angkat langsung ke permukaan es.
@@ -200,6 +235,23 @@ object PlatformerPhysics {
             body.lastPressTick = body.tick
         }
 
+        var wallMode = WALL_MODE_NONE
+        var activeWallDir = 0
+        if (!nowInWater && !body.grounded && !triggeredDropThrough) {
+            activeWallDir = detectAdjacentWallDir(body, tileMap, input, tuning, isWaterFrozen)
+            wallMode = evaluateWallAction(
+                body = body,
+                input = input,
+                tileMap = tileMap,
+                tuning = tuning,
+                isWaterFrozen = isWaterFrozen,
+                canWallClimb = canWallClimb,
+                wallDir = activeWallDir,
+                jumpPressedThisTick = jumpPressedThisTick,
+                allowWallJump = true
+            )
+        }
+
         if (nowInWater) {
             // Fisika renang ringan & lompatan keluar permukaan air ke tepi daratan.
             val nearSurface = isNearWaterSurface(body, tileMap)
@@ -216,7 +268,7 @@ object PlatformerPhysics {
             } else if (input.jumpHeld && body.vy > WATER_HOLD_SWIM_SPEED) {
                 body.vy = moveToward(body.vy, WATER_HOLD_SWIM_SPEED, 720f * dt)
             }
-        } else {
+        } else if (wallMode == WALL_MODE_NONE) {
             val withinBuffer = (body.tick - body.lastPressTick) <= tuning.jumpBufferTicks
             val withinCoyote = (body.tick - body.lastGroundTick) <= tuning.coyoteTicks
             if (!triggeredDropThrough && withinBuffer && withinCoyote) {
@@ -256,66 +308,103 @@ object PlatformerPhysics {
 
         // Akselerasi horizontal (kontrol udara 0.65x akselerasi tanah, air 0.64x kecepatan, es meluncur halus,
         // dan salju tebal lembut memberi hambatan halus maksimal 14% tanpa merusak jangkauan lompatan).
-        val clampedSnowDrag = if (body.grounded && !nowInWater && !body.onIce) {
-            snowDragFactor.coerceIn(0f, 1f)
-        } else {
-            0f
-        }
-        val effectiveRunSpeed = when {
-            nowInWater -> tuning.runSpeed * WATER_RUN_SPEED_MULT
-            clampedSnowDrag > 0.01f -> tuning.runSpeed * (1f - clampedSnowDrag * SNOW_MAX_SPEED_DRAG)
-            else -> tuning.runSpeed
-        }
-        val targetVx = when {
-            input.left && !input.right -> -effectiveRunSpeed
-            input.right && !input.left -> effectiveRunSpeed
-            else -> 0f
-        }
-        if (targetVx > 0f) {
-            body.facingRight = true
-        } else if (targetVx < 0f) {
-            body.facingRight = false
-        }
-        val accel = if (targetVx != 0f) {
-            when {
-                nowInWater -> tuning.airAccel * 0.85f
-                body.onIce -> tuning.groundAccel * ICE_ACCEL_MULT
-                body.grounded -> tuning.groundAccel
-                else -> tuning.airAccel
+        if (wallMode != WALL_MODE_JUMP && wallMode != WALL_MODE_MANTLE) {
+            val clampedSnowDrag = if (body.grounded && !nowInWater && !body.onIce) {
+                snowDragFactor.coerceIn(0f, 1f)
+            } else {
+                0f
             }
-        } else {
-            when {
-                nowInWater -> tuning.airDecel * 0.75f
-                body.onIce -> tuning.groundDecel * ICE_DECEL_MULT
-                body.grounded -> tuning.groundDecel * (1f + clampedSnowDrag * SNOW_DECEL_BOOST)
-                else -> tuning.airDecel
+            val effectiveRunSpeed = when {
+                nowInWater -> tuning.runSpeed * WATER_RUN_SPEED_MULT
+                clampedSnowDrag > 0.01f -> tuning.runSpeed * (1f - clampedSnowDrag * SNOW_MAX_SPEED_DRAG)
+                else -> tuning.runSpeed
             }
+            val targetVx = when {
+                input.left && !input.right -> -effectiveRunSpeed
+                input.right && !input.left -> effectiveRunSpeed
+                else -> 0f
+            }
+            if (targetVx > 0f) {
+                body.facingRight = true
+            } else if (targetVx < 0f) {
+                body.facingRight = false
+            }
+            val accel = if (targetVx != 0f) {
+                when {
+                    nowInWater -> tuning.airAccel * 0.85f
+                    body.onIce -> tuning.groundAccel * ICE_ACCEL_MULT
+                    body.grounded -> tuning.groundAccel
+                    else -> tuning.airAccel
+                }
+            } else {
+                when {
+                    nowInWater -> tuning.airDecel * 0.75f
+                    body.onIce -> tuning.groundDecel * ICE_DECEL_MULT
+                    body.grounded -> tuning.groundDecel * (1f + clampedSnowDrag * SNOW_DECEL_BOOST)
+                    else -> tuning.airDecel
+                }
+            }
+            body.vx = moveToward(body.vx, targetVx, accel * dt)
         }
-        body.vx = moveToward(body.vx, targetVx, accel * dt)
 
-        // Gravitasi asimetris + apex hang saat mendekati puncak lompatan (atau daya apung di dalam air).
-        val effectiveMaxFall = if (nowInWater) WATER_MAX_FALL_SPEED else tuning.maxFallSpeed
-        var gravity = if (nowInWater) {
-            tuning.fallGravity * WATER_GRAVITY_MULT
-        } else if (body.vy > 0f) {
-            tuning.fallGravity
-        } else {
-            tuning.riseGravity
+        // Resolusi horizontal terlebih dahulu agar tabrakan dinding pada tick ini langsung terdeteksi untuk wall-climb.
+        moveHorizontalAndResolve(body, tileMap, dt, tuning, isWaterFrozen)
+        if (!nowInWater && !body.grounded && !triggeredDropThrough && wallMode == WALL_MODE_NONE) {
+            activeWallDir = detectAdjacentWallDir(body, tileMap, input, tuning, isWaterFrozen)
+            wallMode = evaluateWallAction(
+                body = body,
+                input = input,
+                tileMap = tileMap,
+                tuning = tuning,
+                isWaterFrozen = isWaterFrozen,
+                canWallClimb = canWallClimb,
+                wallDir = activeWallDir,
+                jumpPressedThisTick = false,
+                allowWallJump = false
+            )
         }
-        if (!nowInWater && !body.grounded && input.jumpHeld && abs(body.vy) < tuning.apexThreshold) {
+
+        // Gravitasi asimetris + apex hang saat mendekati puncak lompatan (dilewati saat panjat lurus ke atas).
+        val effectiveMaxFall = when {
+            nowInWater -> WATER_MAX_FALL_SPEED
+            wallMode == WALL_MODE_SLIDE -> WALL_SLIDE_MAX_SPEED
+            else -> tuning.maxFallSpeed
+        }
+        var gravity = when {
+            wallMode == WALL_MODE_CLIMB -> 0f
+            nowInWater -> tuning.fallGravity * WATER_GRAVITY_MULT
+            body.vy > 0f -> tuning.fallGravity
+            else -> tuning.riseGravity
+        }
+        if (wallMode == WALL_MODE_NONE &&
+            !nowInWater &&
+            !body.grounded &&
+            input.jumpHeld &&
+            abs(body.vy) < tuning.apexThreshold
+        ) {
             gravity *= tuning.apexHangGravityMult
         }
 
-        // Integrator half-step (paruh pertama sebelum perpindahan posisi).
+        // Integrator half-step (paruh pertama sebelum perpindahan posisi vertikal).
         body.vy = minOf(body.vy + 0.5f * gravity * dt, effectiveMaxFall)
 
-        // Resolusi tumbukan terpisah: sumbu X dahulu, kemudian sumbu Y.
-        moveHorizontalAndResolve(body, tileMap, dt, tuning, isWaterFrozen)
         val stoppedVertically = moveVerticalAndResolve(body, tileMap, dt, tuning, isWaterFrozen)
 
         // Paruh kedua gravitasi hanya jika tidak terhenti oleh lantai atau langit-langit.
         if (!stoppedVertically) {
             body.vy = minOf(body.vy + 0.5f * gravity * dt, effectiveMaxFall)
+        }
+
+        // Setelah gerak vertikal mengangkat Knight melewati bibir dinding, dorong masuk 4 px bila bebas kolisi
+        // dan pulihkan momentum horizontal mantle agar mendarat mantap di atas dek pulau langit.
+        if (wallMode == WALL_MODE_MANTLE && activeWallDir != 0) {
+            val halfW = tuning.bodyWidth * 0.5f
+            val maxWorldX = maxOf(halfW, tileMap.worldWidthPx - halfW)
+            val nudgedX = (body.posX + activeWallDir * LEDGE_MANTLE_NUDGE_PX).coerceIn(halfW, maxWorldX)
+            if (!overlapsAnySolidBox(tileMap, nudgedX, body.posY, tuning, isWaterFrozen)) {
+                body.posX = nudgedX
+                body.vx = activeWallDir * LEDGE_MANTLE_VX
+            }
         }
 
         // Perbarui status es sesudah posisi selesai terselesaikan.
@@ -342,10 +431,153 @@ object PlatformerPhysics {
     }
 
     private fun resolveLocomotionAnimation(body: PlayerBody): String = when {
+        body.isWallClimbing -> "wall_climb"
+        body.isWallClinging -> if (body.vy > WALL_HANG_ANIM_VY_THRESHOLD) "wall_slide" else "wall_hang"
         !body.grounded -> if (body.vy < 0f) "jump_up" else "fall"
         body.landTimerTicks > 0 && abs(body.vx) < 20f -> "land"
         abs(body.vx) >= 12f -> "walk"
         else -> "idle"
+    }
+
+    private fun evaluateWallAction(
+        body: PlayerBody,
+        input: InputState,
+        tileMap: TileMap,
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean,
+        canWallClimb: Boolean,
+        wallDir: Int,
+        jumpPressedThisTick: Boolean,
+        allowWallJump: Boolean
+    ): Int {
+        if (wallDir == 0) return WALL_MODE_NONE
+        val pushingWall = (wallDir == -1 && input.left) || (wallDir == 1 && input.right)
+        val wallCol = adjacentWallCol(body, tileMap, tuning, wallDir)
+        val tileSize = tileMap.tileSize.toFloat()
+        val headRow = floor((body.posY - tuning.bodyHeight + EPS) / tileSize).toInt()
+        val footRow = floor((body.posY - EPS) / tileSize).toInt()
+
+        if (pushingWall) {
+            if (!canWallClimb) {
+                if (hasClimbableWallHeight(tileMap, wallCol, headRow, footRow, isWaterFrozen)) {
+                    body.blockedClimbWallThisTick = true
+                }
+                return WALL_MODE_NONE
+            }
+
+            body.wallContactDir = wallDir
+            body.facingRight = wallDir > 0
+            body.isWallClinging = true
+            body.airJumpsRemaining = tuning.maxAirJumps
+
+            if (input.jumpHeld) {
+                body.lastPressTick = PlayerBody.NEVER_TICK
+                body.isWallClimbing = true
+                val headClear = !tileMap.isSolid(wallCol, headRow, isWaterFrozen)
+                val lowerTouching = tileMap.isSolid(wallCol, footRow, isWaterFrozen)
+                return if (headClear && lowerTouching) {
+                    body.vy = LEDGE_MANTLE_VY
+                    body.vx = wallDir * LEDGE_MANTLE_VX
+                    WALL_MODE_MANTLE
+                } else {
+                    body.vy = WALL_CLIMB_SPEED
+                    WALL_MODE_CLIMB
+                }
+            }
+
+            body.vy = minOf(body.vy, WALL_SLIDE_MAX_SPEED)
+            return WALL_MODE_SLIDE
+        }
+
+        if (canWallClimb && allowWallJump && jumpPressedThisTick) {
+            body.vy = tuning.jumpVelocity * WALL_JUMP_VY_MULT
+            body.vx = -wallDir * WALL_JUMP_VX
+            body.facingRight = wallDir < 0
+            body.justWallJumped = true
+            body.isWallClinging = false
+            body.lastPressTick = PlayerBody.NEVER_TICK
+            body.lastGroundTick = PlayerBody.NEVER_TICK
+            body.landTimerTicks = 0
+            return WALL_MODE_JUMP
+        }
+
+        return WALL_MODE_NONE
+    }
+
+    private fun detectAdjacentWallDir(
+        body: PlayerBody,
+        tileMap: TileMap,
+        input: InputState,
+        tuning: PlatformerTuning,
+        isWaterFrozen: Boolean
+    ): Int {
+        val tileSize = tileMap.tileSize.toFloat()
+        val halfW = tuning.bodyWidth * 0.5f
+        val rowStart = floor((body.posY - tuning.bodyHeight + EPS) / tileSize).toInt()
+        val rowEnd = floor((body.posY - EPS) / tileSize).toInt()
+        val maxInteriorCol = tileMap.width - 2
+        if (maxInteriorCol < 1) return 0
+
+        val leftCol = floor((body.posX - halfW - WALL_PROBE_PX) / tileSize).toInt()
+        val rightCol = floor((body.posX + halfW + WALL_PROBE_PX) / tileSize).toInt()
+        val leftTouches = leftCol in 1..maxInteriorCol &&
+            hasSolidVerticalSpan(tileMap, leftCol, rowStart, rowEnd, isWaterFrozen)
+        val rightTouches = rightCol in 1..maxInteriorCol &&
+            hasSolidVerticalSpan(tileMap, rightCol, rowStart, rowEnd, isWaterFrozen)
+
+        return when {
+            leftTouches && rightTouches -> when {
+                input.left && !input.right -> -1
+                input.right && !input.left -> 1
+                else -> if (body.facingRight) 1 else -1
+            }
+            leftTouches -> -1
+            rightTouches -> 1
+            else -> 0
+        }
+    }
+
+    private fun adjacentWallCol(
+        body: PlayerBody,
+        tileMap: TileMap,
+        tuning: PlatformerTuning,
+        wallDir: Int
+    ): Int {
+        val tileSize = tileMap.tileSize.toFloat()
+        val halfW = tuning.bodyWidth * 0.5f
+        val probeX = if (wallDir < 0) body.posX - halfW - WALL_PROBE_PX else body.posX + halfW + WALL_PROBE_PX
+        return floor(probeX / tileSize).toInt()
+    }
+
+    private fun hasClimbableWallHeight(
+        tileMap: TileMap,
+        wallCol: Int,
+        startRow: Int,
+        endRow: Int,
+        isWaterFrozen: Boolean
+    ): Boolean {
+        var anchorRow = -1
+        for (row in startRow..endRow) {
+            if (tileMap.isSolid(wallCol, row, isWaterFrozen)) {
+                anchorRow = row
+                break
+            }
+        }
+        if (anchorRow < 0) return false
+        var count = 1
+        var row = anchorRow - 1
+        while (row >= 0 && tileMap.isSolid(wallCol, row, isWaterFrozen)) {
+            count += 1
+            if (count >= MIN_CLIMB_WALL_TILES) return true
+            row -= 1
+        }
+        row = anchorRow + 1
+        while (row < tileMap.height && tileMap.isSolid(wallCol, row, isWaterFrozen)) {
+            count += 1
+            if (count >= MIN_CLIMB_WALL_TILES) return true
+            row += 1
+        }
+        return count >= MIN_CLIMB_WALL_TILES
     }
 
     private fun moveHorizontalAndResolve(

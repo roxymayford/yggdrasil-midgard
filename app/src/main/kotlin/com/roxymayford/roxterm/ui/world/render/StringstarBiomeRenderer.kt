@@ -66,6 +66,16 @@ object StringstarBiomeRenderer {
     private val CRYSTAL_LAVENDER_BODY = Color(0xFFA888FF)
     private val CRYSTAL_PEARL_CORE = Color(0xFFE8D8FF)
 
+    // Pra-alokasi warna rune panjat emas-amber Knight & atmosfer Frost Citadel Deck C (nol alokasi 60 Hz).
+    private val CLIMB_RUNE_GLOW_COLOR = Color(0xFFF5A623)
+    private val CLIMB_RUNE_CORE_COLOR = Color(0xFFFFE082)
+    private val CLIMB_RUNE_BRIGHT_COLOR = Color(0xFFFFF8DC)
+    private val FROST_AURA_COLOR = Color(0xFF4FB8E8)
+    private val FROST_RIM_COLOR = Color(0xFF9BE7FF)
+    private val FROST_CORE_COLOR = Color(0xFFE8FAFF)
+    private val FROST_CRYSTAL_DEEP_COLOR = Color(0xFF2F84C4)
+    private const val FROST_SNOWFLAKE_COUNT = 24
+
     private const val REED_VALLEY_START_TX = RealmLayout.TWILIGHT_REED_START_TX
     private const val REED_VALLEY_END_TX = RealmLayout.TWILIGHT_REED_END_TX + 1
     private const val FLYING_OBELISK_TILE_X = RealmLayout.FLYING_OBELISK_TILE_X
@@ -447,7 +457,32 @@ object StringstarBiomeRenderer {
             }
         }
 
-        // 6. Aksen kristal / mutiara lentera senja pada pilar Twilight Bridge (`tx 75, 86`) & bawah Floating Canopy.
+        // 6. Penanda rune panjat emas-amber khusus Knight pada sisi kanan tebing tx 128 & atmosfer Frost Citadel.
+        drawKnightClimbWallRunes(
+            drawScope = drawScope,
+            tileSize = tileSize,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            camRight = camRight,
+            camBottom = camBottom,
+            worldScale = worldScale,
+            timeSec = timeSec,
+            reduceFlashing = reduceFlashing
+        )
+        drawFrostCitadelAtmosphere(
+            drawScope = drawScope,
+            platforms = platforms,
+            tileSize = tileSize,
+            cameraOriginX = cameraOriginX,
+            cameraOriginY = cameraOriginY,
+            camRight = camRight,
+            camBottom = camBottom,
+            worldScale = worldScale,
+            timeSec = timeSec,
+            reduceFlashing = reduceFlashing
+        )
+
+        // 7. Aksen kristal / mutiara lentera senja pada pilar Twilight Bridge (`tx 75, 86`) & bawah Floating Canopy.
         drawTwilightCrystalAccents(
             drawScope = drawScope,
             platforms = platforms,
@@ -795,6 +830,277 @@ object StringstarBiomeRenderer {
                 topLeft = Offset(sx - corePx * 0.5f, sy - corePx * 0.5f),
                 size = Size(corePx, corePx)
             )
+        }
+    }
+
+    private fun drawKnightClimbWallRunes(
+        drawScope: DrawScope,
+        tileSize: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float,
+        reduceFlashing: Boolean
+    ) {
+        val wallRightX = (RealmLayout.SKY_CLIMB_WALL_RIGHT_TX + 1) * tileSize
+        val startRow = RealmLayout.SKY_CLIMB_WALL_TOP_ROW + 1
+        val endRow = RealmLayout.SKY_CLIMB_WALL_BOTTOM_ROW - 1
+        val stripTopY = startRow * tileSize
+        val stripBottomY = (RealmLayout.SKY_CLIMB_WALL_BOTTOM_ROW + 1) * tileSize
+
+        if (wallRightX + 20f < cameraOriginX || wallRightX - 16f > camRight ||
+            stripBottomY + 8f < cameraOriginY || stripTopY - 8f > camBottom
+        ) {
+            return
+        }
+
+        val edgeX = ((wallRightX - cameraOriginX) * worldScale).roundToInt().toFloat()
+        val px = maxOf(1.5f, 2f * worldScale)
+        val stripPulse = if (reduceFlashing) {
+            0.72f
+        } else {
+            0.55f + 0.45f * sin((timeSec * 1.9f).toDouble()).toFloat()
+        }
+
+        // Lajur tipis energi emas-amber pada sisi kanan tebing panjat tx 128.
+        drawScope.drawRect(
+            color = CLIMB_RUNE_GLOW_COLOR.copy(alpha = 0.24f * stripPulse),
+            topLeft = Offset(edgeX - px, (stripTopY - cameraOriginY) * worldScale),
+            size = Size(px * 2.5f, (stripBottomY - stripTopY) * worldScale)
+        )
+        drawScope.drawRect(
+            color = CLIMB_RUNE_CORE_COLOR.copy(alpha = 0.48f * stripPulse),
+            topLeft = Offset(edgeX - px * 0.4f, (stripTopY - cameraOriginY) * worldScale),
+            size = Size(maxOf(1f, 1.2f * worldScale), (stripBottomY - stripTopY) * worldScale)
+        )
+
+        // Chevron rune panjat ke atas & suar hangat pada setiap ubin baris 8..14.
+        for (row in startRow..endRow) {
+            val worldY = row * tileSize + tileSize * 0.5f
+            if (worldY + 14f < cameraOriginY || worldY - 14f > camBottom) continue
+
+            val wave = if (reduceFlashing) {
+                0.78f
+            } else {
+                0.42f + 0.58f * (0.5f + 0.5f * sin((timeSec * 3.0f + row * 0.65f).toDouble()).toFloat())
+            }
+            val cx = ((wallRightX + 6f - cameraOriginX) * worldScale).roundToInt().toFloat()
+            val cy = ((worldY - cameraOriginY) * worldScale).roundToInt().toFloat()
+
+            drawScope.drawCircle(
+                color = CLIMB_RUNE_GLOW_COLOR.copy(alpha = 0.22f * wave),
+                radius = (8.5f + 1.5f * wave) * worldScale,
+                center = Offset(cx, cy)
+            )
+
+            // Chevron 5 piksel menunjuk ke atas sebagai penanda jelas jalur panjat Knight.
+            val brightColor = CLIMB_RUNE_BRIGHT_COLOR.copy(alpha = 0.92f * wave)
+            val coreColor = CLIMB_RUNE_CORE_COLOR.copy(alpha = 0.85f * wave)
+            drawScope.drawRect(
+                color = brightColor,
+                topLeft = Offset(cx - px * 0.5f, cy - 2f * px),
+                size = Size(px, px)
+            )
+            drawScope.drawRect(
+                color = coreColor,
+                topLeft = Offset(cx - 1.5f * px, cy - px),
+                size = Size(px, px)
+            )
+            drawScope.drawRect(
+                color = coreColor,
+                topLeft = Offset(cx + 0.5f * px, cy - px),
+                size = Size(px, px)
+            )
+            drawScope.drawRect(
+                color = CLIMB_RUNE_GLOW_COLOR.copy(alpha = 0.78f * wave),
+                topLeft = Offset(cx - 2.5f * px, cy),
+                size = Size(px, px)
+            )
+            drawScope.drawRect(
+                color = CLIMB_RUNE_GLOW_COLOR.copy(alpha = 0.78f * wave),
+                topLeft = Offset(cx + 1.5f * px, cy),
+                size = Size(px, px)
+            )
+
+            // Titik suar kecil menempel pada permukaan batu tebing.
+            drawScope.drawRect(
+                color = brightColor,
+                topLeft = Offset(edgeX - px * 0.3f, cy + 3.2f * px),
+                size = Size(px, px)
+            )
+        }
+    }
+
+    private fun drawFrostCitadelAtmosphere(
+        drawScope: DrawScope,
+        platforms: List<HellArenaPlatform>,
+        tileSize: Float,
+        cameraOriginX: Float,
+        cameraOriginY: Float,
+        camRight: Float,
+        camBottom: Float,
+        worldScale: Float,
+        timeSec: Float,
+        reduceFlashing: Boolean
+    ) {
+        val px = maxOf(1.5f, 2f * worldScale)
+        for (i in platforms.indices) {
+            val plat = platforms[i]
+            if (plat.sectionIndex != 7 || !plat.isFloatingIsland) continue
+
+            val deckLeft = plat.leftX
+            val deckRight = plat.rightX
+            val deckTopY = plat.surfaceY
+            val deckBottomY = plat.surfaceY + plat.thicknessTiles * tileSize
+            if (deckRight + 32f < cameraOriginX || deckLeft - 32f > camRight ||
+                deckBottomY + 32f < cameraOriginY || deckTopY - 160f > camBottom
+            ) {
+                continue
+            }
+
+            val deckW = deckRight - deckLeft
+            val pulse = if (reduceFlashing) {
+                0.76f
+            } else {
+                0.60f + 0.40f * sin((timeSec * 1.45f).toDouble()).toFloat()
+            }
+
+            // Aura es glasial lembut di atas dan sekitar permukaan Deck C (Frost Citadel).
+            val visLeft = maxOf(deckLeft, cameraOriginX - 48f)
+            val visRight = minOf(deckRight, camRight + 48f)
+            if (visRight > visLeft) {
+                val stripScreenX = (visLeft - cameraOriginX) * worldScale
+                val stripScreenW = (visRight - visLeft) * worldScale
+                val topScreenY = (deckTopY - cameraOriginY) * worldScale
+                drawScope.drawRect(
+                    color = FROST_AURA_COLOR.copy(alpha = 0.14f * pulse),
+                    topLeft = Offset(stripScreenX, topScreenY - 18f * worldScale),
+                    size = Size(stripScreenW, 22f * worldScale)
+                )
+                drawScope.drawRect(
+                    color = FROST_RIM_COLOR.copy(alpha = 0.56f * pulse),
+                    topLeft = Offset(stripScreenX, topScreenY - px * 0.6f),
+                    size = Size(stripScreenW, maxOf(1.5f, 2.2f * worldScale))
+                )
+                drawScope.drawRect(
+                    color = FROST_CORE_COLOR.copy(alpha = 0.72f * pulse),
+                    topLeft = Offset(stripScreenX, topScreenY - px * 0.35f),
+                    size = Size(stripScreenW, maxOf(1f, 1.1f * worldScale))
+                )
+                // Tepi bawah berlapis es biru tua.
+                drawScope.drawRect(
+                    color = FROST_CRYSTAL_DEEP_COLOR.copy(alpha = 0.42f),
+                    topLeft = Offset(stripScreenX, (deckBottomY - 2f - cameraOriginY) * worldScale),
+                    size = Size(stripScreenW, maxOf(1.5f, 3f * worldScale))
+                )
+            }
+
+            // Kabut aura glasial oval halus mengambang di sepanjang arena Deck C.
+            for (auraIdx in 0 until 4) {
+                val wx = deckLeft + deckW * (0.14f + auraIdx * 0.24f) +
+                    if (reduceFlashing) 0f else sin((timeSec * 0.55f + auraIdx * 1.6f).toDouble()).toFloat() * 14f
+                val w = 220f * worldScale
+                val h = 44f * worldScale
+                val sx = (wx - cameraOriginX) * worldScale - w * 0.5f
+                val sy = (deckTopY - 10f - cameraOriginY) * worldScale - h * 0.5f
+                if (wx + 120f < cameraOriginX || wx - 120f > camRight) continue
+                drawScope.drawOval(
+                    color = FROST_AURA_COLOR.copy(alpha = 0.11f * pulse),
+                    topLeft = Offset(sx, sy),
+                    size = Size(w, h)
+                )
+            }
+
+            // Kristal es di tepi atas & es gantung (icicle) di sisi bawah Deck C setiap 2 ubin.
+            val stepPx = tileSize * 2f
+            var clusterX = deckLeft + tileSize
+            var clusterIdx = 0
+            while (clusterX < deckRight - 8f) {
+                if (clusterX + 16f >= cameraOriginX && clusterX - 16f <= camRight) {
+                    val sx = ((clusterX - cameraOriginX) * worldScale).roundToInt().toFloat()
+                    val topY = ((deckTopY - cameraOriginY) * worldScale).roundToInt().toFloat()
+                    val botY = ((deckBottomY - cameraOriginY) * worldScale).roundToInt().toFloat()
+                    val spireH = (3f + (clusterIdx % 3)) * px
+                    val icicleH = (3f + ((clusterIdx + 1) % 3)) * px
+                    val crystalGlow = if (reduceFlashing) {
+                        0.82f
+                    } else {
+                        0.66f + 0.34f * sin((timeSec * 2.1f + clusterIdx * 0.9f).toDouble()).toFloat()
+                    }
+
+                    // Kristal es atas (lebar dasar + ujung tajam).
+                    drawScope.drawRect(
+                        color = FROST_CRYSTAL_DEEP_COLOR.copy(alpha = 0.72f),
+                        topLeft = Offset(sx - px, topY - spireH * 0.55f),
+                        size = Size(px * 2f, spireH * 0.55f)
+                    )
+                    drawScope.drawRect(
+                        color = FROST_RIM_COLOR.copy(alpha = 0.88f * crystalGlow),
+                        topLeft = Offset(sx - px * 0.5f, topY - spireH),
+                        size = Size(px, spireH)
+                    )
+                    drawScope.drawRect(
+                        color = FROST_CORE_COLOR.copy(alpha = 0.94f * crystalGlow),
+                        topLeft = Offset(sx - px * 0.3f, topY - spireH),
+                        size = Size(maxOf(1f, px * 0.6f), px)
+                    )
+
+                    // Icicle es gantung di bagian bawah pulau langit Deck C.
+                    drawScope.drawRect(
+                        color = FROST_CRYSTAL_DEEP_COLOR.copy(alpha = 0.74f),
+                        topLeft = Offset(sx - px, botY),
+                        size = Size(px * 2f, px)
+                    )
+                    drawScope.drawRect(
+                        color = FROST_RIM_COLOR.copy(alpha = 0.82f * crystalGlow),
+                        topLeft = Offset(sx - px * 0.5f, botY + px),
+                        size = Size(px, icicleH - px)
+                    )
+                }
+                clusterX += stepPx
+                clusterIdx += 1
+            }
+
+            // Kepingan salju halus yang melayang turun di seluruh arena Frost Citadel Deck C.
+            val fallTopY = deckTopY - 148f
+            val fallSpanY = 176f
+            val flakeSize = maxOf(1.5f, 2.0f * worldScale)
+            for (f in 0 until FROST_SNOWFLAKE_COUNT) {
+                val seed = f * 2.37f + 0.6f
+                val progress = if (reduceFlashing) {
+                    (0.12f + f * 0.037f) % 1f
+                } else {
+                    (timeSec * (0.14f + (f % 4) * 0.03f) + f * 0.137f) % 1f
+                }
+                val baseX = deckLeft + 12f + ((f + 0.5f) / FROST_SNOWFLAKE_COUNT) * (deckW - 24f)
+                val sway = if (reduceFlashing) 0f else sin((progress * TWO_PI + seed).toDouble()).toFloat() * 14f
+                val wx = baseX + sway
+                val wy = fallTopY + progress * fallSpanY
+                if (wx + 8f < cameraOriginX || wx - 8f > camRight ||
+                    wy + 8f < cameraOriginY || wy - 8f > camBottom
+                ) {
+                    continue
+                }
+                val fade = when {
+                    progress < 0.14f -> progress / 0.14f
+                    progress > 0.82f -> ((1f - progress) / 0.18f).coerceAtLeast(0f)
+                    else -> 1f
+                }
+                val sx = ((wx - cameraOriginX) * worldScale).roundToInt().toFloat()
+                val sy = ((wy - cameraOriginY) * worldScale).roundToInt().toFloat()
+                val size = if (f % 3 == 0) flakeSize * 1.4f else flakeSize
+                drawScope.drawRect(
+                    color = if ((f and 1) == 0) {
+                        FROST_CORE_COLOR.copy(alpha = 0.86f * fade)
+                    } else {
+                        FROST_RIM_COLOR.copy(alpha = 0.68f * fade)
+                    },
+                    topLeft = Offset(sx, sy),
+                    size = Size(size, size)
+                )
+            }
         }
     }
 

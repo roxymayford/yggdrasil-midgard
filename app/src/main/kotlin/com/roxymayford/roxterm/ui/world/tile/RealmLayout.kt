@@ -219,6 +219,14 @@ object RealmLayout {
     const val TWILIGHT_BRIDGE_START_TX = 75
     const val TWILIGHT_BRIDGE_END_TX = 86
 
+    // Menara tebing panjat khusus Knight & dataran tempur Pulau Langit tinggi (row 7).
+    const val SKY_CLIMB_WALL_LEFT_TX = 127
+    const val SKY_CLIMB_WALL_RIGHT_TX = 128
+    const val SKY_CLIMB_WALL_TOP_ROW = 7
+    const val SKY_CLIMB_WALL_BOTTOM_ROW = 15
+    const val SKY_ISLAND_ROW = 7
+    const val SKY_FROST_DIVIDER_TX = 66
+
     private const val BASE_SIDE_BOOTHS = 10
     private const val BASE_CENTER_TILE_X =
         HELL_TOTAL_WIDTH_TILES + EARTH_LEFT_RADIUS_TILES
@@ -322,7 +330,7 @@ object RealmLayout {
         builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
 
         val torches = ArrayList<TorchAnchor>(boothCount + 20)
-        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(18)
+        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(23)
 
         fun fillSolidMossyTerrace(x0: Int, x1: Int, surfaceRow: Int) {
             builder.fillRect(x0, surfaceRow, x1, surfaceRow, TileType.OBSIDIAN_TOP)
@@ -427,6 +435,24 @@ object RealmLayout {
         addFloatingSkyIsland(sectionIndex = 1, x0 = 130, x1 = 136, topRow = 14)
         addTerracottaLedge(sectionIndex = 1, x0 = 137, x1 = 141, row = 16, trimRight = true)
         addTerracottaLedge(sectionIndex = 1, x0 = 142, x1 = 146, row = 18, trimRight = true)
+
+        // ── MENARA TEBING PANJAT KHUSUS KNIGHT (tx 127..128, row 8..15; row 16..19 tetap terbuka!) ──
+        builder.fillRect(
+            SKY_CLIMB_WALL_LEFT_TX,
+            SKY_CLIMB_WALL_TOP_ROW + 1,
+            SKY_CLIMB_WALL_RIGHT_TX,
+            SKY_CLIMB_WALL_BOTTOM_ROW,
+            TileType.OBSIDIAN_BRICK
+        )
+
+        // ── SECTION 6 · SKY-ISLAND LOWER & MID ARENAS (row 7: Deck A, Bridge A-B, Deck B) ──
+        addFloatingSkyIsland(sectionIndex = 6, x0 = 104, x1 = 128, topRow = SKY_ISLAND_ROW)
+        addTerracottaLedge(sectionIndex = 6, x0 = 100, x1 = 103, row = SKY_ISLAND_ROW)
+        addFloatingSkyIsland(sectionIndex = 6, x0 = 70, x1 = 99, topRow = SKY_ISLAND_ROW)
+
+        // ── SECTION 7 · FROST CITADEL SKY-ISLAND (row 7: Bridge B-C, Deck C Boss Phase 3) ──
+        addTerracottaLedge(sectionIndex = 7, x0 = SKY_FROST_DIVIDER_TX, x1 = 69, row = SKY_ISLAND_ROW)
+        addFloatingSkyIsland(sectionIndex = 7, x0 = 34, x1 = 65, topRow = SKY_ISLAND_ROW)
 
         // Lentera penyambut di gerbang masuk Surga.
         torches.add(

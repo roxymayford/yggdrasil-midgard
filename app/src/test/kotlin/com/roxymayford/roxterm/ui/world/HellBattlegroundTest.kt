@@ -51,14 +51,17 @@ class HellBattlegroundTest {
         assertTrue(pvfxManifest.isFile, "pvfx_pack.json must exist")
         val pvfxJson = Json.parseToJsonElement(pvfxManifest.readText()).jsonObject
         val effects = pvfxJson["effects"]?.jsonObject ?: error("effects missing")
-        assertEquals(48, effects.size, "Expected 48 PVFX strips (including 6 status_* strips)")
+        assertEquals(51, effects.size, "Expected 51 PVFX strips (including wall & frost strips)")
         val requiredStatusStrips = listOf(
             "status_buff_aura",
             "status_overdrive_surge",
             "status_monster_enrage",
             "status_debuff_poison",
             "status_debuff_curse",
-            "status_debuff_burn_break"
+            "status_debuff_burn_break",
+            "wall_slide_sparks",
+            "wall_jump_kick",
+            "frost_ice_wall"
         )
         for (statusId in requiredStatusStrips) {
             assertTrue(effects.containsKey(statusId), "Missing status PVFX strip: $statusId")
@@ -76,7 +79,7 @@ class HellBattlegroundTest {
         assertTrue(actorsManifest.isFile, "hell_actors.json must exist")
         val actorsJson = Json.parseToJsonElement(actorsManifest.readText()).jsonObject
         val actors = actorsJson["actors"]?.jsonObject ?: error("actors missing")
-        assertEquals(9, actors.size, "Expected 9 actors in hell_actors.json")
+        assertEquals(17, actors.size, "Expected 17 actors in hell_actors.json")
         val requiredActors = listOf(
             "nightborne",
             "hell_knight",
@@ -86,12 +89,25 @@ class HellBattlegroundTest {
             "demon_lord",
             "undead_executioner",
             "reaper_wraith",
-            "mimic"
+            "mimic",
+            "frost_guardian",
+            "necromancer",
+            "minotaur",
+            "gorgon",
+            "kitsune",
+            "goblin",
+            "mushroom",
+            "flying_eye"
         )
         for (req in requiredActors) {
             val obj = actors[req]?.jsonObject ?: error("Missing actor $req")
             val img = obj["image"]?.jsonPrimitive?.content.orEmpty()
             assertTrue(File(actorsDir, img).isFile, "Missing sheet PNG for $req: $img")
+        }
+        val knightAnims = actors["hell_knight"]?.jsonObject?.get("animations")?.jsonObject
+            ?: error("hell_knight animations missing")
+        for (wallClip in listOf("wall_hang", "wall_slide", "wall_climb")) {
+            assertTrue(knightAnims.containsKey(wallClip), "hell_knight missing animation: $wallClip")
         }
 
         val propsDir = File(root, "app/src/main/assets/props/stringstar")
@@ -304,11 +320,12 @@ class HellBattlegroundTest {
         assertFalse(ctrl.isBattleModeActive)
         assertFalse(initEvents.enteredBattleModeNow)
         assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
-        assertEquals(18, ctrl.platforms.size)
+        assertEquals(23, ctrl.platforms.size)
 
         val patrollingMobs = ctrl.enemies.filter {
             it.kind != HellEnemyKind.DEMON_LORD &&
                 it.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
+                it.kind != HellEnemyKind.FROST_GUARDIAN &&
                 it.kind != HellEnemyKind.MIMIC &&
                 it.isAlive
         }
@@ -335,10 +352,13 @@ class HellBattlegroundTest {
         )
         val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
         val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
+        val frost = ctrl.enemies.first { it.kind == HellEnemyKind.FROST_GUARDIAN }
         assertEquals(HellEnemyAiState.IDLE, boss.aiState)
         assertFalse(boss.bossAwakened)
         assertEquals(HellEnemyAiState.IDLE, exec.aiState)
         assertFalse(exec.bossAwakened)
+        assertEquals(HellEnemyAiState.IDLE, frost.aiState)
+        assertFalse(frost.bossAwakened)
     }
 
     @Test
@@ -739,12 +759,14 @@ class HellBattlegroundTest {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
-        assertEquals(18, world.hellBattlePlatforms.size)
+        assertEquals(23, world.hellBattlePlatforms.size)
 
         val worm = ctrl.enemies.first { it.kind == HellEnemyKind.FIRE_WORM }
         val wizard = ctrl.enemies.first { it.kind == HellEnemyKind.EVIL_WIZARD }
 
         fun sectionBoundsFor(secIdx: Int): Pair<Float, Float> = when (secIdx) {
+            7 -> 34f * RealmLayout.TILE_SIZE to 69f * RealmLayout.TILE_SIZE
+            6 -> 70f * RealmLayout.TILE_SIZE to 129f * RealmLayout.TILE_SIZE
             5 -> RealmLayout.TILE_SIZE * 1.5f to world.hellLastBossRightX - 16f
             4 -> world.hellLastBossRightX + 16f to world.hellBossSanctumRightX - 16f
             3 -> world.hellBossSanctumRightX + 16f to world.hellThresholdRightX - 16f
@@ -1067,7 +1089,11 @@ class HellBattlegroundTest {
 
         // Bunuh cukup banyak mob via Burn DoT inside step() agar Soul Energy mencapai 100f dan emit energySurge!
         val targetsToKill = ctrl.enemies.filter {
-            it.isAlive && !it.isDisguisedChest && it.kind != HellEnemyKind.DEMON_LORD && it.kind != HellEnemyKind.UNDEAD_EXECUTIONER
+            it.isAlive &&
+                !it.isDisguisedChest &&
+                it.kind != HellEnemyKind.DEMON_LORD &&
+                it.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
+                it.kind != HellEnemyKind.FROST_GUARDIAN
         }
         var sawEnergySurgeCue = false
         for (mob in targetsToKill) {
@@ -1411,5 +1437,208 @@ class HellBattlegroundTest {
             assertTrue(boss.maxHp >= 5600f * 0.95f)
             assertTrue(exec.maxHp >= 7400f * 0.95f)
         }
+    }
+
+    @Test
+    fun `boss respawn is 30 to 60 minutes and mob respawn is 2 to 10 minutes across difficulties`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        val bossKinds = setOf(
+            HellEnemyKind.DEMON_LORD,
+            HellEnemyKind.UNDEAD_EXECUTIONER,
+            HellEnemyKind.FROST_GUARDIAN
+        )
+        val expectedBossSec = mapOf(
+            HellDifficulty.EASY to 1800f,
+            HellDifficulty.NORMAL to 2700f,
+            HellDifficulty.HARD to 3600f
+        )
+        val expectedSkelSec = mapOf(
+            HellDifficulty.EASY to 120f,
+            HellDifficulty.NORMAL to 180f,
+            HellDifficulty.HARD to 240f
+        )
+        for (diff in HellDifficulty.entries) {
+            ctrl.setDifficulty(diff, world)
+            for (kind in HellEnemyKind.entries) {
+                val dur = ctrl.respawnDurationFor(kind)
+                if (kind in bossKinds) {
+                    assertEquals(expectedBossSec[diff], dur, "Boss respawn mismatch for $kind on $diff")
+                    assertTrue(dur in 1800f..3600f)
+                } else if (kind == HellEnemyKind.REAPER_WRAITH) {
+                    assertTrue(dur >= 99_000f)
+                } else {
+                    assertTrue(dur in 120f..600f, "Mob respawn for $kind on $diff ($dur) must be 120..600s")
+                }
+            }
+            assertEquals(expectedSkelSec[diff], ctrl.respawnDurationFor(HellEnemyKind.SKELETON))
+        }
+    }
+
+    @Test
+    fun `sky island roster places necromancer first hovering flying eye and frost guardian phase 3 boss`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val tile = RealmLayout.TILE_SIZE.toFloat()
+
+        val sec6Alive = ctrl.enemies.filter { it.sectionIndex == 6 && it.isAlive }
+        assertEquals(HellEnemyKind.NECROMANCER, sec6Alive.first().kind, "Necromancer must spawn first on Deck A")
+        val necro = sec6Alive.first()
+        assertEquals(121f * tile + 16f, necro.homeX, 0.01f)
+        assertTrue(sec6Alive.all { it.slotId == necro.slotId || it.homeX < necro.homeX })
+        val sec6Kinds = sec6Alive.map { it.kind }.toSet()
+        for (expected in listOf(
+            HellEnemyKind.NECROMANCER,
+            HellEnemyKind.GOBLIN,
+            HellEnemyKind.MUSHROOM,
+            HellEnemyKind.MINOTAUR,
+            HellEnemyKind.GORGON,
+            HellEnemyKind.KITSUNE,
+            HellEnemyKind.FLYING_EYE
+        )) {
+            assertTrue(expected in sec6Kinds, "Missing Sky-Island mob $expected in section 6")
+        }
+
+        val eye = ctrl.enemies.first { it.kind == HellEnemyKind.FLYING_EYE }
+        val eyeStartHomeY = eye.homeY
+        assertTrue(eyeStartHomeY < RealmLayout.SKY_ISLAND_ROW * tile - 32f)
+        repeat(20) {
+            ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
+            assertTrue(abs(eye.y - eyeStartHomeY) <= 15f, "Flying Eye must hover without falling (y=${eye.y})")
+        }
+
+        val frost = ctrl.enemies.first { it.kind == HellEnemyKind.FROST_GUARDIAN }
+        assertEquals(7, frost.sectionIndex)
+        assertTrue(ctrl.tryEnterBattleMode(frost.x + 120f, frost.y, world))
+        val awakeEv = ctrl.step(0.05f, world, frost.x + 120f, frost.y, 0f, 0f, true, false)
+        assertEquals(HellSection.SEC_7_FROST_CITADEL, ctrl.currentSection)
+        assertTrue(frost.bossAwakened)
+        assertTrue(awakeEv.audioCues.bossBgmActive)
+
+        frost.hp = frost.maxHp * 0.58f
+        ctrl.step(0.05f, world, frost.x + 120f, frost.y, 0f, 0f, true, false)
+        assertTrue(frost.phaseTwoTriggered)
+        assertTrue(ctrl.buildHudSnapshot().activeBossPhaseTwo)
+        assertFalse(ctrl.buildHudSnapshot().activeBossPhaseThree)
+
+        frost.hp = frost.maxHp * 0.28f
+        ctrl.step(0.05f, world, frost.x + 120f, frost.y, 0f, 0f, true, false)
+        assertTrue(frost.phaseThreeTriggered)
+        assertTrue(ctrl.buildHudSnapshot().activeBossPhaseThree)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "frost_ice_wall" })
+    }
+
+    @Test
+    fun `knight wall climb triggers wall clips and pvfx while shadow shows blocked climb hint`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        val wallX = 129f * RealmLayout.TILE_SIZE + 10f
+        val wallY = 12f * RealmLayout.TILE_SIZE
+        assertTrue(ctrl.tryEnterBattleMode(wallX, wallY, world))
+
+        repeat(6) {
+            ctrl.step(
+                dtSec = 0.05f,
+                world = world,
+                playerX = wallX,
+                playerY = wallY,
+                playerVx = 0f,
+                playerVy = -132f,
+                playerGrounded = false,
+                isNearYggdrasil = false,
+                playerWallClinging = true,
+                playerWallClimbing = true,
+                playerWallDir = -1
+            )
+        }
+        assertEquals("wall_climb", ctrl.heroAnimClip)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "wall_slide_sparks" })
+
+        ctrl.step(
+            dtSec = 0.05f,
+            world = world,
+            playerX = wallX,
+            playerY = wallY,
+            playerVx = 0f,
+            playerVy = 48f,
+            playerGrounded = false,
+            isNearYggdrasil = false,
+            playerWallClinging = true,
+            playerWallClimbing = false,
+            playerWallDir = -1
+        )
+        assertEquals("wall_slide", ctrl.heroAnimClip)
+
+        ctrl.step(
+            dtSec = 0.05f,
+            world = world,
+            playerX = wallX,
+            playerY = wallY,
+            playerVx = 0f,
+            playerVy = 0f,
+            playerGrounded = false,
+            isNearYggdrasil = false,
+            playerWallClinging = true,
+            playerWallClimbing = false,
+            playerWallDir = -1,
+            playerJustWallJumped = true
+        )
+        assertEquals("wall_hang", ctrl.heroAnimClip)
+        assertTrue(ctrl.activeVfx.any { it.active && it.stripId == "wall_jump_kick" })
+
+        // NightBorne mendorong dinding panjat memicu petunjuk ganti ke Knight.
+        ctrl.selectForm(HellHeroForm.NIGHTBORNE)
+        ctrl.step(
+            dtSec = 0.05f,
+            world = world,
+            playerX = wallX,
+            playerY = wallY,
+            playerVx = 0f,
+            playerVy = 0f,
+            playerGrounded = false,
+            isNearYggdrasil = false,
+            playerBlockedClimbWall = true
+        )
+        assertTrue(ctrl.floatingTexts.any { it.active && it.text == "GANTI KE KNIGHT UNTUK MANJAT!" })
+    }
+
+    @Test
+    fun `returning to earth heals wounded bosses and mobs gradually and resets phases above 75 percent`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val demonLord = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+        val frost = ctrl.enemies.first { it.kind == HellEnemyKind.FROST_GUARDIAN }
+        val skel = ctrl.enemies.first { it.kind == HellEnemyKind.SKELETON && it.isAlive }
+
+        assertTrue(ctrl.tryEnterBattleMode(demonLord.x, demonLord.y, world))
+        demonLord.hp = demonLord.maxHp * 0.20f
+        demonLord.phaseTwoTriggered = true
+        frost.hp = frost.maxHp * 0.20f
+        frost.phaseTwoTriggered = true
+        frost.phaseThreeTriggered = true
+        skel.hp = skel.maxHp * 0.20f
+
+        // Keluar ke Bumi selama 10 detik (200 tick @ 0.05s): pemulihan bertahap, TIDAK langsung penuh!
+        repeat(200) {
+            ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
+        }
+        assertFalse(ctrl.isBattleModeActive)
+        for (entity in listOf(demonLord, frost, skel)) {
+            val frac = entity.hp / entity.maxHp
+            assertTrue(frac > 0.20f, "${entity.kind} must heal gradually on return to Earth, got $frac")
+            assertTrue(frac < 0.95f, "${entity.kind} must NOT instant-full-heal after 10s, got $frac")
+        }
+
+        // Lanjutkan 65 detik di Bumi agar kedua boss melewati > 75% HP dan fase ter-reset.
+        repeat(1300) {
+            ctrl.step(0.05f, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
+        }
+        assertTrue(demonLord.hp > 0.75f * demonLord.maxHp)
+        assertTrue(frost.hp > 0.75f * frost.maxHp)
+        assertFalse(demonLord.phaseTwoTriggered, "Demon Lord phaseTwoTriggered must reset above 75% HP")
+        assertFalse(frost.phaseTwoTriggered, "Frost Guardian phaseTwoTriggered must reset above 75% HP")
+        assertFalse(frost.phaseThreeTriggered, "Frost Guardian phaseThreeTriggered must reset above 75% HP")
     }
 }

@@ -35,7 +35,7 @@ class RealmLayoutTest {
         assertEquals(768f, map.worldHeightPx)
         assertEquals(12, world.booths.size)
 
-        // Stringstar/Hell 154 tile (5 section: tx 0..153) dengan 18 platform arena & 0 bilik agen,
+        // Stringstar/Hell 154 tile (7 seksi termasuk Sky-Island) dengan 23 platform arena & 0 bilik agen,
         // Bumi tx 154..226 (73 tile, center 203), Surga tx 227..313 (87 tile, 10 bilik dasar).
         assertEquals(203, bounds.centerTileX)
         assertEquals(153, bounds.hellEndTileX)
@@ -53,12 +53,14 @@ class RealmLayoutTest {
         assertEquals(88 * 32f, world.hellThresholdRightX)
         assertEquals(122 * 32f, world.hellArcaneHallsRightX)
 
-        assertEquals(18, world.hellBattlePlatforms.size)
+        assertEquals(23, world.hellBattlePlatforms.size)
         val sec1Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 1 }
         val sec2Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 2 }
         val sec3Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 3 }
         val sec4Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 4 }
         val sec5Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 5 }
+        val sec6Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 6 }
+        val sec7Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 7 }
         assertEquals(3, sec1Plats.size)
         assertEquals(1, sec1Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
         assertEquals(9, sec2Plats.size)
@@ -68,6 +70,10 @@ class RealmLayoutTest {
         assertEquals(1, sec4Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
         assertEquals(3, sec5Plats.size)
         assertEquals(1, sec5Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
+        assertEquals(3, sec6Plats.size)
+        assertEquals(2, sec6Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
+        assertEquals(2, sec7Plats.size)
+        assertEquals(1, sec7Plats.count { it.isFloatingIsland && it.thicknessTiles == 2 })
 
         assertEquals(WorldZone.HELL, bounds.zoneAtTile(95))
         assertEquals(WorldZone.HELL, bounds.zoneAtTile(153))
@@ -232,8 +238,8 @@ class RealmLayoutTest {
             }
         }
 
-        // Seluruh 18 platform battleground Stringstar: 7 pulau langit padat 2-ubin & 11 balkon/cantilever terakota one-way.
-        assertEquals(18, world.hellBattlePlatforms.size)
+        // Seluruh 23 platform battleground Stringstar & Sky-Island: 10 pulau langit padat 2-ubin & 13 one-way.
+        assertEquals(23, world.hellBattlePlatforms.size)
         for (plat in world.hellBattlePlatforms) {
             val platRow = (plat.surfaceY / map.tileSize).toInt()
             val startTx = (plat.leftX / map.tileSize).toInt()
@@ -241,7 +247,11 @@ class RealmLayoutTest {
             if (plat.isFloatingIsland) {
                 assertEquals(2, plat.thicknessTiles, "Pulau langit Stringstar wajib setebal 2 tile")
                 assertTrue(endTx - startTx + 1 >= 4, "Pulau langit section ${plat.sectionIndex} harus >= 4 tile")
-                assertTrue(platRow in 12..15, "Pulau langit harus di row 12..15, didapat $platRow")
+                if (plat.sectionIndex >= 6) {
+                    assertEquals(RealmLayout.SKY_ISLAND_ROW, platRow, "Sky-Island Deck harus di row 7")
+                } else {
+                    assertTrue(platRow in 12..15, "Pulau langit harus di row 12..15, didapat $platRow")
+                }
                 for (tx in startTx..endTx) {
                     assertEquals(TileType.OBSIDIAN_TOP, map.tileAt(tx, platRow))
                     assertEquals(TileType.OBSIDIAN_BRICK, map.tileAt(tx, platRow + 1))
@@ -249,7 +259,11 @@ class RealmLayoutTest {
             } else {
                 assertEquals(1, plat.thicknessTiles, "Cantilever terakota wajib setebal 1 tile")
                 assertTrue(endTx - startTx + 1 >= 2, "Cantilever section ${plat.sectionIndex} harus >= 2 tile")
-                assertTrue(platRow in 14..18, "Cantilever terakota harus di row 14..18, didapat $platRow")
+                if (plat.sectionIndex >= 6) {
+                    assertEquals(RealmLayout.SKY_ISLAND_ROW, platRow, "Jembatan Sky-Island harus di row 7")
+                } else {
+                    assertTrue(platRow in 14..18, "Cantilever terakota harus di row 14..18, didapat $platRow")
+                }
                 for (tx in startTx..endTx) {
                     assertEquals(TileType.ONE_WAY_HELL, map.tileAt(tx, platRow))
                 }
@@ -839,5 +853,112 @@ class RealmLayoutTest {
         // Puncak obelisk (sprite 340 px * scale) tetap di dalam dunia (row >= 0).
         val topY = StringstarBiomeRenderer.FLYING_OBELISK_WORLD_Y - 340f * StringstarBiomeRenderer.FLYING_OBELISK_SCALE
         assertTrue(topY >= 0f, "Puncak obelisk tidak boleh keluar dari atas dunia")
+    }
+
+    @Test
+    fun `climb tower archway stays open and only knight climbs onto sky island deck a`() {
+        val world = RealmLayout.build(agentCount = 5)
+        val map = world.tileMap
+        val tile = RealmLayout.TILE_SIZE.toFloat()
+        val tuning = PlatformerTuning()
+
+        // Menara tebing panjat (tx 127..128, row 8..15) solid OBSIDIAN_BRICK dengan gerbang bawah terbuka.
+        for (tx in RealmLayout.SKY_CLIMB_WALL_LEFT_TX..RealmLayout.SKY_CLIMB_WALL_RIGHT_TX) {
+            for (row in (RealmLayout.SKY_CLIMB_WALL_TOP_ROW + 1)..RealmLayout.SKY_CLIMB_WALL_BOTTOM_ROW) {
+                assertEquals(TileType.OBSIDIAN_BRICK, map.tileAt(tx, row))
+                assertTrue(map.isSolid(tx, row))
+            }
+        }
+        for (row in 16..19) {
+            assertEquals(TileType.AIR, map.tileAt(127, row))
+            assertFalse(map.isSolid(127, row))
+        }
+        for (row in 16..18) {
+            assertEquals(TileType.AIR, map.tileAt(128, row))
+            assertFalse(map.isSolid(128, row))
+        }
+        assertEquals(TileType.OBSIDIAN_TOP, map.tileAt(128, 19))
+
+        // Verifikasi 3 deck & 2 jembatan di row 7.
+        val deckA = world.hellBattlePlatforms.first {
+            it.sectionIndex == 6 && it.isFloatingIsland && it.rightX > 120f * tile
+        }
+        val deckB = world.hellBattlePlatforms.first {
+            it.sectionIndex == 6 && it.isFloatingIsland && it.leftX < 75f * tile
+        }
+        val deckC = world.hellBattlePlatforms.single { it.sectionIndex == 7 && it.isFloatingIsland }
+        assertEquals(104f * tile, deckA.leftX, 0.01f)
+        assertEquals(129f * tile, deckA.rightX, 0.01f)
+        assertEquals(70f * tile, deckB.leftX, 0.01f)
+        assertEquals(100f * tile, deckB.rightX, 0.01f)
+        assertEquals(34f * tile, deckC.leftX, 0.01f)
+        assertEquals(66f * tile, deckC.rightX, 0.01f)
+
+        // 1. Shadow/Devil (`canWallClimb = false`) dari Pulau Langit Sec 1 (tx 130, row 14) tertahan & gagal ke Deck A.
+        val shadow = PlayerBody(posX = 130f * tile + 16f, posY = 14f * tile, grounded = true)
+        var shadowBlocked = false
+        var shadowReachedDeckA = false
+        repeat(180) {
+            PlatformerPhysics.step(
+                body = shadow,
+                input = InputState(left = true, jumpPressed = (it == 0), jumpHeld = true),
+                tileMap = map,
+                tuning = tuning,
+                canWallClimb = false
+            )
+            if (shadow.blockedClimbWallThisTick) shadowBlocked = true
+            if (shadow.grounded && abs(shadow.posY - 7f * tile) < 0.5f) shadowReachedDeckA = true
+        }
+        assertTrue(shadowBlocked, "Shadow/Devil must trigger blockedClimbWallThisTick on the climb wall")
+        assertFalse(shadowReachedDeckA, "Shadow/Devil must NOT climb onto Sky-Island Deck A (row 7)")
+
+        // 2. Hell Knight (`canWallClimb = true`) dari tx 130, row 14 memanjat bersih ke Deck A (y = 7*32f).
+        val knight = PlayerBody(posX = 130f * tile + 16f, posY = 14f * tile, grounded = true)
+        var sawClimb = false
+        var knightLandedDeckA = false
+        repeat(180) {
+            PlatformerPhysics.step(
+                body = knight,
+                input = InputState(left = true, jumpPressed = (it == 0), jumpHeld = true),
+                tileMap = map,
+                tuning = tuning,
+                canWallClimb = true
+            )
+            if (knight.isWallClimbing) sawClimb = true
+            if (knight.grounded &&
+                abs(knight.posY - 7f * tile) < 0.01f &&
+                knight.posX in deckA.leftX..deckA.rightX
+            ) {
+                knightLandedDeckA = true
+                return@repeat
+            }
+        }
+        assertTrue(sawClimb, "Knight must enter isWallClimbing while ascending tx 128")
+        assertTrue(knightLandedDeckA, "Knight must land solidly on Sky-Island Deck A (row 7)")
+
+        // 3. Wall-slide menahan kecepatan jatuh vy <= 56f & wall-jump menyetel justWallJumped = true.
+        val slider = PlayerBody(posX = 129f * tile + 10.5f, posY = 12f * tile, vy = 200f, grounded = false)
+        repeat(20) {
+            PlatformerPhysics.step(
+                body = slider,
+                input = InputState(left = true, jumpHeld = false),
+                tileMap = map,
+                tuning = tuning,
+                canWallClimb = true
+            )
+            assertTrue(slider.isWallClinging, "Knight pushing wall airborne must cling")
+            assertTrue(slider.vy <= 56f, "Wall-slide must cap vy <= 56f, got ${slider.vy}")
+        }
+
+        val wallJumper = PlayerBody(posX = 129f * tile + 10.5f, posY = 12f * tile, vy = 40f, grounded = false)
+        PlatformerPhysics.step(
+            body = wallJumper,
+            input = InputState(left = false, jumpPressed = true, jumpHeld = true),
+            tileMap = map,
+            tuning = tuning,
+            canWallClimb = true
+        )
+        assertTrue(wallJumper.justWallJumped, "Wall-jump must set justWallJumped = true")
+        assertTrue(wallJumper.vx > 0f && wallJumper.facingRight, "Wall-jump off right edge of tx 128 must launch right")
     }
 }

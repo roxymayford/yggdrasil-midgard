@@ -90,8 +90,10 @@ fun HellBattlegroundHudOverlay(
     val otherAccent = Color(otherForm.accentColorArgb)
     val inBossArena =
         hud.currentSection == HellSection.SEC_4_BOSS_SANCTUM ||
-            hud.currentSection == HellSection.SEC_5_REAPER_CITADEL
+            hud.currentSection == HellSection.SEC_5_REAPER_CITADEL ||
+            hud.currentSection == HellSection.SEC_7_FROST_CITADEL
     val isReaperCitadel = hud.currentSection == HellSection.SEC_5_REAPER_CITADEL
+    val isFrostCitadel = hud.currentSection == HellSection.SEC_7_FROST_CITADEL
 
     Box(
         modifier = modifier
@@ -323,8 +325,10 @@ fun HellBattlegroundHudOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val title = when {
-                    inBossArena && hud.activeBossAlive -> {
-                        if (hud.activeBossPhaseTwo) "${hud.activeBossName} · PHASE II" else hud.activeBossName
+                    inBossArena && hud.activeBossAlive -> when {
+                        hud.activeBossPhaseThree -> "${hud.activeBossName} · PHASE III"
+                        hud.activeBossPhaseTwo -> "${hud.activeBossName} · PHASE II"
+                        else -> hud.activeBossName
                     }
                     inBossArena && !hud.activeBossAlive -> {
                         "BOSS RESPAWN: ${formatMmSs(hud.activeBossRespawnRemainingSec)}"
@@ -332,8 +336,10 @@ fun HellBattlegroundHudOverlay(
                     else -> hud.currentSection.title
                 }
                 val titleCol = when {
-                    inBossArena && hud.activeBossAlive -> {
-                        if (isReaperCitadel) Color(0xFF7CE8FF) else Color(0xFFFFCC74)
+                    inBossArena && hud.activeBossAlive -> when {
+                        isFrostCitadel -> Color(0xFF70D8FF)
+                        isReaperCitadel -> Color(0xFF7CE8FF)
+                        else -> Color(0xFFFFCC74)
                     }
                     inBossArena -> Color(0xFF9AE6B4)
                     else -> Color(hud.currentSection.accentColorArgb)
@@ -366,7 +372,11 @@ fun HellBattlegroundHudOverlay(
                             fontFamily = RoxPixelDisplayFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
-                            color = if (isReaperCitadel) Color(0xFF7CE8FF) else Color(0xFFFFCC74)
+                            color = when {
+                                isFrostCitadel -> Color(0xFF70D8FF)
+                                isReaperCitadel -> Color(0xFF7CE8FF)
+                                else -> Color(0xFFFFCC74)
+                            }
                         )
                     }
                 }
@@ -375,9 +385,21 @@ fun HellBattlegroundHudOverlay(
             if (inBossArena && hud.activeBossAlive) {
                 FlatGradientBar(
                     ratio = hud.activeBossHpFraction,
-                    leftColor = if (isReaperCitadel) Color(0xFF3E68FF) else Color(0xFFE2362A),
-                    rightColor = if (isReaperCitadel) Color(0xFF7CE8FF) else Color(0xFFFF8838),
-                    bgColor = if (isReaperCitadel) Color(0xFF101830) else Color(0xFF361216),
+                    leftColor = when {
+                        isFrostCitadel -> Color(0xFF2B88E6)
+                        isReaperCitadel -> Color(0xFF3E68FF)
+                        else -> Color(0xFFE2362A)
+                    },
+                    rightColor = when {
+                        isFrostCitadel -> Color(0xFF70D8FF)
+                        isReaperCitadel -> Color(0xFF7CE8FF)
+                        else -> Color(0xFFFF8838)
+                    },
+                    bgColor = when {
+                        isFrostCitadel -> Color(0xFF0E1D34)
+                        isReaperCitadel -> Color(0xFF101830)
+                        else -> Color(0xFF361216)
+                    },
                     label = "",
                     width = 284.dp,
                     height = 14.dp
@@ -395,10 +417,10 @@ fun HellBattlegroundHudOverlay(
                     height = 15.dp
                 )
             } else {
-                val hint = if (hud.currentSection == HellSection.SEC_3_THRESHOLD) {
-                    "← MASUK KE KIRI: DEMON LORD & REAPER CITADEL!"
-                } else {
-                    "← KE KIRI KE BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · MIMIC ${hud.aliveMimics} · WIZ ${hud.aliveWizards}"
+                val hint = when (hud.currentSection) {
+                    HellSection.SEC_3_THRESHOLD -> "← MASUK KE KIRI: DEMON LORD & REAPER CITADEL!"
+                    HellSection.SEC_6_SKY_BASTION -> "← KE KIRI: FROST CITADEL  •  SKY MOBS ${hud.aliveSkyMobs}"
+                    else -> "← KE KIRI KE BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · MIMIC ${hud.aliveMimics} · WIZ ${hud.aliveWizards}"
                 }
                 Box(
                     modifier = Modifier
@@ -497,12 +519,37 @@ fun HellBattlegroundHudOverlay(
                     .align(Alignment.BottomEnd)
                     .offset(x = (-104).dp, y = (-8).dp),
                 size = 60.dp,
-                ringColor = Color(0xFFE2D8F4),
-                fillColor = Color(0xE0160E24),
+                ringColor = if (hud.isWallClimbing) Color(0xFFFFD644) else Color(0xFFE2D8F4),
+                fillColor = if (hud.isWallClimbing) Color(0xEB2A1E0E) else Color(0xE0160E24),
                 iconKind = HellBtnIcon.UP,
                 label = "JUMP",
                 onHeldChanged = onJumpHeldChanged
             )
+            // Tag halus "CLIMB" tepat di sisi kiri tombol JUMP saat Knight menempel/memanjat dinding
+            AnimatedVisibility(
+                visible = hud.isWallClimbing,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-170).dp, y = (-26).dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color(0xE0261A0C))
+                        .border(1.5.dp, Color(0xFFFFD644), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "CLIMB",
+                        fontFamily = RoxPixelDisplayFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 9.sp,
+                        color = Color(0xFFFFE270)
+                    )
+                }
+            }
 
             // MAGIC (SANCTUARY / HEX) — 25 SP + radial cooldown!
             val magicRing = if (form == HellHeroForm.HELL_KNIGHT) Color(0xFFFFE066) else Color(0xFFA0FF72)
@@ -819,7 +866,7 @@ private fun HellPauseOverlay(
                             color = col
                         )
                         Text(
-                            text = "${diff.skeletonCount}S·${diff.fireWormCount}F·${diff.mimicCount}M·${diff.wizardCount}W·2B",
+                            text = "${diff.skeletonCount}S·${diff.fireWormCount}F·${diff.mimicCount}M·${diff.wizardCount}W·3B+SKY",
                             fontFamily = RoxPixelDisplayFamily,
                             fontSize = 8.sp,
                             color = Color(0xFFE8E0F4)

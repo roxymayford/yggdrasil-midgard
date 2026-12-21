@@ -256,6 +256,7 @@ class WorldSimulationState {
     val hellBattleController = HellBattlegroundController()
     val hellHudState = mutableStateOf(HellBattleHudSnapshot())
     var lastHellEvents: HellStepEvents = HellStepEvents()
+    var lastStepWallJumped: Boolean = false
     private var hellHudSyncAccumMs: Float = 0f
     val torchLighterController = TorchLighterController(RealmLayout.build()).apply {
         syncStateToClock(CelestialOrbitMath.currentLocalSecondsOfDay())
@@ -555,6 +556,10 @@ class WorldSimulationState {
         var doubleJumpedThisFrame = false
         var jumpPressedInFrame = false
         var actionPressedInFrame = false
+        var justWallJumpedInFrame = false
+        var blockedClimbWallInFrame = false
+        var wallJumpDirInFrame = 0
+        lastStepWallJumped = false
         while (accumulatorSec >= PlatformerPhysics.FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
             if (hellBattleController.isBattleModeActive &&
                 !hellBattleController.isPaused &&
@@ -585,6 +590,11 @@ class WorldSimulationState {
                         hellBattleController.isChargingAttack &&
                         hellBattleController.heroDashTimeSec <= 0f &&
                         !isHeroKnockbackActive
+                val canWallClimb =
+                    isHellBattleActive &&
+                        hellBattleController.activeForm == HellHeroForm.HELL_KNIGHT &&
+                        !isHeroKnockbackActive &&
+                        !isHeroChargingWalk
                 val stepInput = if (isHeroKnockbackActive) {
                     playerBody.vx = 0f
                     if (tickInput.left || tickInput.right) tickInput.copy(left = false, right = false) else tickInput
@@ -598,8 +608,10 @@ class WorldSimulationState {
                     tuning = if (isHeroChargingWalk) chargingTuning else tuning,
                     dt = PlatformerPhysics.FIXED_DT,
                     isWaterFrozen = isLakeFrozen,
-                    snowDragFactor = snowDrag
+                    snowDragFactor = snowDrag,
+                    canWallClimb = canWallClimb
                 )
+                blockedClimbWallInFrame = blockedClimbWallInFrame || playerBody.blockedClimbWallThisTick
                 // Terapkan bonus kecepatan Shadow/Knight, knockback terpental, & dash burst di Neraka!
                 if (isHellBattleActive) {
                     hellBattleController.applyHeroKnockbackToBody(playerBody, PlatformerPhysics.FIXED_DT)
@@ -711,6 +723,13 @@ class WorldSimulationState {
                     )
                     sfxSink.onDoubleJump()
                 }
+                if (playerBody.justWallJumped) {
+                    justWallJumpedInFrame = true
+                    wallJumpDirInFrame = if (playerBody.facingRight) -1 else 1
+                    squashProgressMs = 0f
+                    particlePool.emitJumpDust(playerBody.posX, playerBody.posY)
+                    sfxSink.onJump()
+                }
                 if (playerBody.justLanded) {
                     playerLandedThisFrame = true
                     playerLandedSpeedThisFrame = maxOf(playerLandedSpeedThisFrame, playerBody.landedSpeed)
@@ -756,6 +775,7 @@ class WorldSimulationState {
             accumulatorSec -= PlatformerPhysics.FIXED_DT
             steps++
         }
+        lastStepWallJumped = justWallJumpedInFrame
 
         val hasActiveMove = inputController.hasActiveMovementInput()
         if (playerBody.grounded &&
@@ -1072,7 +1092,18 @@ class WorldSimulationState {
         val viewW = (vw / scale).coerceAtLeast(64f)
         val viewH = (vh / scale).coerceAtLeast(64f)
         val zoomTightness = WorldZoomMath.computeZoomInTightness(currentZoomFactor, maxZoom)
-        val targetOffsetY = WorldZoomMath.computeCharacterFocusOffsetY(zoomTightness)
+        val skyLookUpOffsetY = if (
+            hellBattleController.isBattleModeActive &&
+            !hellBattleController.isPaused &&
+            (playerBody.isWallClimbing ||
+                playerBody.isWallClinging ||
+                playerBody.posY <= (RealmLayout.SKY_ISLAND_ROW + 2) * RealmLayout.TILE_SIZE.toFloat())
+        ) {
+            28f * (1f - zoomTightness)
+        } else {
+            0f
+        }
+        val targetOffsetY = WorldZoomMath.computeCharacterFocusOffsetY(zoomTightness) + skyLookUpOffsetY
 
         if (!cameraSnapped) {
             cameraController.snapTo(
@@ -1350,6 +1381,11 @@ class WorldSimulationState {
             radiusX = 96f,
             toleranceY = 64f
         )
+        val effectiveWallDir = when {
+            playerBody.wallContactDir != 0 -> playerBody.wallContactDir
+            justWallJumpedInFrame -> wallJumpDirInFrame
+            else -> 0
+        }
         val hellEvents = hellBattleController.step(
             dtSec = dtSec,
             world = world,
@@ -1358,7 +1394,12 @@ class WorldSimulationState {
             playerVx = playerBody.vx,
             playerVy = playerBody.vy,
             playerGrounded = playerBody.grounded,
-            isNearYggdrasil = nearYggdrasilForHeal
+            isNearYggdrasil = nearYggdrasilForHeal,
+            playerWallClinging = playerBody.isWallClinging,
+            playerWallClimbing = playerBody.isWallClimbing,
+            playerWallDir = effectiveWallDir,
+            playerJustWallJumped = justWallJumpedInFrame,
+            playerBlockedClimbWall = blockedClimbWallInFrame
         )
         lastHellEvents = hellEvents
         val hellCues = hellEvents.audioCues
@@ -1904,6 +1945,7 @@ fun WorldScreen(
     val latestOnDiningFishCountChanged by rememberUpdatedState(onDiningFishCountChanged)
     val latestOnHellBattleCoinsEarned by rememberUpdatedState(onHellBattleCoinsEarned)
     val latestOnHellBattleNotice by rememberUpdatedState(onHellBattleNotice)
+    val latestOnControlHaptic by rememberUpdatedState(onControlHaptic)
 
     val hellHud = simulation.hellHudState.value
     val screenContext = LocalContext.current
@@ -2009,6 +2051,9 @@ fun WorldScreen(
                     activeChibiPets = invNow.activeChibiPets,
                     isFishingOverlayOpen = latestFishingOverlayOpen
                 )
+                if (simulation.lastStepWallJumped) {
+                    latestOnControlHaptic()
+                }
                 val caughtNow = simulation.lastStepCaughtFish
                 if (caughtNow != null) {
                     latestOnFishCaught(

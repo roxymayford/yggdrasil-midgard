@@ -29,8 +29,8 @@ import kotlin.math.sin
 /**
  * Perender 60 Hz bebas alokasi heap untuk **Hell Battleground**:
  * - Wujud tempur hero (**NightBorne** / **Hell Knight** + aura **Sanctuary Shield**) + **Pixel Explode Morph**,
- * - Seluruh 7 jenis entitas musuh (**Skeleton**, **Fire Worm**, **Mimic**, **Evil Wizard 3**, **Demon Lord**,
- *   **Undead Executioner**, & **Reaper Wraith**) beserta cincin **Hex Slow** & mini HP bar,
+ * - Seluruh 15 jenis entitas musuh (Stringstar Arena + Sky-Island Battleground & Boss Phase 3 Frost Guardian)
+ *   beserta cincin **Hex Slow** & mini HP bar,
  * - Seluruh efek & telegraph **PVFX Foundry**,
  * - Segel merah gerbang Neraka saat timeout kematian `180s`,
  * - Aura pemulihan hijau-emas saat Devil berdiri di dekat **Pohon Yggdrasil** di Bumi!
@@ -284,9 +284,15 @@ object HellBattlegroundRenderer {
                     )
                 }
 
-                // Demon Lord native sprite menghadap KIRI; Skeleton, Fire Worm, Mimic, Wizard 3,
-                // Undead Executioner, & Reaper Wraith menghadap KANAN.
-                val flipVisual = if (e.kind == HellEnemyKind.DEMON_LORD) !e.facingRight else e.facingRight
+                // Demon Lord & Frost Guardian native sprite menghadap KIRI;
+                // seluruh aktor lainnya menghadap KANAN.
+                val flipVisual = if (
+                    e.kind == HellEnemyKind.DEMON_LORD || e.kind == HellEnemyKind.FROST_GUARDIAN
+                ) {
+                    !e.facingRight
+                } else {
+                    e.facingRight
+                }
 
                 drawActorFrame(
                     drawScope = drawScope,
@@ -309,6 +315,7 @@ object HellBattlegroundRenderer {
                     !e.isDisguisedChest &&
                     e.kind != HellEnemyKind.DEMON_LORD &&
                     e.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
+                    e.kind != HellEnemyKind.FROST_GUARDIAN &&
                     e.hp < e.maxHp
                 if (showMiniHp) {
                     drawMiniHpBar(
@@ -317,10 +324,17 @@ object HellBattlegroundRenderer {
                         worldTopY = e.y - e.kind.heightPx - 8f,
                         ratio = (e.hp / e.maxHp).coerceIn(0f, 1f),
                         widthWorld = when (e.kind) {
-                            HellEnemyKind.EVIL_WIZARD -> 42f
+                            HellEnemyKind.MINOTAUR -> 48f
+                            HellEnemyKind.EVIL_WIZARD,
+                            HellEnemyKind.NECROMANCER,
+                            HellEnemyKind.GORGON,
+                            HellEnemyKind.KITSUNE,
                             HellEnemyKind.MIMIC -> 40f
-                            HellEnemyKind.FIRE_WORM -> 38f
-                            HellEnemyKind.REAPER_WRAITH -> 28f
+                            HellEnemyKind.FIRE_WORM,
+                            HellEnemyKind.MUSHROOM -> 36f
+                            HellEnemyKind.REAPER_WRAITH,
+                            HellEnemyKind.FLYING_EYE,
+                            HellEnemyKind.GOBLIN -> 30f
                             else -> 30f
                         },
                         cameraOriginX = cameraOriginX,
@@ -644,6 +658,64 @@ object HellBattlegroundRenderer {
         HellEnemyKind.REAPER_WRAITH -> when (enemy.aiState) {
             HellEnemyAiState.DEAD -> "death"
             HellEnemyAiState.REACT -> "appear"
+            else -> "idle"
+        }
+        HellEnemyKind.NECROMANCER -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.SUMMON -> "summon"
+            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "attack2" else "attack1"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.GOBLIN -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "run"
+            else -> "idle"
+        }
+        HellEnemyKind.MUSHROOM -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "run"
+            else -> "idle"
+        }
+        HellEnemyKind.FLYING_EYE -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            else -> "flight"
+        }
+        HellEnemyKind.MINOTAUR -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.GORGON -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> if (enemy.activeSkillIndex == 1) "special" else "attack"
+            HellEnemyAiState.CHASE -> "run"
+            HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.KITSUNE -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE -> "run"
+            HellEnemyAiState.PATROL -> "walk"
+            else -> "idle"
+        }
+        HellEnemyKind.FROST_GUARDIAN -> when (enemy.aiState) {
+            HellEnemyAiState.DEAD -> "death"
+            HellEnemyAiState.HURT -> "hurt"
+            HellEnemyAiState.ATTACK -> "attack"
+            HellEnemyAiState.CHASE, HellEnemyAiState.PATROL -> "walk"
             else -> "idle"
         }
     }

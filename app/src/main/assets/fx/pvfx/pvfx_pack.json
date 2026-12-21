@@ -337,6 +337,27 @@
       "frameHeight": 48,
       "frameCount": 8,
       "fps": 15.0
+    },
+    "wall_slide_sparks": {
+      "image": "wall_slide_sparks.png",
+      "frameWidth": 32,
+      "frameHeight": 40,
+      "frameCount": 12,
+      "fps": 16.0
+    },
+    "wall_jump_kick": {
+      "image": "wall_jump_kick.png",
+      "frameWidth": 54,
+      "frameHeight": 54,
+      "frameCount": 9,
+      "fps": 16.0
+    },
+    "frost_ice_wall": {
+      "image": "frost_ice_wall.png",
+      "frameWidth": 80,
+      "frameHeight": 56,
+      "frameCount": 16,
+      "fps": 14.0
     }
   }
 }
