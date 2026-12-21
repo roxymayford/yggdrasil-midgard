@@ -130,7 +130,14 @@ data class RealmWorld(
         RealmLayout.HELL_BOSS_SANCTUM_WIDTH_TILES +
         RealmLayout.HELL_THRESHOLD_WIDTH_TILES +
         RealmLayout.HELL_ARCANE_HALLS_WIDTH_TILES) * RealmLayout.TILE_SIZE.toFloat(),
-    val hellBattlePlatforms: List<HellArenaPlatform> = emptyList()
+    val hellBattlePlatforms: List<HellArenaPlatform> = emptyList(),
+    val fallenThroneLeftX: Float = RealmLayout.FALLEN_THRONE_START_TX * RealmLayout.TILE_SIZE.toFloat(),
+    val fallenThroneRightX: Float = (RealmLayout.FALLEN_THRONE_END_TX + 1) * RealmLayout.TILE_SIZE.toFloat(),
+    val fallenThroneFloorY: Float = RealmLayout.FALLEN_THRONE_FLOOR_ROW * RealmLayout.TILE_SIZE.toFloat(),
+    val fallenThronePortalEntryX: Float = RealmLayout.FALLEN_THRONE_PORTAL_ENTRY_TX * RealmLayout.TILE_SIZE + 16f,
+    val fallenThronePortalEntryY: Float = RealmLayout.GROUND_SURFACE_ROW * RealmLayout.TILE_SIZE.toFloat(),
+    val fallenThronePortalExitX: Float = RealmLayout.FALLEN_THRONE_PORTAL_EXIT_TX * RealmLayout.TILE_SIZE + 16f,
+    val fallenThronePortalExitY: Float = RealmLayout.FALLEN_THRONE_FLOOR_ROW * RealmLayout.TILE_SIZE.toFloat()
 ) {
     /** Batas kiri zona Starlit Meadow (`Section 1`, berbatasan langsung dengan `Section 2`). */
     val hellOutskirtsLeftX: Float
@@ -230,6 +237,14 @@ object RealmLayout {
     const val SKY_CLIMB_WALL_BOTTOM_ROW = 22
     const val SKY_ISLAND_ROW = 11
     const val SKY_FROST_DIVIDER_TX = 104
+
+    // Ruang Tahta 1v1 Fallen King (Boss Phase 4, sectionIndex = 8) di langit barat (row 11).
+    const val FALLEN_THRONE_START_TX = 2
+    const val FALLEN_THRONE_END_TX = 36
+    const val FALLEN_THRONE_FLOOR_ROW = 11
+    const val FALLEN_THRONE_LEDGE_ROW = 8
+    const val FALLEN_THRONE_PORTAL_ENTRY_TX = 5
+    const val FALLEN_THRONE_PORTAL_EXIT_TX = 33
 
     private const val BASE_SIDE_BOOTHS = 10
     private const val BASE_CENTER_TILE_X =
@@ -333,8 +348,8 @@ object RealmLayout {
         builder.fillRect(heavenStartTileX, GROUND_SURFACE_ROW, widthTiles - 2, GROUND_SURFACE_ROW, TileType.CLOUD_TOP)
         builder.fillRect(heavenStartTileX, SUBSURFACE_ROW, widthTiles - 1, SUBSURFACE_ROW, TileType.MARBLE_BRICK)
 
-        val torches = ArrayList<TorchAnchor>(boothCount + 20)
-        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(21)
+        val torches = ArrayList<TorchAnchor>(boothCount + 24)
+        val hellBattlePlatforms = ArrayList<HellArenaPlatform>(25)
 
         fun fillSolidMossyTerrace(x0: Int, x1: Int, surfaceRow: Int) {
             builder.fillRect(x0, surfaceRow, x1, surfaceRow, TileType.OBSIDIAN_TOP)
@@ -466,6 +481,41 @@ object RealmLayout {
         // ── SECTION 7 · FROST CITADEL SKY-ISLAND (row 11, tebal 3 ubin: Bridge B-C, Deck C Boss Phase 3) ──
         addTerracottaLedge(sectionIndex = 7, x0 = 98, x1 = 105, row = SKY_ISLAND_ROW)
         addFloatingSkyIsland(sectionIndex = 7, x0 = 42, x1 = 97, topRow = SKY_ISLAND_ROW, thicknessTiles = 3)
+
+        // ── SECTION 8 · FALLEN KING 1v1 THRONE CHAMBER (tx 2..36, row 11, Boss Phase 4) ──
+        addFloatingSkyIsland(
+            sectionIndex = 8,
+            x0 = FALLEN_THRONE_START_TX,
+            x1 = FALLEN_THRONE_END_TX,
+            topRow = FALLEN_THRONE_FLOOR_ROW,
+            thicknessTiles = 3
+        )
+        // Jembatan batu penghubung dari Frost Citadel (Phase 3) menuju Ruang Tahta (Phase 4).
+        addTerracottaLedge(
+            sectionIndex = 8,
+            x0 = 38,
+            x1 = 40,
+            row = FALLEN_THRONE_FLOOR_ROW,
+            trimLeft = true,
+            trimRight = true
+        )
+        // Dua balkon taktis simetris di dalam Ruang Tahta untuk menghindar selama duel 1v1.
+        addTerracottaLedge(
+            sectionIndex = 8,
+            x0 = 6,
+            x1 = 10,
+            row = FALLEN_THRONE_LEDGE_ROW,
+            trimLeft = true,
+            trimRight = true
+        )
+        addTerracottaLedge(
+            sectionIndex = 8,
+            x0 = 28,
+            x1 = 32,
+            row = FALLEN_THRONE_LEDGE_ROW,
+            trimLeft = true,
+            trimRight = true
+        )
 
         // Lentera penyambut di gerbang masuk Surga.
         torches.add(
@@ -650,6 +700,21 @@ object RealmLayout {
                 )
             )
         }
+        val fallenThroneSurfaceY = FALLEN_THRONE_FLOOR_ROW * TILE_SIZE.toFloat()
+        for (tx in listOf(6, 14, 24, 32)) {
+            torches.add(
+                TorchAnchor(
+                    x = tx * TILE_SIZE + 16f,
+                    y = fallenThroneSurfaceY - 20f,
+                    isBrazier = true,
+                    zone = WorldZone.HELL
+                )
+            )
+        }
+        val fallenThronePortalEntryX = FALLEN_THRONE_PORTAL_ENTRY_TX * TILE_SIZE + 16f
+        val fallenThronePortalEntryY = hellGroundSurfaceYAt(tileMap, fallenThronePortalEntryX)
+        val fallenThronePortalExitX = FALLEN_THRONE_PORTAL_EXIT_TX * TILE_SIZE + 16f
+        val fallenThronePortalExitY = fallenThroneSurfaceY
 
         val spawnX = centerTileX * TILE_SIZE + 16f
         val spawnY = GROUND_SURFACE_ROW * TILE_SIZE.toFloat()
@@ -705,7 +770,14 @@ object RealmLayout {
                 HELL_BOSS_SANCTUM_WIDTH_TILES +
                 HELL_THRESHOLD_WIDTH_TILES +
                 HELL_ARCANE_HALLS_WIDTH_TILES) * TILE_SIZE.toFloat(),
-            hellBattlePlatforms = hellBattlePlatforms
+            hellBattlePlatforms = hellBattlePlatforms,
+            fallenThroneLeftX = FALLEN_THRONE_START_TX * TILE_SIZE.toFloat(),
+            fallenThroneRightX = (FALLEN_THRONE_END_TX + 1) * TILE_SIZE.toFloat(),
+            fallenThroneFloorY = fallenThroneSurfaceY,
+            fallenThronePortalEntryX = fallenThronePortalEntryX,
+            fallenThronePortalEntryY = fallenThronePortalEntryY,
+            fallenThronePortalExitX = fallenThronePortalExitX,
+            fallenThronePortalExitY = fallenThronePortalExitY
         )
     }
 

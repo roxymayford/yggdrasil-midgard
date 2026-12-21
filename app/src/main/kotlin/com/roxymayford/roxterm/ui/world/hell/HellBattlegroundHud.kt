@@ -1,6 +1,12 @@
 package com.roxymayford.roxterm.ui.world.hell
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -99,12 +105,15 @@ fun HellBattlegroundHudOverlay(
     val form = hud.activeForm
     val accent = form.hudAccent()
     val iconAtlas = rememberDriveUiIconAtlas()
+    val isFallenThrone = hud.currentSection == HellSection.SEC_8_FALLEN_THRONE
     val inBossArena =
         hud.currentSection == HellSection.SEC_4_BOSS_SANCTUM ||
             hud.currentSection == HellSection.SEC_5_REAPER_CITADEL ||
-            hud.currentSection == HellSection.SEC_7_FROST_CITADEL
+            hud.currentSection == HellSection.SEC_7_FROST_CITADEL ||
+            isFallenThrone
     val isReaperCitadel = hud.currentSection == HellSection.SEC_5_REAPER_CITADEL
     val isFrostCitadel = hud.currentSection == HellSection.SEC_7_FROST_CITADEL
+    val isBossInvulnerable = inBossArena && hud.activeBossAlive && hud.activeBossInvulnerableSec > 0.05f
 
     BoxWithConstraints(
         modifier = modifier
@@ -331,7 +340,7 @@ fun HellBattlegroundHudOverlay(
             }
         }
 
-        // ── 2. TENGAH ATAS: Header Seksi (SEC 1..3) atau Boss HP / Respawn di SEC 4 & SEC 5 ──
+        // ── 2. TENGAH ATAS: Header Seksi (SEC 1..3/6) atau Boss HP / Phase / Kebal / Summon di SEC 4, 5, 7, 8 ──
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -345,11 +354,8 @@ fun HellBattlegroundHudOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val title = when {
-                    inBossArena && hud.activeBossAlive -> when {
-                        hud.activeBossPhaseThree -> "${hud.activeBossName} · PHASE III"
-                        hud.activeBossPhaseTwo -> "${hud.activeBossName} · PHASE II"
-                        else -> hud.activeBossName
-                    }
+                    inBossArena && hud.activeBossAlive && isFallenThrone -> "PHASE 4 · ${hud.activeBossName}"
+                    inBossArena && hud.activeBossAlive -> hud.activeBossName
                     inBossArena && !hud.activeBossAlive -> {
                         "BOSS RESPAWN: ${formatMmSs(hud.activeBossRespawnRemainingSec)}"
                     }
@@ -357,6 +363,7 @@ fun HellBattlegroundHudOverlay(
                 }
                 val titleCol = when {
                     inBossArena && hud.activeBossAlive -> when {
+                        isFallenThrone -> Color(0xFFFFD24C)
                         isFrostCitadel -> Color(0xFF70D8FF)
                         isReaperCitadel -> Color(0xFF7CE8FF)
                         else -> Color(0xFFFFCC74)
@@ -372,7 +379,7 @@ fun HellBattlegroundHudOverlay(
                     if (inBossArena && hud.activeBossAlive) {
                         DrivePixelIcon(
                             atlas = iconAtlas,
-                            name = "exclaim_gold",
+                            name = if (isBossInvulnerable) "lock_gold" else "exclaim_gold",
                             modifier = Modifier.size(12.dp)
                         )
                     }
@@ -385,6 +392,24 @@ fun HellBattlegroundHudOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (hud.isFallenThroneSealed) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xE6380B18))
+                                .border(1.dp, Color(0xFFFF4658), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "1v1 TERSEGEL",
+                                fontFamily = RoxPixelDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 7.5.sp,
+                                color = Color(0xFFFFD24C),
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -408,6 +433,7 @@ fun HellBattlegroundHudOverlay(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.sp,
                             color = when {
+                                isFallenThrone -> Color(0xFFFFD24C)
                                 isFrostCitadel -> Color(0xFF70D8FF)
                                 isReaperCitadel -> Color(0xFF7CE8FF)
                                 else -> Color(0xFFFFCC74)
@@ -416,29 +442,150 @@ fun HellBattlegroundHudOverlay(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             if (inBossArena && hud.activeBossAlive) {
+                val invulnTintColor = when {
+                    isFrostCitadel -> Color(0xFF70E8FF)
+                    isReaperCitadel -> Color(0xFF38D8FF)
+                    else -> Color(0xFFFFD24C)
+                }
+                val invulnPulseAlpha = if (isBossInvulnerable) {
+                    val pulseTransition = rememberInfiniteTransition(label = "bossInvulnPulse")
+                    val animated by pulseTransition.animateFloat(
+                        initialValue = 0.62f,
+                        targetValue = 1.0f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 520, easing = LinearEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "bossInvulnAlpha"
+                    )
+                    animated
+                } else {
+                    1f
+                }
                 FlatGradientBar(
                     ratio = hud.activeBossHpFraction,
                     leftColor = when {
+                        isFallenThrone -> Color(0xFFC81E38)
                         isFrostCitadel -> Color(0xFF2B88E6)
                         isReaperCitadel -> Color(0xFF3E68FF)
                         else -> Color(0xFFE2362A)
                     },
                     rightColor = when {
+                        isFallenThrone -> Color(0xFFFFD24C)
                         isFrostCitadel -> Color(0xFF70D8FF)
                         isReaperCitadel -> Color(0xFF7CE8FF)
                         else -> Color(0xFFFF8838)
                     },
                     bgColor = when {
+                        isFallenThrone -> Color(0xFF2A0C1C)
                         isFrostCitadel -> Color(0xFF0E1D34)
                         isReaperCitadel -> Color(0xFF101830)
                         else -> Color(0xFF361216)
                     },
                     label = "",
                     width = bossW,
-                    height = 14.dp
+                    height = 14.dp,
+                    borderOverride = if (isBossInvulnerable) invulnTintColor.copy(alpha = invulnPulseAlpha) else null
                 )
+                Spacer(modifier = Modifier.height(3.dp))
+                // Baris Pill Phase + Perisai KEBAL berkedip + alert Summon
+                val phaseLabel: String
+                val phaseColor: Color
+                when {
+                    hud.activeBossPhaseThree || hud.activeBossSummonedAllyName.isNotEmpty() -> {
+                        phaseLabel = if (isFallenThrone) {
+                            "PHASE 3 · ROYAL DECREE"
+                        } else {
+                            "PHASE 3 · OVERDRIVE"
+                        }
+                        phaseColor = if (isFallenThrone) Color(0xFFFFD24C) else Color(0xFF70E8FF)
+                    }
+                    hud.activeBossPhaseTwo -> {
+                        phaseLabel = "PHASE 2 · ENRAGED"
+                        phaseColor = Color(0xFFFF7A42)
+                    }
+                    else -> {
+                        phaseLabel = "PHASE 1"
+                        phaseColor = Color(0xFFC8BCE0)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xDC160C24))
+                            .border(1.dp, phaseColor, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = phaseLabel,
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.sp,
+                            color = phaseColor,
+                            maxLines = 1
+                        )
+                    }
+                    if (isBossInvulnerable) {
+                        val kebalSec = ceil(hud.activeBossInvulnerableSec.toDouble()).toInt().coerceAtLeast(1)
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(invulnTintColor.copy(alpha = 0.24f * invulnPulseAlpha))
+                                .border(1.5.dp, invulnTintColor.copy(alpha = invulnPulseAlpha), RoundedCornerShape(4.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            DrivePixelIcon(
+                                atlas = iconAtlas,
+                                name = "lock_gold",
+                                modifier = Modifier.size(9.dp)
+                            )
+                            Text(
+                                text = "KEBAL ${kebalSec}s",
+                                fontFamily = RoxPixelDisplayFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 8.sp,
+                                color = invulnTintColor.copy(alpha = invulnPulseAlpha),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+                if (hud.activeBossSummonedAllyName.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xE6340C1C))
+                            .border(1.dp, Color(0xFFFFD24C), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        DrivePixelIcon(
+                            atlas = iconAtlas,
+                            name = "exclaim_gold",
+                            modifier = Modifier.size(9.dp)
+                        )
+                        Text(
+                            text = "+ SUMMON: ${hud.activeBossSummonedAllyName}",
+                            fontFamily = RoxPixelDisplayFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 8.sp,
+                            color = Color(0xFFFFD866),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             } else if (inBossArena && !hud.activeBossAlive) {
                 val totalRespawn = hud.difficulty.bossRespawnSec.coerceAtLeast(1f)
                 val progress = 1f - (hud.activeBossRespawnRemainingSec / totalRespawn).coerceIn(0f, 1f)
@@ -455,11 +602,13 @@ fun HellBattlegroundHudOverlay(
                 val hint = when (hud.currentSection) {
                     HellSection.SEC_3_THRESHOLD -> "← MASUK KE KIRI: DEMON LORD & REAPER CITADEL!"
                     HellSection.SEC_6_SKY_BASTION -> "← KE KIRI: FROST CITADEL  •  SKY MOBS ${hud.aliveSkyMobs}"
+                    HellSection.SEC_8_FALLEN_THRONE -> "RUANG TAHTA 1v1 · FALLEN KING"
                     else -> "← KE KIRI KE BOSS  •  SKEL ${hud.aliveSkeletons} · WORM ${hud.aliveFireWorms} · MIMIC ${hud.aliveMimics} · WIZ ${hud.aliveWizards}"
                 }
                 val showBossAlertIcon =
                     hud.currentSection == HellSection.SEC_3_THRESHOLD ||
-                        hud.currentSection == HellSection.SEC_6_SKY_BASTION
+                        hud.currentSection == HellSection.SEC_6_SKY_BASTION ||
+                        hud.currentSection == HellSection.SEC_8_FALLEN_THRONE
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()

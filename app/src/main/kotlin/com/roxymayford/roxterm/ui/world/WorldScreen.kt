@@ -261,8 +261,39 @@ class WorldSimulationState {
     val hellBattleController = HellBattlegroundController()
     val hellHudState = mutableStateOf(HellBattleHudSnapshot())
     var lastHellEvents: HellStepEvents = HellStepEvents()
+    var lastStepPortalNotice: String? = null
+    private var thronePortalCooldownSec: Float = 0f
     var lastStepWallJumped: Boolean = false
     private var hellHudSyncAccumMs: Float = 0f
+
+    /**
+     * Mencoba memakai **Royal Throne Portal** antara Reaper Citadel (`world.fallenThronePortalEntryX/Y`) dan
+     * Ruang Tahta 1v1 Fallen King (`world.fallenThronePortalExitX/Y`). Mengembalikan pesan notifikasi bila berhasil teleportasi.
+     */
+    fun tryUseFallenThronePortal(world: RealmWorld, reduceCameraShake: Boolean = false): String? {
+        if (thronePortalCooldownSec > 0f) return null
+        val target = hellBattleController.findThronePortalTarget(playerBody.posX, playerBody.posY, world) ?: return null
+        val enteringThrone = abs(playerBody.posX - world.fallenThronePortalEntryX) <=
+            abs(playerBody.posX - world.fallenThronePortalExitX)
+        thronePortalCooldownSec = 0.6f
+        playerBody.posX = target.first
+        playerBody.posY = target.second
+        playerBody.vx = 0f
+        playerBody.vy = 0f
+        playerBody.grounded = true
+        playerPose.x = target.first
+        playerPose.y = target.second
+        cameraSnapped = false
+        lastUserActivityWallMs = System.currentTimeMillis()
+        particlePool.emitDoorPoof(target.first, target.second)
+        addTrauma(0.28f, reduceCameraShake)
+        hellHudState.value = hellBattleController.buildHudSnapshot()
+        return if (enteringThrone) {
+            "Memasuki Ruang Tahta 1v1 Fallen King!"
+        } else {
+            "Kembali ke Reaper Citadel"
+        }
+    }
     val torchLighterController = TorchLighterController(RealmLayout.build()).apply {
         syncStateToClock(CelestialOrbitMath.currentLocalSecondsOfDay())
     }
@@ -567,6 +598,10 @@ class WorldSimulationState {
         var justTurnedAroundInFrame = false
         var wallJumpDirInFrame = 0
         lastStepWallJumped = false
+        lastStepPortalNotice = null
+        if (thronePortalCooldownSec > 0f) {
+            thronePortalCooldownSec = (thronePortalCooldownSec - dtSec).coerceAtLeast(0f)
+        }
         while (accumulatorSec >= PlatformerPhysics.FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
             if (hellBattleController.isBattleModeActive &&
                 !hellBattleController.isPaused &&
@@ -656,6 +691,25 @@ class WorldSimulationState {
                         }
                     }
                     hellBattleController.resolvePlayerBodyCollision(playerBody, prevPlayerX)
+                    // Selama duel 1v1 Fallen King aktif, kunci posisi X pemain di dalam Ruang Tahta tersegel!
+                    if (hellBattleController.isFallenThroneDuelActive) {
+                        val minThroneX = world.fallenThroneLeftX + 16f
+                        val maxThroneX = world.fallenThroneRightX - 24f
+                        if (playerBody.posX < minThroneX) {
+                            playerBody.posX = minThroneX
+                            if (playerBody.vx < 0f) playerBody.vx = 0f
+                        } else if (playerBody.posX > maxThroneX) {
+                            playerBody.posX = maxThroneX
+                            if (playerBody.vx > 0f) playerBody.vx = 0f
+                        }
+                    }
+                    if (actionPressedInFrame) {
+                        val portalMsg = tryUseFallenThronePortal(world, reduceCameraShake)
+                        if (portalMsg != null) {
+                            lastStepPortalNotice = portalMsg
+                            break
+                        }
+                    }
                 }
                 // Segel Gerbang Neraka saat pemain masih dalam Timeout Kematian 180 detik!
                 if (hellBattleController.deathTimeoutRemainingSec > 0f &&
@@ -2106,6 +2160,11 @@ fun WorldScreen(
                 } else if (hellEv.yggdrasilHealedFullNow) {
                     latestOnHellBattleNotice("Pohon Yggdrasil memulihkan HP & SP kamu hingga 100%!", false)
                 }
+                val portalNotice = simulation.lastStepPortalNotice
+                if (portalNotice != null) {
+                    latestOnHellBattleNotice(portalNotice, false)
+                    simulation.lastStepPortalNotice = null
+                }
                 val lowFps = simulation.fpsWatchdog.recordFrame(
                     dtMs = rawDtMs,
                     isMaxModeActive = latestEffectiveHdShader == HdShaderLevel.MAX,
@@ -2141,6 +2200,15 @@ fun WorldScreen(
         if (simulation.livingInteraction.isPlayerGrabbed) {
             simulation.livingInteraction.registerEscapeTap()
             onControlHaptic()
+        } else if (simulation.hellBattleController.isBattleModeActive) {
+            val portalMsg = simulation.tryUseFallenThronePortal(worldLayout, uiState.reduceCameraShake)
+            if (portalMsg != null) {
+                onHellBattleNotice(portalMsg, false)
+                onPlayerPositionChanged(simulation.playerBody.posX, simulation.playerBody.posY)
+                onControlHaptic()
+            } else {
+                latestActionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+            }
         } else {
             val isFishingOrSanctuaryAction = simulation.fishingController.isActive ||
                 uiState.isNearFishingRack ||
@@ -3142,6 +3210,30 @@ private fun WorldPlatformerViewport(
                         return
                     }
 
+                    // Ketuk langsung pada Royal Throne Portal (Entry Reaper Citadel <-> Exit Ruang Tahta 1v1)
+                    if (simulation.hellBattleController.isBattleModeActive) {
+                        val hitEntryPortal = abs(worldX - latestWorld.fallenThronePortalEntryX) <= 38f &&
+                            worldY in (latestWorld.fallenThronePortalEntryY - 88f)..(latestWorld.fallenThronePortalEntryY + 12f)
+                        val hitExitPortal = abs(worldX - latestWorld.fallenThronePortalExitX) <= 38f &&
+                            worldY in (latestWorld.fallenThronePortalExitY - 88f)..(latestWorld.fallenThronePortalExitY + 12f)
+                        if (hitEntryPortal || hitExitPortal) {
+                            simulation.lastUserActivityWallMs = System.currentTimeMillis()
+                            if (hitExitPortal && simulation.hellBattleController.isFallenThroneDuelActive) {
+                                latestOnHellBattleNotice("Portal tersegel! Kalahkan Fallen King untuk keluar!", true)
+                            } else {
+                                val portalMsg = simulation.tryUseFallenThronePortal(latestWorld, latestReduceShake)
+                                if (portalMsg != null) {
+                                    latestOnHellBattleNotice(portalMsg, false)
+                                    latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                                    latestOnControlHaptic()
+                                } else {
+                                    latestOnHellBattleNotice("Dekati portal untuk berpindah ruangan!", false)
+                                }
+                            }
+                            return
+                        }
+                    }
+
                     val tapButlerX = if (simulation.torchLighterController.isBusyLightingTorches) {
                         simulation.torchLighterController.x
                     } else {
@@ -3298,6 +3390,18 @@ private fun WorldPlatformerViewport(
                     elapsedMs = simulation.elapsedMs
                 )
             }
+
+            // Latar katedral obsidian-emas Ruang Tahta 1v1 Fallen King (di belakang tile & aktor)
+            HellBattlegroundRenderer.drawFallenThroneBackdrop(
+                drawScope = this,
+                controller = simulation.hellBattleController,
+                world = worldLayout,
+                cameraOriginX = effectiveCamX,
+                cameraOriginY = effectiveCamY,
+                worldScale = worldScale,
+                elapsedMs = simulation.elapsedMs,
+                reduceFlashing = uiState.reduceFlashing
+            )
 
             if (bakedTileMap != null) {
                 TileMapRenderer.drawVisibleWorld(
@@ -4109,7 +4213,19 @@ private fun WorldPlatformerViewport(
                     )
                 }
 
-                // Hell Battleground: segel timeout kematian 180s, seluruh musuh/boss/PVFX, & aura healing Yggdrasil!
+                // Hell Battleground: portal tahta 1v1 + dinding segel, segel timeout kematian 180s, musuh/boss/PVFX, & aura Yggdrasil!
+                HellBattlegroundRenderer.drawFallenThronePortalsAndSeal(
+                    drawScope = this,
+                    controller = simulation.hellBattleController,
+                    world = worldLayout,
+                    playerX = simulation.playerPose.x,
+                    playerY = simulation.playerPose.y,
+                    cameraOriginX = effectiveCamX,
+                    cameraOriginY = effectiveCamY,
+                    worldScale = worldScale,
+                    elapsedMs = simulation.elapsedMs,
+                    reduceFlashing = uiState.reduceFlashing
+                )
                 HellBattlegroundRenderer.drawHellDeathBarrier(
                     drawScope = this,
                     controller = simulation.hellBattleController,

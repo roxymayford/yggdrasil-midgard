@@ -1,107 +1,165 @@
 package com.roxymayford.roxterm.ui.settings.hub
 
+import com.roxymayford.roxterm.domain.model.AggressiveIpEntry
+import com.roxymayford.roxterm.domain.model.ExternalLoginEntry
 import com.roxymayford.roxterm.domain.model.ServerHistoryPoint
-import com.roxymayford.roxterm.domain.model.ServerResourceMetrics
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ServerMonitorChartsMathTest {
 
     @Test
-    fun `cpu range summary aggregates average and peak across entire history`() {
-        val pts = listOf(
-            ServerHistoryPoint(ts = 1_000L, label = "00:16", cpuAvg = 10f, cpuPeak = 20f),
-            ServerHistoryPoint(ts = 1_900L, label = "00:31", cpuAvg = 30f, cpuPeak = 90f),
-            ServerHistoryPoint(ts = 2_800L, label = "00:46", cpuAvg = 20f, cpuPeak = 40f)
-        )
-        val summary = ServerChartMath.computeCpuRangeSummary(pts, fallbackCurrent = 5f)
-        assertEquals(20f, summary.currentPct, 0.01f)
-        assertEquals(20f, summary.averagePct, 0.01f)
-        assertEquals(90f, summary.peakPct, 0.01f)
-
-        val empty = ServerChartMath.computeCpuRangeSummary(emptyList(), fallbackCurrent = 42f)
-        assertEquals(42f, empty.currentPct, 0.01f)
-        assertEquals(42f, empty.averagePct, 0.01f)
-        assertEquals(42f, empty.peakPct, 0.01f)
+    fun `mapXToPointIndex handles edge counts and clamps out-of-range taps`() {
+        assertEquals(0, mapXToPointIndex(x = 50f, width = 200f, pointCount = 0))
+        assertEquals(0, mapXToPointIndex(x = 50f, width = 200f, pointCount = 1))
+        assertEquals(0, mapXToPointIndex(x = 50f, width = 0f, pointCount = 5))
+        assertEquals(0, mapXToPointIndex(x = -25f, width = 200f, pointCount = 5))
+        assertEquals(2, mapXToPointIndex(x = 100f, width = 200f, pointCount = 5))
+        assertEquals(4, mapXToPointIndex(x = 260f, width = 200f, pointCount = 5))
     }
 
     @Test
-    fun `cpu 15 minute bucketing leaves missing periods blank instead of zero`() {
-        val pts = listOf(
-            ServerHistoryPoint(ts = 0L + 3_600L, label = "01:00", cpuAvg = 20f, cpuPeak = 45f),
-            ServerHistoryPoint(ts = 3_600L + 300L, label = "01:05", cpuAvg = 40f, cpuPeak = 65f),
-            // Gap: 01:15..01:30 & 01:30..01:45 empty!
-            ServerHistoryPoint(ts = 3_600L + 2_700L, label = "01:45", cpuAvg = 100f, cpuPeak = 100f)
-        )
-        val buckets = ServerChartMath.computeCpuBuckets(pts, preferredBucketSec = 900L, maxBuckets = 12)
-        assertEquals(4, buckets.size)
-        assertTrue(buckets[0].hasData)
-        assertEquals(30f, buckets[0].avgPct, 0.01f)
-        assertEquals(65f, buckets[0].peakPct, 0.01f)
-        assertFalse(buckets[1].hasData, "Empty 15m bucket must stay blank")
-        assertFalse(buckets[2].hasData, "Empty 15m bucket must stay blank")
-        assertTrue(buckets[3].hasData)
-        assertEquals(100f, buckets[3].avgPct, 0.01f)
+    fun `valueToY projects values inside vertical bounds and clamps extremes`() {
+        assertEquals(110f, valueToY(value = 0f, yMax = 100f, verticalPad = 10f, usableHeight = 100f), 0.01f)
+        assertEquals(60f, valueToY(value = 50f, yMax = 100f, verticalPad = 10f, usableHeight = 100f), 0.01f)
+        assertEquals(10f, valueToY(value = 100f, yMax = 100f, verticalPad = 10f, usableHeight = 100f), 0.01f)
+        assertEquals(10f, valueToY(value = 250f, yMax = 100f, verticalPad = 10f, usableHeight = 100f), 0.01f)
+        assertEquals(110f, valueToY(value = -10f, yMax = 100f, verticalPad = 10f, usableHeight = 100f), 0.01f)
     }
 
     @Test
-    fun `memory summary computes free memory as total minus used`() {
-        val res = ServerResourceMetrics(memUsedMb = 1_200L, memTotalMb = 2_000L, memCachedMb = 300L, memBuffersMb = 50L)
-        val mem = ServerChartMath.computeMemorySummary(res, emptyList())
-        assertEquals(60f, mem.usedPct, 0.01f)
-        assertEquals(1_200L, mem.usedMb)
-        assertEquals(800L, mem.freeMb)
-        assertEquals(350L, mem.cachedBufMb)
-        assertEquals(2_000L, mem.totalMb)
+    fun `buildTimeAxisLabels returns balanced labels for empty single short and long series`() {
+        assertTrue(buildTimeAxisLabels(emptyList()).isEmpty())
+
+        val single = listOf(ServerHistoryPoint(label = "", fullTime = "23:05"))
+        assertEquals(listOf("23:05"), buildTimeAxisLabels(single))
+
+        val short = listOf(
+            ServerHistoryPoint(label = "10:00"),
+            ServerHistoryPoint(label = "10:05"),
+            ServerHistoryPoint(label = "10:10")
+        )
+        assertEquals(listOf("10:00", "10:05", "10:10"), buildTimeAxisLabels(short))
+
+        val long = (0..9).map { idx -> ServerHistoryPoint(label = "10:0$idx") }
+        assertEquals(listOf("10:00", "10:03", "10:06", "10:09"), buildTimeAxisLabels(long))
     }
 
     @Test
-    fun `timestamp segments split on missing data gaps and handle edge cases`() {
-        assertTrue(ServerChartMath.buildTimestampSegments(emptyList()) { it.load1 }.isEmpty())
+    fun `computeNiceLoadCeiling and computeNiceBytesCeiling choose readable upper steps`() {
+        assertEquals(0.5f, computeNiceLoadCeiling(0f), 0.01f)
+        assertEquals(0.5f, computeNiceLoadCeiling(0.35f), 0.01f)
+        assertEquals(1.0f, computeNiceLoadCeiling(0.75f), 0.01f)
+        assertEquals(2.0f, computeNiceLoadCeiling(1.5f), 0.01f)
+        assertEquals(4.0f, computeNiceLoadCeiling(3.0f), 0.01f)
+        assertEquals(8.0f, computeNiceLoadCeiling(6.0f), 0.01f)
+        assertEquals(13.0f, computeNiceLoadCeiling(10.2f), 0.01f)
 
-        val single = listOf(ServerHistoryPoint(ts = 100L, label = "00:01", load1 = 0f))
-        val singleSegs = ServerChartMath.buildTimestampSegments(single) { it.load1 }
-        assertEquals(1, singleSegs.size)
-        assertEquals(1, singleSegs[0].size)
-
-        val gapped = listOf(
-            ServerHistoryPoint(ts = 1_000L, label = "00:16", load1 = 0.5f),
-            ServerHistoryPoint(ts = 1_300L, label = "00:21", load1 = 0.7f),
-            // 30-min gap (> 900s) -> must break into 2 segments!
-            ServerHistoryPoint(ts = 3_100L, label = "00:51", load1 = 1.2f),
-            ServerHistoryPoint(ts = 3_400L, label = "00:56", load1 = 1.0f)
-        )
-        val segs = ServerChartMath.buildTimestampSegments(gapped) { it.load1 }
-        assertEquals(2, segs.size, "Missing 30m data gap must split chart into 2 segments")
-        assertEquals(0f, segs[0][0].xFrac, 0.01f)
-        assertEquals(1f, segs[1][1].xFrac, 0.01f)
-        assertTrue(segs[0][1].xFrac < 0.20f, "Timestamp X spacing must reflect real time gap")
+        assertEquals(1024f, computeNiceBytesCeiling(0f), 0.01f)
+        assertEquals(4f * 1024f, computeNiceBytesCeiling(2_000f), 0.01f)
+        assertEquals(1024f * 1024f, computeNiceBytesCeiling(700f * 1024f), 0.01f)
+        assertEquals(110f * 1024f * 1024f, computeNiceBytesCeiling(90f * 1024f * 1024f), 0.01f)
     }
 
     @Test
-    fun `tooltip placement avoids covering selected anchor`() {
-        val (rx, _) = ServerChartMath.computeTooltipPlacement(
-            anchorX = 40,
-            anchorY = 60,
-            plotW = 280,
-            plotH = 120,
-            tipW = 90,
-            tipH = 42,
-            gapPx = 10
-        )
-        assertTrue(rx >= 50, "Left anchor should push tooltip right")
+    fun `formatDecimals and formatCompactUptime sanitize invalid values and format units`() {
+        assertEquals("0.0", formatDecimals(-5f, 1))
+        assertEquals("0.00", formatDecimals(Float.NaN, 2))
+        assertEquals("0.0", formatDecimals(Float.POSITIVE_INFINITY, 1))
+        assertEquals("18.5", formatDecimals(18.52f, 1))
 
-        val (lx, _) = ServerChartMath.computeTooltipPlacement(
-            anchorX = 250,
-            anchorY = 60,
-            plotW = 280,
-            plotH = 120,
-            tipW = 90,
-            tipH = 42,
-            gapPx = 10
+        assertEquals("0m", formatCompactUptime(-10L))
+        assertEquals("42m", formatCompactUptime(42L * 60L))
+        assertEquals("2j 15m", formatCompactUptime(2L * 3_600L + 15L * 60L))
+        assertEquals("3h 4j 5m", formatCompactUptime(3L * 86_400L + 4L * 3_600L + 5L * 60L))
+    }
+
+    @Test
+    fun `rankAggressiveIpsForLeaderboard sorts descending assigns tiers and clamps bar fractions`() {
+        assertTrue(rankAggressiveIpsForLeaderboard(emptyList()).isEmpty())
+        assertTrue(
+            rankAggressiveIpsForLeaderboard(
+                listOf(AggressiveIpEntry(ip = "1.2.3.4", attempts = 10)),
+                limit = 0
+            ).isEmpty()
         )
-        assertTrue(lx + 90 <= 240, "Right anchor should push tooltip left")
+
+        val entries = listOf(
+            AggressiveIpEntry(ip = "203.0.113.10", attempts = 1),
+            AggressiveIpEntry(ip = " 45.148.10.92 ", attempts = 1000),
+            AggressiveIpEntry(ip = "185.220.101.4", attempts = 250),
+            AggressiveIpEntry(ip = "91.200.12.5", attempts = 500),
+            AggressiveIpEntry(ip = "   ", attempts = 50),
+            AggressiveIpEntry(ip = "198.51.100.9", attempts = 250),
+            AggressiveIpEntry(ip = "192.0.2.77", attempts = -4)
+        )
+        val ranked = rankAggressiveIpsForLeaderboard(entries, limit = 5)
+        assertEquals(5, ranked.size)
+
+        assertEquals(1, ranked[0].rank)
+        assertEquals("45.148.10.92", ranked[0].ip)
+        assertEquals(1000, ranked[0].attempts)
+        assertEquals(1.0f, ranked[0].barFraction, 0.001f)
+        assertEquals(IpLeaderboardTier.GOLD, ranked[0].tier)
+
+        assertEquals(2, ranked[1].rank)
+        assertEquals("91.200.12.5", ranked[1].ip)
+        assertEquals(0.5f, ranked[1].barFraction, 0.001f)
+        assertEquals(IpLeaderboardTier.SILVER, ranked[1].tier)
+
+        assertEquals(3, ranked[2].rank)
+        assertEquals("185.220.101.4", ranked[2].ip)
+        assertEquals(IpLeaderboardTier.BRONZE, ranked[2].tier)
+
+        assertEquals(4, ranked[3].rank)
+        assertEquals("198.51.100.9", ranked[3].ip)
+        assertEquals(IpLeaderboardTier.STANDARD, ranked[3].tier)
+
+        assertEquals(5, ranked[4].rank)
+        assertEquals("-", ranked[4].ip)
+        assertEquals(IpLeaderboardTier.STANDARD, ranked[4].tier)
+        assertEquals(0.08f, ranked[4].barFraction, 0.001f)
+
+        val skewed = rankAggressiveIpsForLeaderboard(
+            listOf(
+                AggressiveIpEntry(ip = "10.0.0.1", attempts = 1000),
+                AggressiveIpEntry(ip = "10.0.0.2", attempts = 1)
+            )
+        )
+        assertEquals(0.08f, skewed[1].barFraction, 0.001f)
+
+        val allZero = rankAggressiveIpsForLeaderboard(
+            listOf(
+                AggressiveIpEntry(ip = "10.0.0.9", attempts = 0),
+                AggressiveIpEntry(ip = "10.0.0.2", attempts = -5)
+            )
+        )
+        assertEquals("10.0.0.2", allZero[0].ip)
+        assertEquals(0, allZero[0].attempts)
+        assertEquals(0.08f, allZero[0].barFraction, 0.001f)
+    }
+
+    @Test
+    fun `rankExternalLoginsForLeaderboard sorts descending and normalizes blank fields`() {
+        assertTrue(rankExternalLoginsForLeaderboard(emptyList()).isEmpty())
+
+        val logins = listOf(
+            ExternalLoginEntry(ip = "100.64.12.34", user = "ubuntu", count = 2),
+            ExternalLoginEntry(ip = " ", user = "", count = 5),
+            ExternalLoginEntry(ip = "100.64.12.35", user = "roxy", count = -1)
+        )
+        val ranked = rankExternalLoginsForLeaderboard(logins, limit = 2)
+        assertEquals(2, ranked.size)
+
+        assertEquals(1, ranked[0].rank)
+        assertEquals("-", ranked[0].ip)
+        assertEquals("-", ranked[0].user)
+        assertEquals(5, ranked[0].count)
+
+        assertEquals(2, ranked[1].rank)
+        assertEquals("100.64.12.34", ranked[1].ip)
+        assertEquals("ubuntu", ranked[1].user)
+        assertEquals(2, ranked[1].count)
     }
 }

@@ -3,8 +3,8 @@ package com.roxymayford.roxterm.ui.world
 import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundController
 import com.roxymayford.roxterm.ui.world.hell.HellDifficulty
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyAiState
-import com.roxymayford.roxterm.ui.world.hell.HellEnemyKind
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyEntity
+import com.roxymayford.roxterm.ui.world.hell.HellEnemyKind
 import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
 import com.roxymayford.roxterm.ui.world.hell.HellSection
 import com.roxymayford.roxterm.ui.world.physics.PlayerBody
@@ -383,12 +383,13 @@ class HellBattlegroundTest {
         assertFalse(ctrl.isBattleModeActive)
         assertFalse(initEvents.enteredBattleModeNow)
         assertTrue(ctrl.enemies.isNotEmpty(), "ensureArenaInitialized must populate enemies from Earth")
-        assertEquals(21, ctrl.platforms.size)
+        assertEquals(25, ctrl.platforms.size)
 
         val patrollingMobs = ctrl.enemies.filter {
             it.kind != HellEnemyKind.DEMON_LORD &&
                 it.kind != HellEnemyKind.UNDEAD_EXECUTIONER &&
                 it.kind != HellEnemyKind.FROST_GUARDIAN &&
+                it.kind != HellEnemyKind.FALLEN_KING &&
                 it.kind != HellEnemyKind.MIMIC &&
                 it.isAlive
         }
@@ -416,12 +417,15 @@ class HellBattlegroundTest {
         val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
         val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
         val frost = ctrl.enemies.first { it.kind == HellEnemyKind.FROST_GUARDIAN }
+        val fallenKing = ctrl.enemies.first { it.kind == HellEnemyKind.FALLEN_KING }
         assertEquals(HellEnemyAiState.IDLE, boss.aiState)
         assertFalse(boss.bossAwakened)
         assertEquals(HellEnemyAiState.IDLE, exec.aiState)
         assertFalse(exec.bossAwakened)
         assertEquals(HellEnemyAiState.IDLE, frost.aiState)
         assertFalse(frost.bossAwakened)
+        assertEquals(HellEnemyAiState.IDLE, fallenKing.aiState)
+        assertFalse(fallenKing.bossAwakened)
     }
 
     @Test
@@ -823,12 +827,13 @@ class HellBattlegroundTest {
         val world = RealmLayout.build()
         val ctrl = HellBattlegroundController()
         ctrl.ensureArenaInitialized(world, forceReset = true)
-        assertEquals(21, world.hellBattlePlatforms.size)
+        assertEquals(25, world.hellBattlePlatforms.size)
 
         val worm = ctrl.enemies.first { it.kind == HellEnemyKind.FIRE_WORM }
         val wizard = ctrl.enemies.first { it.kind == HellEnemyKind.EVIL_WIZARD }
 
         fun sectionBoundsFor(secIdx: Int): Pair<Float, Float> = when (secIdx) {
+            8 -> world.fallenThroneLeftX to world.fallenThroneRightX
             7 -> 42f * RealmLayout.TILE_SIZE to 98f * RealmLayout.TILE_SIZE
             6 -> 106f * RealmLayout.TILE_SIZE to 196f * RealmLayout.TILE_SIZE
             5 -> RealmLayout.TILE_SIZE * 1.5f to world.hellLastBossRightX - 16f
@@ -1512,7 +1517,8 @@ class HellBattlegroundTest {
         val bossKinds = setOf(
             HellEnemyKind.DEMON_LORD,
             HellEnemyKind.UNDEAD_EXECUTIONER,
-            HellEnemyKind.FROST_GUARDIAN
+            HellEnemyKind.FROST_GUARDIAN,
+            HellEnemyKind.FALLEN_KING
         )
         val expectedBossSec = mapOf(
             HellDifficulty.EASY to 1800f,
@@ -1586,7 +1592,12 @@ class HellBattlegroundTest {
 
         frost.hp = frost.maxHp * 0.58f
         ctrl.step(0.05f, world, frost.x + 120f, frost.y, 0f, 0f, true, false)
+        assertFalse(frost.phaseTwoTriggered, "Frost Guardian Phase 2 must wait until <= 50% HP")
+
+        frost.hp = frost.maxHp * 0.48f
+        ctrl.step(0.05f, world, frost.x + 120f, frost.y, 0f, 0f, true, false)
         assertTrue(frost.phaseTwoTriggered)
+        assertEquals(18f, frost.invulnerableSec, 0.2f)
         assertTrue(ctrl.buildHudSnapshot().activeBossPhaseTwo)
         assertFalse(ctrl.buildHudSnapshot().activeBossPhaseThree)
 
@@ -1913,7 +1924,7 @@ class HellBattlegroundTest {
             HellEnemyKind.KARASU_TENGU to 2,
             HellEnemyKind.YAMABUSHI_TENGU to 2,
             HellEnemyKind.MINOTAUR_WARLORD to 4,
-            HellEnemyKind.FALLEN_KING to 5,
+            HellEnemyKind.FALLEN_KING to 8,
             HellEnemyKind.GORGON_QUEEN to 6
         )
         for ((kind, expectedSec) in expectedBySection) {
@@ -1923,5 +1934,298 @@ class HellBattlegroundTest {
         }
         assertTrue(ctrl.enemies.none { it.sectionIndex == 3 }, "Section 3 Twilight Bridge must stay mob-free")
         assertEquals(62f, HellEnemyKind.SKELETON.baseContactDmg, 0.01f)
+    }
+
+    @Test
+    fun `fallen king is boss phase 4 in exclusive section 8 throne room with 1v1 seal`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+
+        assertEquals(11_800f, HellEnemyKind.FALLEN_KING.baseMaxHp)
+        assertEquals(270f, HellEnemyKind.FALLEN_KING.baseContactDmg)
+        assertEquals(104f, HellEnemyKind.FALLEN_KING.moveSpeed)
+        assertEquals(34f, HellEnemyKind.FALLEN_KING.halfWidth)
+        assertEquals(92f, HellEnemyKind.FALLEN_KING.heightPx)
+        assertEquals(1.88f, HellEnemyKind.FALLEN_KING.drawScale)
+        assertEquals(400, ctrl.goldRewardFor(HellEnemyKind.FALLEN_KING, HellDifficulty.EASY))
+        assertEquals(400, ctrl.goldRewardFor(HellEnemyKind.FALLEN_KING, HellDifficulty.HARD))
+        assertEquals(HellDifficulty.NORMAL.bossRespawnSec, ctrl.respawnDurationFor(HellEnemyKind.FALLEN_KING))
+
+        val sec8 = ctrl.enemies.filter { it.sectionIndex == 8 }
+        assertEquals(1, sec8.size, "Section 8 Throne Chamber must start with pure 1v1 (Fallen King only)")
+        val king = sec8.single()
+        assertEquals(HellEnemyKind.FALLEN_KING, king.kind)
+        assertEquals(18f * 32f + 16f, king.homeX, 0.01f)
+        assertEquals(world.fallenThroneFloorY, king.homeY, 0.01f)
+        assertTrue(ctrl.enemies.none { it.sectionIndex == 5 && it.kind == HellEnemyKind.FALLEN_KING })
+
+        assertEquals(HellSection.SEC_8_FALLEN_THRONE, ctrl.resolveSectionAt(18f * 32f, 11f * 32f))
+        assertEquals(HellSection.SEC_8_FALLEN_THRONE, ctrl.resolveSectionAt(40f * 32f, 13f * 32f + 10f))
+        assertEquals(HellSection.SEC_5_REAPER_CITADEL, ctrl.resolveSectionAt(18f * 32f, 28f * 32f))
+        assertFalse(ctrl.isFallenThroneDuelActive)
+
+        assertTrue(ctrl.tryEnterBattleMode(world.fallenThronePortalExitX, world.fallenThronePortalExitY, world))
+        assertEquals(HellSection.SEC_8_FALLEN_THRONE, ctrl.currentSection)
+        assertFalse(ctrl.isFallenThroneDuelActive, "Duel seal stays open until Fallen King awakens")
+
+        val awakeEv = ctrl.step(0.05f, world, king.x + 120f, king.y, 0f, 0f, true, false)
+        assertTrue(king.bossAwakened)
+        assertTrue(ctrl.isFallenThroneDuelActive)
+        assertTrue(awakeEv.audioCues.bossRoar)
+        assertTrue(awakeEv.audioCues.bossBgmActive)
+        val snap = ctrl.buildHudSnapshot()
+        assertEquals("FALLEN KING", snap.activeBossName)
+        assertTrue(snap.isFallenThroneSealed)
+    }
+
+    @Test
+    fun `all four bosses trigger phase 2 at 50 percent hp with invulnerability shield blocking damage and summons`() {
+        val world = RealmLayout.build()
+        val expectedShieldSec = listOf(
+            Triple(HellEnemyKind.DEMON_LORD, 4, 12f),
+            Triple(HellEnemyKind.UNDEAD_EXECUTIONER, 5, 15f),
+            Triple(HellEnemyKind.FROST_GUARDIAN, 7, 18f),
+            Triple(HellEnemyKind.FALLEN_KING, 8, 20f)
+        )
+
+        for ((kind, sectionIdx, shieldSec) in expectedShieldSec) {
+            val ctrl = HellBattlegroundController()
+            ctrl.ensureArenaInitialized(world, forceReset = true)
+            val boss = ctrl.enemies.first { it.kind == kind && !it.isSummonedBossAlly }
+            assertEquals(sectionIdx, boss.sectionIndex)
+            assertTrue(ctrl.tryEnterBattleMode(boss.x + 100f, boss.y, world))
+            ctrl.step(0.05f, world, boss.x + 100f, boss.y, 0f, 0f, true, false)
+            assertTrue(boss.bossAwakened)
+
+            // > 50% HP must NOT trigger Phase 2 yet
+            boss.hp = boss.maxHp * 0.55f
+            ctrl.step(0.05f, world, boss.x + 100f, boss.y, 0f, 0f, true, false)
+            assertFalse(boss.phaseTwoTriggered, "$kind must not trigger Phase 2 above 50% HP")
+            assertEquals(0f, boss.invulnerableSec, 0.01f)
+
+            // <= 50% HP triggers Phase 2 + invulnerable shield strictly in 10..30s + summons!
+            boss.hp = boss.maxHp * 0.48f
+            val p2Ev = ctrl.step(0.05f, world, boss.x + 100f, boss.y, 0f, 0f, true, false)
+            assertTrue(boss.phaseTwoTriggered, "$kind must trigger Phase 2 at <= 50% HP")
+            assertTrue(boss.invulnerableSec in 10f..30f, "$kind shield must be 10..30s (got ${boss.invulnerableSec})")
+            assertEquals(shieldSec, boss.invulnerableSec, 0.15f)
+            assertTrue(boss.buffEnrageSec > 100f)
+            assertTrue(p2Ev.audioCues.bossRoar)
+            assertTrue(ctrl.buildHudSnapshot().activeBossInvulnerableSec > 9f)
+            val summons = ctrl.enemies.filter {
+                it.sectionIndex == sectionIdx && it.isSummonedMinion && it.isAlive
+            }
+            assertTrue(
+                summons.size >= 2,
+                "$kind Phase 2 must summon >= 2 adds in Sec $sectionIdx (got ${summons.size})"
+            )
+
+            // Damage (direct basic attack + burn DoT + poison DoT) must be completely blocked while invulnerable!
+            val hpDuringShield = boss.hp
+            boss.burnRemainingSec = 2f
+            boss.burnTickAccumSec = 0.74f
+            boss.poisonRemainingSec = 2f
+            boss.poisonTickAccumSec = 0.64f
+            ctrl.triggerBasicAttack(boss.x - 42f, boss.y, facingRight = true)
+            ctrl.step(0.05f, world, boss.x - 42f, boss.y, 0f, 0f, true, false)
+            assertEquals(hpDuringShield, boss.hp, 0.01f, "$kind HP must not drop while invulnerable")
+            assertTrue(
+                ctrl.floatingTexts.any { it.active && it.text == "KEBAL!" },
+                "$kind must display KEBAL! floating text when hit during shield"
+            )
+
+            // Wait on safe Twilight Bridge (Sec 3) until shield expires -> SHIELD PECAH!
+            val safeBridgeX = world.hellThresholdRightX - 160f
+            val safeBridgeY = RealmLayout.LOWER_BOOTH_ROW * 32f
+            val stepsToBreak = ((shieldSec + 0.5f) / 0.05f).toInt()
+            var sawBreak = false
+            repeat(stepsToBreak) {
+                ctrl.step(0.05f, world, safeBridgeX, safeBridgeY, 0f, 0f, true, false)
+                if (ctrl.floatingTexts.any { it.active && it.text == "SHIELD PECAH!" }) {
+                    sawBreak = true
+                }
+            }
+            assertEquals(0f, boss.invulnerableSec, 0.01f)
+            assertTrue(sawBreak, "$kind must show SHIELD PECAH! when invulnerability expires")
+            // Move back beside boss and verify damage works again
+            ctrl.step(0.05f, world, boss.x - 42f, boss.y, 0f, 0f, true, false)
+            val hpAfterBreak = boss.hp
+            ctrl.triggerBasicAttack(boss.x - 42f, boss.y, facingRight = true)
+            assertTrue(boss.hp < hpAfterBreak, "$kind must take damage again after shield expires")
+        }
+    }
+
+    @Test
+    fun `fallen king royal decree at 30 percent hp summons one previous boss ally and cleans up on death`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+        val king = ctrl.enemies.first { it.kind == HellEnemyKind.FALLEN_KING }
+        assertTrue(ctrl.tryEnterBattleMode(king.x + 90f, king.y, world))
+        ctrl.step(0.05f, world, king.x + 90f, king.y, 0f, 0f, true, false)
+
+        king.hp = king.maxHp * 0.28f
+        ctrl.step(0.05f, world, king.x + 90f, king.y, 0f, 0f, true, false)
+        assertTrue(king.summonedBossTriggered)
+        assertTrue(king.phaseThreeTriggered)
+
+        val allies = ctrl.enemies.filter { it.isSummonedBossAlly && it.isAlive }
+        assertEquals(1, allies.size, "Royal Decree must summon exactly 1 previous boss ally")
+        val ally = allies.single()
+        assertEquals(8, ally.sectionIndex)
+        assertTrue(
+            ally.kind in setOf(
+                HellEnemyKind.DEMON_LORD,
+                HellEnemyKind.UNDEAD_EXECUTIONER,
+                HellEnemyKind.FROST_GUARDIAN
+            )
+        )
+        assertEquals(ally.kind.baseMaxHp * ctrl.difficulty.bossHpMult * 0.45f, ally.maxHp, 1f)
+        assertTrue(ally.phaseTwoTriggered, "Summoned boss ally must not stall with its own Phase 2 shield")
+        assertEquals(ally.kind.displayName, ctrl.buildHudSnapshot().activeBossSummonedAllyName)
+
+        // Dropping ally below 50% must not trigger invulnerability
+        ally.hp = ally.maxHp * 0.20f
+        ctrl.step(0.05f, world, king.x + 90f, king.y, 0f, 0f, true, false)
+        assertEquals(0f, ally.invulnerableSec, 0.01f)
+
+        // Kill Fallen King -> summoned ally & Sec 8 dynamic adds despawn immediately!
+        king.invulnerableSec = 0f
+        king.hp = 10f
+        king.burnRemainingSec = 2f
+        king.burnTickAccumSec = 0.74f
+        val deathEv = ctrl.step(0.05f, world, king.x + 90f, king.y, 0f, 0f, true, false)
+        assertTrue(deathEv.audioCues.bossDefeated)
+        assertFalse(ctrl.isFallenThroneDuelActive)
+        assertTrue(ctrl.enemies.none { it.isSummonedBossAlly })
+        assertTrue(ctrl.enemies.none { it.sectionIndex == 8 && it.isSummonedMinion && it.isAlive })
+        assertEquals("", ctrl.buildHudSnapshot().activeBossSummonedAllyName)
+        assertEquals(1, ctrl.enemies.count { it.sectionIndex == 8 })
+    }
+
+    @Test
+    fun `all four bosses execute expanded skills using valid pvfx strips from manifest`() {
+        val root = resolveProjectRoot()
+        val pvfxJson = Json.parseToJsonElement(
+            File(root, "app/src/main/assets/fx/pvfx/pvfx_pack.json").readText()
+        ).jsonObject
+        val validStrips = pvfxJson["effects"]?.jsonObject?.keys ?: error("effects missing")
+
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+
+        fun triggerBossSkill(kind: HellEnemyKind, skillIdx: Int, variant: Int = 0): Set<String> {
+            val boss = ctrl.enemies.first { it.kind == kind && !it.isSummonedBossAlly }
+            ctrl.tryEnterBattleMode(boss.x + 120f, boss.y, world)
+            boss.bossAwakened = true
+            boss.facingRight = true
+            boss.activeSkillIndex = skillIdx
+            boss.attackVariant = variant
+            boss.aiState = HellEnemyAiState.ATTACK
+            boss.hasDealtAttackHit = false
+            boss.stateTimerSec = 0.44f
+            ctrl.step(0.03f, world, boss.x + 120f, boss.y, 0f, 0f, true, false)
+            val strips = ctrl.activeVfx.filter { it.active }.map { it.stripId }.toSet()
+            for (s in strips) {
+                assertTrue(s in validStrips, "Boss $kind skill $skillIdx emitted unknown PVFX strip: $s")
+            }
+            return strips
+        }
+
+        // Demon Lord skill 4: Magma Meteor Barrage
+        val dl4 = triggerBossSkill(HellEnemyKind.DEMON_LORD, skillIdx = 4)
+        assertTrue("levi_lava_burst" in dl4 && "hell_meteor_shadow" in dl4)
+
+        // Undead Executioner skills 2 (Soul Guillotine) & 3 (Abyssal Vortex)
+        assertTrue("hell_holy_sword_fall" in triggerBossSkill(HellEnemyKind.UNDEAD_EXECUTIONER, skillIdx = 2))
+        val ex3 = triggerBossSkill(HellEnemyKind.UNDEAD_EXECUTIONER, skillIdx = 3)
+        assertTrue("hell_void_rift" in ex3 && "hell_shadow_bolt" in ex3)
+
+        // Frost Guardian skill 3: Cryo Lance Fan
+        val fg3 = triggerBossSkill(HellEnemyKind.FROST_GUARDIAN, skillIdx = 3)
+        assertTrue("slash_crescent_ice" in fg3 && "jorm_lightning_strike" in fg3)
+
+        // Fallen King: 3-hit combo (0/1/2), Royal Dash-Cleave (1), Judgment Pillars (3), Dominion Wave (4)
+        assertTrue("slash_arc_gold" in triggerBossSkill(HellEnemyKind.FALLEN_KING, skillIdx = 0, variant = 0))
+        assertTrue("slash_arc_crimson" in triggerBossSkill(HellEnemyKind.FALLEN_KING, skillIdx = 0, variant = 1))
+        assertTrue("king_heavy_cleave" in triggerBossSkill(HellEnemyKind.FALLEN_KING, skillIdx = 0, variant = 2))
+        val fk1 = triggerBossSkill(HellEnemyKind.FALLEN_KING, skillIdx = 1)
+        assertTrue("slash_wave_gold" in fk1 && "king_heavy_cleave" in fk1)
+        assertTrue("hell_meteor_shadow" in triggerBossSkill(HellEnemyKind.FALLEN_KING, skillIdx = 3))
+        val fk4 = triggerBossSkill(HellEnemyKind.FALLEN_KING, skillIdx = 4)
+        assertTrue("slash_crescent_gold" in fk4 && "slash_crescent_crimson" in fk4)
+
+        // Fallen King Crownbreaker Leap Slam uses jump (vy < 0) -> fall (vy > 0) -> landing shockwaves!
+        val leapCtrl = HellBattlegroundController()
+        leapCtrl.ensureArenaInitialized(world, forceReset = true)
+        val king = leapCtrl.enemies.first { it.kind == HellEnemyKind.FALLEN_KING }
+        leapCtrl.tryEnterBattleMode(king.x + 80f, king.homeY, world)
+        king.bossAwakened = true
+        king.aiState = HellEnemyAiState.JUMPING
+        king.stateTimerSec = 0f
+        king.leapStartX = king.x
+        king.leapStartY = king.homeY
+        king.leapTargetX = king.x + 80f
+        king.leapTargetY = king.homeY
+        king.leapDurationSec = 0.60f
+        leapCtrl.step(0.05f, world, king.x + 80f, king.homeY, 0f, 0f, true, false)
+        assertTrue(king.vy < 0f, "Fallen King ascent must set vy < 0 for jump clip")
+        repeat(8) { leapCtrl.step(0.05f, world, king.x + 80f, king.homeY, 0f, 0f, true, false) }
+        assertTrue(king.vy > 0f, "Fallen King descent must set vy > 0 for fall clip")
+        repeat(6) { leapCtrl.step(0.05f, world, king.x + 80f, king.homeY, 0f, 0f, true, false) }
+        assertTrue(leapCtrl.activeVfx.count { it.active && it.stripId == "slash_wave_gold" } >= 2)
+    }
+
+    @Test
+    fun `throne portal warps between reaper citadel and fallen king chamber and locks during active duel`() {
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        ctrl.ensureArenaInitialized(world, forceReset = true)
+
+        val toThrone = ctrl.findThronePortalTarget(
+            world.fallenThronePortalEntryX,
+            world.fallenThronePortalEntryY,
+            world
+        )
+        assertEquals(world.fallenThronePortalExitX to world.fallenThronePortalExitY, toThrone)
+
+        val farNull = ctrl.findThronePortalTarget(
+            world.fallenThronePortalEntryX + 90f,
+            world.fallenThronePortalEntryY,
+            world
+        )
+        assertEquals(null, farNull)
+
+        // Before duel starts, exit portal warps back to Reaper Citadel
+        val toCitadelBefore = ctrl.findThronePortalTarget(
+            world.fallenThronePortalExitX,
+            world.fallenThronePortalExitY,
+            world
+        )
+        assertEquals(world.fallenThronePortalEntryX to world.fallenThronePortalEntryY, toCitadelBefore)
+
+        // Awaken Fallen King -> exit portal locks while duel is active!
+        val king = ctrl.enemies.first { it.kind == HellEnemyKind.FALLEN_KING }
+        assertTrue(ctrl.tryEnterBattleMode(world.fallenThronePortalExitX, world.fallenThronePortalExitY, world))
+        ctrl.step(0.05f, world, king.x + 100f, king.y, 0f, 0f, true, false)
+        assertTrue(ctrl.isFallenThroneDuelActive)
+        assertEquals(
+            null,
+            ctrl.findThronePortalTarget(world.fallenThronePortalExitX, world.fallenThronePortalExitY, world)
+        )
+
+        // Defeat Fallen King -> exit portal unlocks again!
+        king.invulnerableSec = 0f
+        king.hp = 10f
+        king.burnRemainingSec = 2f
+        king.burnTickAccumSec = 0.74f
+        ctrl.step(0.05f, world, king.x + 100f, king.y, 0f, 0f, true, false)
+        assertFalse(ctrl.isFallenThroneDuelActive)
+        assertEquals(
+            world.fallenThronePortalEntryX to world.fallenThronePortalEntryY,
+            ctrl.findThronePortalTarget(world.fallenThronePortalExitX, world.fallenThronePortalExitY, world)
+        )
     }
 }

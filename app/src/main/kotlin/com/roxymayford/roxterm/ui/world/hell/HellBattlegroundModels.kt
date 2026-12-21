@@ -3,14 +3,15 @@ package com.roxymayford.roxterm.ui.world.hell
 import androidx.compose.runtime.Immutable
 
 /**
- * Tujuh seksi berurutan pada grand **240×32** Stringstar & Sky-Island Arena:
+ * Delapan seksi berurutan pada grand **240×32** Stringstar & Sky-Island Arena:
  * - **SEC 1 — STARLIT MEADOW:** Padang awal dengan Skeleton, Slime, Rat, Fire Worm, & Mimic penyergap.
  * - **SEC 2 — FLOATING CANOPY:** Aula pulau terapung dengan Skeleton, Fire Worm, Mimic, Evil Wizard, Bat, Karasu & Yamabushi Tengu.
  * - **SEC 3 — TWILIGHT BRIDGE:** Jembatan tenang bebas mob sebelum masuk gerbang ruang Boss.
- * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruang Boss Overlord + Minotaur Warlord elite guard.
- * - **SEC 5 — REAPER'S CITADEL:** Benteng Last Boss **Undead Executioner**, Reaper Wraith, & Fallen King elite guard.
+ * - **SEC 4 — DEMON LORD'S SANCTUM:** Ruang Boss Phase 1 Overlord + Minotaur Warlord elite guard.
+ * - **SEC 5 — REAPER'S CITADEL:** Benteng Boss Phase 2 **Undead Executioner** & Reaper Wraith.
  * - **SEC 6 — SKY ISLAND:** Deck A (Necromancer, Goblin, Mushroom) & Deck B (Minotaur, Gorgon, Gorgon Queen, Kitsune, Sky Eye).
  * - **SEC 7 — FROST CITADEL:** Deck C Boss Phase 3 **Frost Guardian**.
+ * - **SEC 8 — FALLEN KING THRONE:** Ruang duel 1v1 khusus Boss Phase 4 **Fallen King**.
  */
 enum class HellSection(
     val index: Int,
@@ -23,7 +24,8 @@ enum class HellSection(
     SEC_4_BOSS_SANCTUM(4, "BOSS SANCTUM · DEMON LORD", 0xFFFF6644L),
     SEC_5_REAPER_CITADEL(5, "LAST BOSS · REAPER CITADEL", 0xFF7CE8FFL),
     SEC_6_SKY_BASTION(6, "SKY ISLAND · NECRO BASTION", 0xFFA6E8FFL),
-    SEC_7_FROST_CITADEL(7, "BOSS PHASE 3 · FROST GUARDIAN", 0xFF70D8FFL)
+    SEC_7_FROST_CITADEL(7, "BOSS PHASE 3 · FROST GUARDIAN", 0xFF70D8FFL),
+    SEC_8_FALLEN_THRONE(8, "BOSS PHASE 4 · FALLEN KING THRONE", 0xFFFFD24CL)
 }
 
 /**
@@ -391,7 +393,7 @@ enum class HellEnemyKind(
     RAT("rat", "Dire Rat", 520f, 74f, 152f, 18f, 28f, 1.35f),
     KARASU_TENGU("karasu_tengu", "Karasu Tengu", 1250f, 135f, 108f, 22f, 64f, 0.80f),
     YAMABUSHI_TENGU("yamabushi_tengu", "Yamabushi Tengu", 1380f, 142f, 88f, 24f, 68f, 0.78f),
-    FALLEN_KING("fallen_king", "FALLEN KING", 3200f, 175f, 96f, 24f, 70f, 1.50f),
+    FALLEN_KING("fallen_king", "FALLEN KING", 11_800f, 270f, 104f, 34f, 92f, 1.88f),
     MINOTAUR_WARLORD("minotaur_warlord", "MINOTAUR WARLORD", 2900f, 168f, 88f, 28f, 82f, 1.18f),
     GORGON_QUEEN("gorgon_queen", "GORGON QUEEN", 2100f, 150f, 94f, 22f, 74f, 1.20f)
 }
@@ -478,7 +480,11 @@ class HellEnemyEntity(
     var buffFortifySec: Float = 0f,
     var enrageTriggered: Boolean = false,
     var fortifyCooldownSec: Float = 7.5f,
-    var attackVariant: Int = 0
+    var attackVariant: Int = 0,
+    var invulnerableSec: Float = 0f,
+    var summonedBossTriggered: Boolean = false,
+    var isSummonedBossAlly: Boolean = false,
+    var invulnTextCooldownSec: Float = 0f
 ) {
     val isAlive: Boolean get() = aiState != HellEnemyAiState.DEAD && hp > 0f
 }
@@ -593,7 +599,10 @@ data class HellBattleHudSnapshot(
     val wizRegenRemainingSec: Float = 0f,
     val wizManaWardRemainingSec: Float = 0f,
     val wizSovereignRemainingSec: Float = 0f,
-    val activeBuffSummaryCount: Int = 0
+    val activeBuffSummaryCount: Int = 0,
+    val activeBossInvulnerableSec: Float = 0f,
+    val activeBossSummonedAllyName: String = "",
+    val isFallenThroneSealed: Boolean = false
 )
 
 /** Sinyal audio combat & boss per tick simulasi agar pertarungan terasa hidup dan menggelegar! */

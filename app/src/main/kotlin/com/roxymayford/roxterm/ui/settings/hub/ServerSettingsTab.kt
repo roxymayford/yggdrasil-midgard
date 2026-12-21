@@ -9,21 +9,21 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -78,7 +78,6 @@ import com.roxymayford.roxterm.ui.theme.RoxPixelDisplayFamily
 import com.roxymayford.roxterm.ui.theme.RoxStatusApproval
 import com.roxymayford.roxterm.ui.theme.RoxStatusError
 import com.roxymayford.roxterm.ui.theme.RoxStatusIdle
-import com.roxymayford.roxterm.ui.theme.RoxStatusWorking
 import com.roxymayford.roxterm.ui.theme.RoxTextPrimary
 import com.roxymayford.roxterm.ui.theme.RoxTextSecondary
 import com.roxymayford.roxterm.ui.world.hud.GrowtopiaOutlinedPixelText
@@ -86,19 +85,140 @@ import com.roxymayford.roxterm.ui.world.hud.GrowtopiaWoodButton
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val ReportCardBg = Color(0xFF142030)
-private val ReportCardBorder = Color(0xFF25374D)
-private val ReportChipBg = Color(0xFF1E3046)
-private val ReportChipBorder = Color(0xFF36506E)
-private val ReportMutedText = Color(0xFF94A3B8)
-private val ReportBodyText = Color(0xFFE2E8F0)
-private val ReportBarTrack = Color(0xFF1E2E42)
-private val ReportBarFill = Color(0xFFF97316)
+private val LeaderboardSurfaceBg = Color(0xFF14121B)
+private val LeaderboardTrackBg = Color(0xFF221E2E)
+private val LeaderboardDivider = Color(0xFF2A2638)
+private val LeaderboardMutedText = Color(0xFF9CA3AF)
+private val LeaderboardGold = Color(0xFFFFD24C)
+private val LeaderboardGoldBg = Color(0xFF2E240B)
+private val LeaderboardGoldBorder = Color(0xB3FFD24C)
+private val LeaderboardSilver = Color(0xFFCBD6E2)
+private val LeaderboardSilverBg = Color(0xFF1F2530)
+private val LeaderboardSilverBorder = Color(0x88CBD6E2)
+private val LeaderboardBronze = Color(0xFFE09153)
+private val LeaderboardBronzeBg = Color(0xFF2B1C12)
+private val LeaderboardBronzeBorder = Color(0x88E09153)
+private val LeaderboardSlateBorder = Color(0xFF352C47)
+private val LeaderboardHitCrimsonBg = Color(0xFF36121B)
+private val LeaderboardHitCrimsonBorder = Color(0xFF9E1638)
+private val LeaderboardHitCrimsonText = Color(0xFFFF8B94)
+private val LeaderboardHitAmberBg = Color(0xFF2D1D0D)
+private val LeaderboardHitAmberBorder = Color(0xFFB45309)
+private val LeaderboardHitAmberText = Color(0xFFFDBA74)
+private val LeaderboardEmeraldBorder = Color(0x667BF08C)
+private val LeaderboardEmeraldChipBg = Color(0xFF0A2A20)
 private val PermissionCalloutBg = Color(0xFF2B2414)
 private val PermissionCalloutBorder = Color(0xFFD97706)
 private val PermissionCalloutText = Color(0xFFFDE68A)
 
 private const val LIVE_POLL_INTERVAL_MS = 10_000L
+private const val LEADERBOARD_MIN_BAR_FRACTION = 0.08f
+private const val LEADERBOARD_TOP_LIMIT = 5
+private const val EXTERNAL_LOGIN_TOP_LIMIT = 10
+
+/**
+ * Tingkatan warna medali untuk papan peringkat IP paling agresif (24 jam).
+ */
+internal enum class IpLeaderboardTier {
+    GOLD,
+    SILVER,
+    BRONZE,
+    STANDARD
+}
+
+/**
+ * Satu baris papan peringkat IP paling agresif yang sudah diurutkan dan dinormalisasi untuk tampilan sempit.
+ */
+@Immutable
+internal data class RankedAggressiveIp(
+    val rank: Int,
+    val ip: String,
+    val attempts: Int,
+    val barFraction: Float,
+    val tier: IpLeaderboardTier
+)
+
+/**
+ * Satu baris papan peringkat login SSH eksternal yang berhasil dalam 24 jam terakhir.
+ */
+@Immutable
+internal data class RankedExternalLogin(
+    val rank: Int,
+    val ip: String,
+    val user: String,
+    val count: Int
+)
+
+/**
+ * Mengurutkan dan menormalisasi daftar IP agresif menjadi entri leaderboard `#1..#limit`
+ * dengan `barFraction` terjamin dalam rentang `0.08f..1f` dan tier medali deterministik.
+ */
+internal fun rankAggressiveIpsForLeaderboard(
+    entries: List<AggressiveIpEntry>,
+    limit: Int = LEADERBOARD_TOP_LIMIT
+): List<RankedAggressiveIp> {
+    if (entries.isEmpty() || limit <= 0) return emptyList()
+    val sorted = entries
+        .map { entry ->
+            val safeIp = entry.ip.trim().ifEmpty { "-" }
+            val safeAttempts = entry.attempts.coerceAtLeast(0)
+            AggressiveIpEntry(ip = safeIp, attempts = safeAttempts)
+        }
+        .sortedWith(compareByDescending<AggressiveIpEntry> { it.attempts }.thenBy { it.ip })
+        .take(limit)
+
+    val maxAttempts = sorted.maxOf { it.attempts }.coerceAtLeast(1)
+    return sorted.mapIndexed { index, entry ->
+        val rank = index + 1
+        val fraction = (entry.attempts.toFloat() / maxAttempts.toFloat())
+            .coerceIn(LEADERBOARD_MIN_BAR_FRACTION, 1f)
+        val tier = when (rank) {
+            1 -> IpLeaderboardTier.GOLD
+            2 -> IpLeaderboardTier.SILVER
+            3 -> IpLeaderboardTier.BRONZE
+            else -> IpLeaderboardTier.STANDARD
+        }
+        RankedAggressiveIp(
+            rank = rank,
+            ip = entry.ip,
+            attempts = entry.attempts,
+            barFraction = fraction,
+            tier = tier
+        )
+    }
+}
+
+/**
+ * Mengurutkan daftar login eksternal berhasil secara deterministik (jumlah terbanyak terlebih dahulu).
+ */
+internal fun rankExternalLoginsForLeaderboard(
+    entries: List<ExternalLoginEntry>,
+    limit: Int = EXTERNAL_LOGIN_TOP_LIMIT
+): List<RankedExternalLogin> {
+    if (entries.isEmpty() || limit <= 0) return emptyList()
+    return entries
+        .map { entry ->
+            ExternalLoginEntry(
+                ip = entry.ip.trim().ifEmpty { "-" },
+                user = entry.user.trim().ifEmpty { "-" },
+                count = entry.count.coerceAtLeast(0)
+            )
+        }
+        .sortedWith(
+            compareByDescending<ExternalLoginEntry> { it.count }
+                .thenBy { it.ip }
+                .thenBy { it.user }
+        )
+        .take(limit)
+        .mapIndexed { index, entry ->
+            RankedExternalLogin(
+                rank = index + 1,
+                ip = entry.ip,
+                user = entry.user,
+                count = entry.count
+            )
+        }
+}
 
 /**
  * Tab **SERVER**: Manajemen agen pemantau Python stdlib super ringan (`MemoryMax=28M`, `0 MB` idle),
@@ -606,8 +726,8 @@ private fun ServerSecuritySummaryCard(
                 fontSize = 11.sp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(ReportCardBg, RoundedCornerShape(6.dp))
-                    .border(1.dp, ReportCardBorder, RoundedCornerShape(6.dp))
+                    .background(LeaderboardSurfaceBg, RoundedCornerShape(6.dp))
+                    .border(1.dp, LeaderboardDivider, RoundedCornerShape(6.dp))
                     .padding(12.dp)
             )
             return@SettingsSectionCard
@@ -619,52 +739,59 @@ private fun ServerSecuritySummaryCard(
         } else {
             security.serverIp.trim()
         }
-        val subtitle = listOf(
-            security.hostname.trim(),
-            displayedIp,
-            security.reportDate.trim()
-        ).filter { it.isNotEmpty() }.joinToString(" · ")
+        val hostMeta = listOf(security.hostname.trim(), displayedIp)
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
+        val timeStamp = listOf(security.reportDate.trim(), security.reportTime.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" · ")
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(6.dp))
-                .background(ReportCardBg)
-                .border(1.dp, ReportCardBorder, RoundedCornerShape(6.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .background(LeaderboardSurfaceBg)
+                .border(1.dp, GrowtopiaPanelHighlight, RoundedCornerShape(6.dp))
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+            // Baris metadata host/IP + tanggal laporan (terpisah dari tombol agar tidak pernah nabrak di 360dp)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Ringkasan keamanan 24 jam",
+                        text = hostMeta.ifEmpty { "Ringkasan SSH & fail2ban" },
                         color = RoxTextPrimary,
-                        fontFamily = FontFamily.SansSerif,
+                        fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    if (subtitle.isNotEmpty()) {
+                    if (timeStamp.isNotEmpty()) {
                         Text(
-                            text = subtitle,
-                            color = ReportMutedText,
+                            text = timeStamp,
+                            color = LeaderboardMutedText,
                             fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp
+                            fontSize = 9.sp,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(LeaderboardTrackBg)
+                                .border(1.dp, LeaderboardDivider, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
-
+                // Baris aksi simetris 2 kolom dengan target sentuh >= 48dp
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ReportCompactActionChip(
                         label = if (monitor.maskServerIp) "TAMPIL IP" else "SENSOR IP",
@@ -676,11 +803,14 @@ private fun ServerSecuritySummaryCard(
                         onClick = {
                             playSfx(SfxId.KEY_TICK)
                             onEvent(SettingsHubEvent.ToggleMaskServerIp)
-                        }
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                     ReportCompactActionChip(
                         label = if (copiedNotice) "TERSALIN" else "SALIN",
                         accentColor = if (copiedNotice) GrowtopiaEmeraldOnline else RoxTextPrimary,
+                        borderColor = if (copiedNotice) GrowtopiaEmeraldOnline else GrowtopiaPanelHighlight,
+                        containerColor = if (copiedNotice) LeaderboardEmeraldChipBg else GrowtopiaSlotBg,
                         accessibilityLabel = "Salin ringkasan keamanan 24 jam ke clipboard",
                         onClick = {
                             playSfx(SfxId.KEY_TICK)
@@ -693,17 +823,11 @@ private fun ServerSecuritySummaryCard(
                                 ClipData.newPlainText("RoxTerm Security 24h", formatted)
                             )
                             copiedNotice = true
-                        }
+                        },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(ReportCardBorder)
-            )
 
             SecurityStatusLines(security = security)
 
@@ -711,23 +835,19 @@ private fun ServerSecuritySummaryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(1.dp)
-                    .background(ReportCardBorder)
+                    .background(LeaderboardDivider)
             )
 
             AggressiveIpsSection(topIps = security.topAggressiveIps)
 
-            ExternalLoginsSection(logins = security.successfulExternalLogins)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(LeaderboardDivider)
+            )
 
-            if (security.reportTime.isNotBlank()) {
-                Text(
-                    text = security.reportTime.trim(),
-                    color = ReportMutedText,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
+            ExternalLoginsSection(logins = security.successfulExternalLogins)
 
             if (security.permissionNote.isNotBlank()) {
                 Text(
@@ -737,8 +857,8 @@ private fun ServerSecuritySummaryCard(
                     fontSize = 10.sp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(PermissionCalloutBg, RoundedCornerShape(4.dp))
-                        .border(1.dp, PermissionCalloutBorder, RoundedCornerShape(4.dp))
+                        .background(PermissionCalloutBg, RoundedCornerShape(5.dp))
+                        .border(1.dp, PermissionCalloutBorder, RoundedCornerShape(5.dp))
                         .padding(horizontal = 9.dp, vertical = 7.dp)
                 )
             }
@@ -751,13 +871,20 @@ private fun ReportCompactActionChip(
     label: String,
     accessibilityLabel: String,
     onClick: () -> Unit,
-    accentColor: Color = RoxTextPrimary
+    modifier: Modifier = Modifier,
+    accentColor: Color = RoxTextPrimary,
+    borderColor: Color = GrowtopiaPanelHighlight,
+    containerColor: Color = GrowtopiaSlotBg
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(containerColor)
+            .border(1.dp, borderColor, RoundedCornerShape(5.dp))
             .semantics { contentDescription = accessibilityLabel }
-            .clickable(role = Role.Button, onClick = onClick),
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -765,12 +892,10 @@ private fun ReportCompactActionChip(
             color = accentColor,
             fontFamily = RoxPixelDisplayFamily,
             fontWeight = FontWeight.Bold,
-            fontSize = 10.sp,
+            fontSize = 11.sp,
             maxLines = 1,
-            modifier = Modifier
-                .background(ReportChipBg, RoundedCornerShape(4.dp))
-                .border(1.dp, ReportChipBorder, RoundedCornerShape(4.dp))
-                .padding(horizontal = 8.dp, vertical = 5.dp)
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -778,148 +903,452 @@ private fun ReportCompactActionChip(
 @Composable
 private fun SecurityStatusLines(security: ServerSecuritySummary24h) {
     val fail2banText = security.fail2banStatus.ifBlank { "unknown" }
-    val fail2banColor = when (fail2banText.lowercase(Locale.US)) {
-        "active" -> RoxStatusWorking
-        "failed" -> RoxStatusError
-        "inactive" -> RoxStatusApproval
-        else -> ReportMutedText
+    val (fail2banColor, fail2banBg, fail2banBorder) = when (fail2banText.lowercase(Locale.US)) {
+        "active" -> Triple(GrowtopiaEmeraldOnline, LeaderboardEmeraldChipBg, GrowtopiaEmeraldOnline)
+        "failed" -> Triple(RoxStatusError, LeaderboardHitCrimsonBg, GrowtopiaCrimson)
+        "inactive" -> Triple(RoxStatusApproval, LeaderboardHitAmberBg, GrowtopiaGoldBorder)
+        else -> Triple(LeaderboardMutedText, LeaderboardTrackBg, LeaderboardSlateBorder)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "fail2ban:",
-                color = ReportMutedText,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
-            )
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .background(fail2banColor)
-            )
-            Text(
-                text = fail2banText,
-                color = fail2banColor,
-                fontFamily = FontFamily.Monospace,
+                text = "STATUS FAIL2BAN",
+                color = LeaderboardMutedText,
+                fontFamily = RoxPixelDisplayFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
+                fontSize = 10.sp
             )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(fail2banBg)
+                    .border(1.dp, fail2banBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(fail2banColor)
+                )
+                Text(
+                    text = fail2banText.uppercase(Locale.US),
+                    color = fail2banColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                    maxLines = 1
+                )
+            }
         }
 
-        Text(
-            text = "Percobaan login gagal: ${security.failedLoginAttempts24h}",
-            color = ReportBodyText,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            SecurityKpiTile(
+                label = "GAGAL 24J",
+                value = security.failedLoginAttempts24h.toString(),
+                valueColor = if (security.failedLoginAttempts24h > 0) {
+                    LeaderboardHitCrimsonText
+                } else {
+                    GrowtopiaEmeraldOnline
+                },
+                modifier = Modifier.weight(1f)
+            )
+            SecurityKpiTile(
+                label = "BLOK 24J",
+                value = security.bannedLast24h.toString(),
+                valueColor = if (security.bannedLast24h > 0) LeaderboardGold else RoxTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            SecurityKpiTile(
+                label = "AKTIF/TOTAL",
+                value = "${security.currentlyBanned}/${security.totalBanned}",
+                valueColor = RoxTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
 
+@Composable
+private fun SecurityKpiTile(
+    label: String,
+    value: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(5.dp))
+            .background(LeaderboardTrackBg)
+            .border(1.dp, LeaderboardDivider, RoundedCornerShape(5.dp))
+            .padding(horizontal = 7.dp, vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         Text(
-            text = "IP diblokir (24 jam): ${security.bannedLast24h} · " +
-                "sedang diblokir: ${security.currentlyBanned} · " +
-                "total: ${security.totalBanned}",
-            color = ReportBodyText,
+            text = label,
+            color = LeaderboardMutedText,
             fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp
+            fontSize = 9.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Text(
+            text = value,
+            color = valueColor,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }
 
 @Composable
 private fun AggressiveIpsSection(topIps: List<AggressiveIpEntry>) {
-    val displayed = topIps.take(5)
-    val maxAttempts = displayed.maxOfOrNull { it.attempts }?.coerceAtLeast(1) ?: 1
+    val ranked = remember(topIps) {
+        rankAggressiveIpsForLeaderboard(topIps, limit = LEADERBOARD_TOP_LIMIT)
+    }
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "IP paling agresif:",
-            color = ReportMutedText,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (displayed.isEmpty()) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = "  (tidak ada)",
-                color = ReportMutedText,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
+                text = "LEADERBOARD IP AGRESIF (24 JAM)",
+                color = GrowtopiaGoldTrim,
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
-        } else {
-            displayed.forEach { entry ->
-                val countLabel = entry.attempts.toString().padStart(4, ' ')
-                val ipLabel = entry.ip.trim().ifEmpty { "-" }
-                val barFraction = (entry.attempts.toFloat() / maxAttempts.toFloat())
-                    .coerceIn(0.06f, 1f)
+            Text(
+                text = if (ranked.isEmpty()) "0 IP" else "TOP ${ranked.size}",
+                color = GrowtopiaGoldTrim,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(LeaderboardGoldBg)
+                    .border(1.dp, GrowtopiaGoldBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "$countLabel  $ipLabel",
-                        color = ReportBodyText,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(64.dp)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(ReportBarTrack)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(barFraction)
-                                .fillMaxHeight()
-                                .background(ReportBarFill)
-                        )
-                    }
-                }
+        if (ranked.isEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(GrowtopiaPanelBevel)
+                    .border(1.dp, LeaderboardDivider, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(GrowtopiaEmeraldOnline)
+                )
+                Text(
+                    text = "Tidak ada IP agresif dalam 24 jam terakhir.",
+                    color = LeaderboardMutedText,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp
+                )
             }
+        } else {
+            ranked.forEach { entry ->
+                AggressiveIpLeaderboardRow(entry = entry)
+            }
+        }
+    }
+}
+
+private data class TierAccentStyle(
+    val rowBorder: Color,
+    val badgeBg: Color,
+    val badgeText: Color,
+    val barFill: Color,
+    val countBg: Color,
+    val countBorder: Color,
+    val countText: Color
+)
+
+private fun resolveTierAccentStyle(tier: IpLeaderboardTier): TierAccentStyle = when (tier) {
+    IpLeaderboardTier.GOLD -> TierAccentStyle(
+        rowBorder = LeaderboardGoldBorder,
+        badgeBg = LeaderboardGoldBg,
+        badgeText = LeaderboardGold,
+        barFill = LeaderboardGold,
+        countBg = LeaderboardHitCrimsonBg,
+        countBorder = LeaderboardHitCrimsonBorder,
+        countText = LeaderboardHitCrimsonText
+    )
+    IpLeaderboardTier.SILVER -> TierAccentStyle(
+        rowBorder = LeaderboardSilverBorder,
+        badgeBg = LeaderboardSilverBg,
+        badgeText = LeaderboardSilver,
+        barFill = LeaderboardSilver,
+        countBg = LeaderboardHitAmberBg,
+        countBorder = LeaderboardHitAmberBorder,
+        countText = LeaderboardHitAmberText
+    )
+    IpLeaderboardTier.BRONZE -> TierAccentStyle(
+        rowBorder = LeaderboardBronzeBorder,
+        badgeBg = LeaderboardBronzeBg,
+        badgeText = LeaderboardBronze,
+        barFill = LeaderboardBronze,
+        countBg = LeaderboardHitAmberBg,
+        countBorder = LeaderboardHitAmberBorder,
+        countText = LeaderboardHitAmberText
+    )
+    IpLeaderboardTier.STANDARD -> TierAccentStyle(
+        rowBorder = LeaderboardSlateBorder,
+        badgeBg = LeaderboardTrackBg,
+        badgeText = LeaderboardMutedText,
+        barFill = GrowtopiaAmberAction,
+        countBg = LeaderboardHitAmberBg,
+        countBorder = LeaderboardHitAmberBorder,
+        countText = LeaderboardHitAmberText
+    )
+}
+
+@Composable
+private fun AggressiveIpLeaderboardRow(entry: RankedAggressiveIp) {
+    val style = resolveTierAccentStyle(entry.tier)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(GrowtopiaOutline)
+            .border(1.dp, style.rowBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(32.dp)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(style.badgeBg)
+                    .border(1.dp, style.rowBorder, RoundedCornerShape(4.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "#${entry.rank}",
+                    color = style.badgeText,
+                    fontFamily = RoxPixelDisplayFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            Text(
+                text = entry.ip,
+                color = RoxTextPrimary,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = if (entry.rank == 1) FontWeight.Bold else FontWeight.Normal,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            Text(
+                text = "${entry.attempts}×",
+                color = style.countText,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(style.countBg)
+                    .border(1.dp, style.countBorder, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            )
+        }
+
+        // Bar tingkat keparahan di bawah baris IP agar tidak pernah memotong IP pada layar sempit 360dp
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(LeaderboardTrackBg)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(entry.barFraction)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(style.barFill)
+            )
         }
     }
 }
 
 @Composable
 private fun ExternalLoginsSection(logins: List<ExternalLoginEntry>) {
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text(
-            text = "Login berhasil dari luar:",
-            color = ReportMutedText,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        if (logins.isEmpty()) {
+    val ranked = remember(logins) {
+        rankExternalLoginsForLeaderboard(logins, limit = EXTERNAL_LOGIN_TOP_LIMIT)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text(
-                text = "  (tidak ada)",
-                color = ReportMutedText,
+                text = "LOGIN EKSTERNAL BERHASIL",
+                color = GrowtopiaEmeraldOnline,
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "${ranked.size} SESI",
+                color = GrowtopiaEmeraldOnline,
                 fontFamily = FontFamily.Monospace,
-                fontSize = 12.sp
+                fontWeight = FontWeight.Bold,
+                fontSize = 9.sp,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(LeaderboardEmeraldChipBg)
+                    .border(1.dp, GrowtopiaEmeraldOnline, RoundedCornerShape(4.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        if (ranked.isEmpty()) {
+            Text(
+                text = "Belum ada login eksternal tercatat dalam 24 jam.",
+                color = LeaderboardMutedText,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(GrowtopiaPanelBevel)
+                    .border(1.dp, LeaderboardDivider, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
             )
         } else {
-            logins.forEach { entry ->
-                val ipLabel = entry.ip.trim().ifEmpty { "-" }
-                val userLabel = entry.user.trim().ifEmpty { "-" }
-                Text(
-                    text = "  ${entry.count}× $ipLabel ($userLabel)",
-                    color = GrowtopiaEmeraldOnline,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+            ranked.forEach { entry ->
+                ExternalLoginLeaderboardRow(entry = entry, showRank = ranked.size > 1)
             }
         }
+    }
+}
+
+@Composable
+private fun ExternalLoginLeaderboardRow(
+    entry: RankedExternalLogin,
+    showRank: Boolean
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(GrowtopiaOutline)
+            .border(1.dp, LeaderboardEmeraldBorder, RoundedCornerShape(6.dp))
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .width(32.dp)
+                .height(22.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(LeaderboardEmeraldChipBg)
+                .border(1.dp, GrowtopiaEmeraldOnline, RoundedCornerShape(4.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = if (showRank) "#${entry.rank}" else "OK",
+                color = GrowtopiaEmeraldOnline,
+                fontFamily = RoxPixelDisplayFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                maxLines = 1,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        Text(
+            text = entry.ip,
+            color = RoxTextPrimary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+
+        Text(
+            text = entry.user,
+            color = RoxTextSecondary,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .widthIn(max = 80.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(LeaderboardTrackBg)
+                .border(1.dp, LeaderboardDivider, RoundedCornerShape(4.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+
+        Text(
+            text = "${entry.count}×",
+            color = GrowtopiaEmeraldOnline,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            maxLines = 1,
+            modifier = Modifier
+                .clip(RoundedCornerShape(4.dp))
+                .background(LeaderboardEmeraldChipBg)
+                .border(1.dp, LeaderboardEmeraldBorder, RoundedCornerShape(4.dp))
+                .padding(horizontal = 7.dp, vertical = 2.dp)
+        )
     }
 }
 

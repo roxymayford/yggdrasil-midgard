@@ -42,7 +42,7 @@ class RealmLayoutTest {
         assertEquals(1_024f, map.worldHeightPx)
         assertEquals(12, world.booths.size)
 
-        // Stringstar/Hell 240 tile (7 seksi termasuk Sky-Island) dengan 21 platform arena & 0 bilik agen,
+        // Stringstar/Hell 240 tile (8 seksi incl. Sky-Island & Fallen King Throne), 25 platform arena & 0 bilik agen,
         // Bumi tx 240..312 (73 tile, center 289), Surga tx 313..399 (87 tile, 10 bilik dasar).
         assertEquals(289, bounds.centerTileX)
         assertEquals(239, bounds.hellEndTileX)
@@ -68,7 +68,7 @@ class RealmLayoutTest {
             }
         }
 
-        assertEquals(21, world.hellBattlePlatforms.size)
+        assertEquals(25, world.hellBattlePlatforms.size)
         val sec1Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 1 }
         val sec2Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 2 }
         val sec3Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 3 }
@@ -76,6 +76,7 @@ class RealmLayoutTest {
         val sec5Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 5 }
         val sec6Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 6 }
         val sec7Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 7 }
+        val sec8Plats = world.hellBattlePlatforms.filter { it.sectionIndex == 8 }
         assertEquals(3, sec1Plats.size)
         assertEquals(1, sec1Plats.count { it.isFloatingIsland && it.thicknessTiles == 3 })
         assertEquals(7, sec2Plats.size)
@@ -89,6 +90,9 @@ class RealmLayoutTest {
         assertEquals(2, sec6Plats.count { it.isFloatingIsland && it.thicknessTiles == 3 })
         assertEquals(2, sec7Plats.size)
         assertEquals(1, sec7Plats.count { it.isFloatingIsland && it.thicknessTiles == 3 })
+        assertEquals(4, sec8Plats.size)
+        assertEquals(1, sec8Plats.count { it.isFloatingIsland && it.thicknessTiles == 3 })
+        assertEquals(3, sec8Plats.count { !it.isFloatingIsland && it.thicknessTiles == 1 })
 
         assertEquals(WorldZone.HELL, bounds.zoneAtTile(126))
         assertEquals(WorldZone.HELL, bounds.zoneAtTile(239))
@@ -257,8 +261,8 @@ class RealmLayoutTest {
             }
         }
 
-        // Seluruh 21 platform battleground Stringstar & Sky-Island: 9 pulau langit padat 3-ubin & 12 one-way.
-        assertEquals(21, world.hellBattlePlatforms.size)
+        // Seluruh 25 platform Stringstar, Sky-Island & Fallen King Throne: 10 pulau padat 3-ubin & 15 one-way.
+        assertEquals(25, world.hellBattlePlatforms.size)
         for (plat in world.hellBattlePlatforms) {
             val platRow = (plat.surfaceY / map.tileSize).toInt()
             val startTx = (plat.leftX / map.tileSize).toInt()
@@ -279,10 +283,18 @@ class RealmLayoutTest {
             } else {
                 assertEquals(1, plat.thicknessTiles, "Cantilever terakota wajib setebal 1 tile")
                 assertTrue(endTx - startTx + 1 >= 2, "Cantilever section ${plat.sectionIndex} harus >= 2 tile")
-                if (plat.sectionIndex >= 6) {
-                    assertEquals(RealmLayout.SKY_ISLAND_ROW, platRow, "Jembatan Sky-Island harus di row 11")
-                } else {
-                    assertTrue(platRow in 21..26, "Cantilever terakota harus di row 21..26, didapat $platRow")
+                when {
+                    plat.sectionIndex == 8 -> assertTrue(
+                        platRow == RealmLayout.FALLEN_THRONE_FLOOR_ROW ||
+                            platRow == RealmLayout.FALLEN_THRONE_LEDGE_ROW,
+                        "Platform Section 8 harus di row 11 atau row 8, didapat $platRow"
+                    )
+                    plat.sectionIndex >= 6 -> assertEquals(
+                        RealmLayout.SKY_ISLAND_ROW,
+                        platRow,
+                        "Jembatan Sky-Island harus di row 11"
+                    )
+                    else -> assertTrue(platRow in 21..26, "Cantilever terakota harus di row 21..26, didapat $platRow")
                 }
                 for (tx in startTx..endTx) {
                     assertEquals(TileType.ONE_WAY_HELL, map.tileAt(tx, platRow))
@@ -995,5 +1007,157 @@ class RealmLayoutTest {
         assertTrue(runner.vx >= 28f && runner.facingRight)
         PlatformerPhysics.step(runner, InputState(left = true), map, tuning)
         assertTrue(runner.justTurnedAround, "Reversing direction while running on ground must trigger justTurnedAround")
+    }
+
+    @Test
+    fun `fallen king throne chamber sits in section 8 with zero bg walls vertical clearance and reachable ledges`() {
+        val world = RealmLayout.build(agentCount = 5)
+        val map = world.tileMap
+        val tile = RealmLayout.TILE_SIZE.toFloat()
+        val tuning = PlatformerTuning()
+
+        assertEquals(2, RealmLayout.FALLEN_THRONE_START_TX)
+        assertEquals(36, RealmLayout.FALLEN_THRONE_END_TX)
+        assertEquals(11, RealmLayout.FALLEN_THRONE_FLOOR_ROW)
+        assertEquals(8, RealmLayout.FALLEN_THRONE_LEDGE_ROW)
+        assertEquals(5, RealmLayout.FALLEN_THRONE_PORTAL_ENTRY_TX)
+        assertEquals(33, RealmLayout.FALLEN_THRONE_PORTAL_EXIT_TX)
+
+        assertEquals(2f * tile, world.fallenThroneLeftX, 0.01f)
+        assertEquals(37f * tile, world.fallenThroneRightX, 0.01f)
+        assertEquals(1_120f, world.fallenThroneRightX - world.fallenThroneLeftX, 0.01f)
+        assertEquals(11f * tile, world.fallenThroneFloorY, 0.01f)
+        assertEquals(5f * tile + 16f, world.fallenThronePortalEntryX, 0.01f)
+        assertEquals(33f * tile + 16f, world.fallenThronePortalExitX, 0.01f)
+        assertEquals(11f * tile, world.fallenThronePortalExitY, 0.01f)
+
+        val sec8 = world.hellBattlePlatforms.filter { it.sectionIndex == 8 }
+        assertEquals(4, sec8.size)
+        val mainFloor = sec8.single { it.isFloatingIsland }
+        assertEquals(2f * tile, mainFloor.leftX, 0.01f)
+        assertEquals(37f * tile, mainFloor.rightX, 0.01f)
+        assertEquals(11f * tile, mainFloor.surfaceY, 0.01f)
+        assertEquals(3, mainFloor.thicknessTiles)
+
+        val bridge = sec8.single { !it.isFloatingIsland && it.surfaceY == 11f * tile }
+        assertEquals(38f * tile, bridge.leftX, 0.01f)
+        assertEquals(41f * tile, bridge.rightX, 0.01f)
+
+        val balconies = sec8.filter { !it.isFloatingIsland && it.surfaceY == 8f * tile }.sortedBy { it.leftX }
+        assertEquals(2, balconies.size)
+        assertEquals(6f * tile, balconies[0].leftX, 0.01f)
+        assertEquals(11f * tile, balconies[0].rightX, 0.01f)
+        assertEquals(28f * tile, balconies[1].leftX, 0.01f)
+        assertEquals(33f * tile, balconies[1].rightX, 0.01f)
+
+        for (tx in 2..40) {
+            for (ty in 0..14) {
+                assertNotEqualsBgWall(map.bgTileAt(tx, ty), tx, ty)
+            }
+        }
+
+        val throneBraziers = world.torches.filter {
+            it.zone == WorldZone.HELL && it.isBrazier && abs(it.y - (11f * tile - 20f)) < 0.01f
+        }.map { ((it.x - 16f) / tile).toInt() }.sorted()
+        assertEquals(listOf(6, 14, 24, 32), throneBraziers)
+
+        // Jarak vertikal aman di atas Pulau Langit Section 5 (tx 22..30, row 21): 7 baris kosong penuh (row 14..20).
+        for (tx in 22..30) {
+            for (row in 14..20) {
+                assertEquals(
+                    TileType.AIR,
+                    map.tileAt(tx, row),
+                    "Baris kosong antara lantai Tahta (row 13) & Pulau Sec 5 (row 21) harus AIR di ($tx, $row)"
+                )
+            }
+        }
+
+        // Section 8 tidak mengacaukan hellGroundSurfaceYAt di dasar Reaper's Citadel.
+        assertEquals(27f * tile, world.hellGroundSurfaceYAt(5f * tile + 16f), 0.01f)
+        assertEquals(28f * tile, world.hellGroundSurfaceYAt(26f * tile + 16f), 0.01f)
+
+        // Jangkar portal menempel persis di atas ubin solid dengan ruang udara tepat di atasnya.
+        val entryTx = (world.fallenThronePortalEntryX / tile).toInt()
+        val entryRow = (world.fallenThronePortalEntryY / tile).toInt()
+        assertEquals(world.hellGroundSurfaceYAt(world.fallenThronePortalEntryX), world.fallenThronePortalEntryY, 0.01f)
+        assertEquals(27, entryRow)
+        assertEquals(TileType.OBSIDIAN_TOP, map.tileAt(entryTx, entryRow))
+        assertTrue(map.isSolid(entryTx, entryRow))
+        assertEquals(TileType.AIR, map.tileAt(entryTx, entryRow - 1))
+
+        val exitTx = (world.fallenThronePortalExitX / tile).toInt()
+        val exitRow = (world.fallenThronePortalExitY / tile).toInt()
+        assertTrue(world.fallenThronePortalExitX in world.fallenThroneLeftX..world.fallenThroneRightX)
+        assertEquals(11, exitRow)
+        assertEquals(TileType.OBSIDIAN_TOP, map.tileAt(exitTx, exitRow))
+        assertTrue(map.isSolid(exitTx, exitRow))
+        assertEquals(TileType.AIR, map.tileAt(exitTx, exitRow - 1))
+
+        // Keterjangkauan fisika 1: menyeberang dari Frost Citadel (tx 43, row 11) menuju Ruang Tahta (tx 35, row 11).
+        val crosser = PlayerBody(posX = 43f * tile + 16f, posY = 11f * tile, grounded = true)
+        var reachedThrone = false
+        for (t in 1..220) {
+            val jumpNearEdge = crosser.grounded && (
+                crosser.posX in (41.8f * tile)..(42.9f * tile) ||
+                    crosser.posX in (37.8f * tile)..(38.9f * tile)
+                )
+            PlatformerPhysics.step(
+                body = crosser,
+                input = InputState(
+                    left = true,
+                    jumpPressed = jumpNearEdge,
+                    jumpHeld = jumpNearEdge || !crosser.grounded
+                ),
+                tileMap = map,
+                tuning = tuning
+            )
+            if (crosser.grounded &&
+                abs(crosser.posY - 11f * tile) < 0.5f &&
+                crosser.posX <= 35.5f * tile
+            ) {
+                reachedThrone = true
+                break
+            }
+        }
+        assertTrue(reachedThrone, "Pemain harus bisa menyeberang dari Frost Citadel ke Ruang Tahta (tx 35, row 11)")
+
+        // Keterjangkauan fisika 2: melompat naik ke balkon kiri (tx 6..10, row 8) & balkon kanan (tx 28..32, row 8).
+        fun canReachBalcony(startTx: Float, target: ClosedFloatingPointRange<Float>): Boolean {
+            val climber = PlayerBody(posX = startTx * tile + 16f, posY = 11f * tile, grounded = true)
+            val targetCenterX = (target.start + target.endInclusive) * 0.5f
+            var usedDoubleJump = false
+            for (t in 1..120) {
+                val wantDouble = !usedDoubleJump && !climber.grounded && climber.airJumpsRemaining > 0 &&
+                    climber.vy >= -20f
+                if (wantDouble) usedDoubleJump = true
+                val deltaX = targetCenterX - climber.posX
+                PlatformerPhysics.step(
+                    body = climber,
+                    input = InputState(
+                        left = deltaX < -12f,
+                        right = deltaX > 12f,
+                        jumpPressed = (t == 1) || wantDouble,
+                        jumpHeld = true
+                    ),
+                    tileMap = map,
+                    tuning = tuning
+                )
+                if (climber.grounded &&
+                    abs(climber.posY - 8f * tile) < 0.5f &&
+                    climber.posX in target
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+        assertTrue(
+            canReachBalcony(startTx = 12f, target = (6f * tile)..(11f * tile)),
+            "Pemain harus bisa naik ke balkon taktis kiri (tx 6..10, row 8)"
+        )
+        assertTrue(
+            canReachBalcony(startTx = 26f, target = (28f * tile)..(33f * tile)),
+            "Pemain harus bisa naik ke balkon taktis kanan (tx 28..32, row 8)"
+        )
     }
 }
