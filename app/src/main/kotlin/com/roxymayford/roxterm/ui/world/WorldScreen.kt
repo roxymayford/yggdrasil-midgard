@@ -2224,6 +2224,21 @@ fun WorldScreen(
         }
     }
 
+    val handleFallenThronePortalTap: (Boolean) -> Unit = { isExitPortal ->
+        if (isExitPortal && simulation.hellBattleController.isFallenThroneDuelActive) {
+            latestOnHellBattleNotice("Portal tersegel! Kalahkan Fallen King untuk keluar!", true)
+        } else {
+            val portalMsg = simulation.tryUseFallenThronePortal(worldLayout, latestReduceShake)
+            if (portalMsg != null) {
+                latestOnHellBattleNotice(portalMsg, false)
+                latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
+                latestOnControlHaptic()
+            } else {
+                latestOnHellBattleNotice("Dekati portal untuk berpindah ruangan!", false)
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -2268,6 +2283,7 @@ fun WorldScreen(
                     onDiningTableTapped = onDiningTableTapped,
                     onLakeTapped = onLakeTapped,
                     onBaitShopTapped = onBaitShopTapped,
+                    onFallenThronePortalTapped = handleFallenThronePortalTap,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -2498,6 +2514,7 @@ fun WorldScreen(
                         onDiningTableTapped = onDiningTableTapped,
                         onLakeTapped = onLakeTapped,
                         onBaitShopTapped = onBaitShopTapped,
+                        onFallenThronePortalTapped = handleFallenThronePortalTap,
                         modifier = Modifier.fillMaxSize()
                     )
 
@@ -2610,6 +2627,7 @@ fun WorldScreen(
                     onDiningTableTapped = onDiningTableTapped,
                     onLakeTapped = onLakeTapped,
                     onBaitShopTapped = onBaitShopTapped,
+                    onFallenThronePortalTapped = handleFallenThronePortalTap,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -2974,6 +2992,7 @@ private fun WorldPlatformerViewport(
     onDiningTableTapped: () -> Unit = {},
     onLakeTapped: () -> Unit = {},
     onBaitShopTapped: () -> Unit = {},
+    onFallenThronePortalTapped: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val latestWorld by rememberUpdatedState(worldLayout)
@@ -2995,6 +3014,7 @@ private fun WorldPlatformerViewport(
     val latestOnDiningTableTapped by rememberUpdatedState(onDiningTableTapped)
     val latestOnLakeTapped by rememberUpdatedState(onLakeTapped)
     val latestOnBaitShopTapped by rememberUpdatedState(onBaitShopTapped)
+    val latestOnFallenThronePortalTapped by rememberUpdatedState(onFallenThronePortalTapped)
     val hardwareActionDown = remember { booleanArrayOf(false) }
     val hdShaderPipeline = remember { HdShaderPipeline() }
     val lakeWaterRenderer = remember { LakeWaterRenderer() }
@@ -3218,18 +3238,7 @@ private fun WorldPlatformerViewport(
                             worldY in (latestWorld.fallenThronePortalExitY - 88f)..(latestWorld.fallenThronePortalExitY + 12f)
                         if (hitEntryPortal || hitExitPortal) {
                             simulation.lastUserActivityWallMs = System.currentTimeMillis()
-                            if (hitExitPortal && simulation.hellBattleController.isFallenThroneDuelActive) {
-                                latestOnHellBattleNotice("Portal tersegel! Kalahkan Fallen King untuk keluar!", true)
-                            } else {
-                                val portalMsg = simulation.tryUseFallenThronePortal(latestWorld, latestReduceShake)
-                                if (portalMsg != null) {
-                                    latestOnHellBattleNotice(portalMsg, false)
-                                    latestPositionCallback(simulation.playerBody.posX, simulation.playerBody.posY)
-                                    latestOnControlHaptic()
-                                } else {
-                                    latestOnHellBattleNotice("Dekati portal untuk berpindah ruangan!", false)
-                                }
-                            }
+                            latestOnFallenThronePortalTapped(hitExitPortal)
                             return
                         }
                     }
