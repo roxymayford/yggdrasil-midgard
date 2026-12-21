@@ -2,6 +2,8 @@ package com.roxymayford.roxterm.domain.model
 
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Status pemasangan skrip pemantau ringan `roxterm-monitor.py` di server tujuan.
@@ -39,6 +41,38 @@ data class ExternalLoginEntry(
 )
 
 /**
+ * Satu titik riwayat metrik server dari ring-buffer `monitor_history.jsonl` (maksimal 120 titik).
+ */
+@Serializable
+@Immutable
+data class ServerHistoryPoint(
+    val ts: Long = 0L,
+    val label: String = "",
+    val fullTime: String = "",
+    val cpuAvg: Float = 0f,
+    val cpuPeak: Float = 0f,
+    val memPct: Float = 0f,
+    val load1: Float = 0f,
+    val diskPct: Float = 0f,
+    val netRxBps: Float = 0f,
+    val netTxBps: Float = 0f
+)
+
+/**
+ * Satu entri proses teratas berdasarkan pemakaian RSS RAM di server.
+ */
+@Serializable
+@Immutable
+data class ServerRamProcessEntry(
+    val pid: Int = 0,
+    val name: String = "",
+    val cmd: String = "",
+    val rssMb: Float = 0f,
+    val memPct: Float = 0f,
+    val user: String = ""
+)
+
+/**
  * Ringkasan keamanan SSH & fail2ban 24 jam terakhir dari server.
  */
 @Immutable
@@ -58,7 +92,7 @@ data class ServerSecuritySummary24h(
 )
 
 /**
- * Metrik sumber daya server on-demand (CPU, load, RAM, swap, disk `/`, tmux, dan klien SSH).
+ * Metrik sumber daya server on-demand & live sample (CPU, load, RAM detail, swap, disk `/`, jaringan, tmux, SSH, dan RAM agen).
  */
 @Immutable
 data class ServerResourceMetrics(
@@ -70,22 +104,31 @@ data class ServerResourceMetrics(
     val load15: Float = 0f,
     val memUsedMb: Long = 0L,
     val memTotalMb: Long = 0L,
+    val memAvailableMb: Long = 0L,
+    val memCachedMb: Long = 0L,
+    val memBuffersMb: Long = 0L,
     val swapUsedMb: Long = 0L,
     val swapTotalMb: Long = 0L,
     val diskUsedGb: Float = 0f,
     val diskTotalGb: Float = 0f,
+    val netRxBps: Float = 0f,
+    val netTxBps: Float = 0f,
     val tmuxSessionCount: Int = 0,
-    val sshClientCount: Int = 0
+    val sshClientCount: Int = 0,
+    val agentPeakRamMb: Float = 0f,
+    val timerActive: Boolean = false
 )
 
 /**
- * Snapshot gabungan keamanan 24 jam dan metrik sumber daya dari `roxterm-monitor.py snapshot`.
+ * Snapshot gabungan keamanan 24 jam, metrik sumber daya, riwayat grafik, dan proses RAM teratas dari `roxterm-monitor.py`.
  */
 @Immutable
 data class ServerMonitorSnapshot(
     val version: String = "",
     val security: ServerSecuritySummary24h = ServerSecuritySummary24h(),
-    val resources: ServerResourceMetrics = ServerResourceMetrics()
+    val resources: ServerResourceMetrics = ServerResourceMetrics(),
+    val history: List<ServerHistoryPoint> = emptyList(),
+    val topRamProcesses: List<ServerRamProcessEntry> = emptyList()
 )
 
 /**
@@ -96,7 +139,7 @@ data class ServerMonitorVersionInfo(
     val state: ServerMonitorInstallState,
     val installedVersion: String = "",
     val installedSha256: String = "",
-    val expectedVersion: String = "1.0.0",
+    val expectedVersion: String = "2.0.0",
     val expectedSha256: String = ""
 )
 
@@ -107,14 +150,52 @@ data class ServerMonitorVersionInfo(
 data class ServerMonitorUiState(
     val installState: ServerMonitorInstallState = ServerMonitorInstallState.UNKNOWN,
     val installedVersion: String = "",
-    val expectedVersion: String = "1.0.0",
+    val expectedVersion: String = "2.0.0",
     val isRefreshing: Boolean = false,
     val isConnected: Boolean = false,
     val maskServerIp: Boolean = true,
+    val livePollEnabled: Boolean = false,
+    val isTogglingTimer: Boolean = false,
     val snapshot: ServerMonitorSnapshot? = null,
     val feedbackMessage: String? = null,
     val errorMessage: String? = null
 )
+
+/**
+ * Pemformat laju jaringan (bytes/detik) untuk header metrik dan sumbu Y grafik.
+ */
+object ServerMetricFormatter {
+
+    private const val KIB = 1024f
+    private const val MIB = 1024f * 1024f
+    private const val GIB = 1024f * 1024f * 1024f
+
+    /**
+     * Memformat laju transfer byte per detik menjadi teks ringkas (`"466 B/s"`, `"2.3 KB/s"`, `"1.4 MB/s"`).
+     */
+    fun formatRateBps(bps: Float): String {
+        val safe = if (bps.isFinite() && bps > 0f) bps else 0f
+        return when {
+            safe < KIB -> "${safe.roundToInt()} B/s"
+            safe < MIB -> "${String.format(Locale.US, "%.1f", safe / KIB)} KB/s"
+            safe < GIB -> "${String.format(Locale.US, "%.1f", safe / MIB)} MB/s"
+            else -> "${String.format(Locale.US, "%.1f", safe / GIB)} GB/s"
+        }
+    }
+
+    /**
+     * Memformat label sumbu Y grafik jaringan menjadi token ringkas (`"0B"`, `"488K"`, `"1.4M"`).
+     */
+    fun formatAxisBytes(bps: Float): String {
+        val safe = if (bps.isFinite() && bps > 0f) bps else 0f
+        return when {
+            safe < KIB -> "${safe.roundToInt()}B"
+            safe < MIB -> "${(safe / KIB).roundToInt()}K"
+            safe < GIB -> "${String.format(Locale.US, "%.1f", safe / MIB)}M"
+            else -> "${String.format(Locale.US, "%.1f", safe / GIB)}G"
+        }
+    }
+}
 
 /**
  * Pemformat laporan ringkasan keamanan 24 jam dan penyensoran IP server untuk tampilan maupun salinan clipboard.

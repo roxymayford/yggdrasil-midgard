@@ -4,6 +4,7 @@ import com.roxymayford.roxterm.ui.world.input.InputState
 import com.roxymayford.roxterm.ui.world.physics.PlatformerPhysics
 import com.roxymayford.roxterm.ui.world.physics.PlatformerTuning
 import com.roxymayford.roxterm.ui.world.physics.PlayerBody
+import com.roxymayford.roxterm.ui.world.render.StringstarBiomeRenderer
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
 import com.roxymayford.roxterm.ui.world.tile.TileType
 import com.roxymayford.roxterm.ui.world.tile.WorldZone
@@ -766,5 +767,77 @@ class RealmLayoutTest {
         for (tx in (diningTileX - 2)..(diningTileX + 2)) {
             assertEquals(TileType.GRASS_TOP, map.tileAt(tx, RealmLayout.GROUND_SURFACE_ROW))
         }
+    }
+
+    @Test
+    fun `every Stringstar tree stands on identical solid ground row clear of lava pits and row 17-18 ledges`() {
+        val world = RealmLayout.build(agentCount = 5)
+        val map = world.tileMap
+        val tileSize = RealmLayout.TILE_SIZE
+
+        fun assertPlanted(kind: String, tx: Int, halfSpan: Int) {
+            val groundRowOfTrunk = (world.hellGroundSurfaceYAt(tx * tileSize + 16f) / tileSize).toInt()
+            for (x in (tx - halfSpan)..(tx + halfSpan)) {
+                val groundRow = (world.hellGroundSurfaceYAt(x * tileSize + 16f) / tileSize).toInt()
+                assertEquals(
+                    groundRowOfTrunk,
+                    groundRow,
+                    "$kind tx=$tx: kolom $x harus satu baris tanah ($groundRowOfTrunk)"
+                )
+                assertEquals(
+                    TileType.OBSIDIAN_TOP,
+                    map.tileAt(x, groundRow),
+                    "$kind tx=$tx: kolom $x harus berpijak di OBSIDIAN_TOP (bukan lava/jurang)"
+                )
+                assertTrue(map.isSolid(x, groundRow), "$kind tx=$tx: kolom $x harus solid")
+                for (row in 17..18) {
+                    if (row < groundRow) {
+                        assertFalse(
+                            map.isSolid(x, row) || map.isOneWay(x, row),
+                            "$kind tx=$tx: kolom $x tumpang tindih ledge/solid di row $row"
+                        )
+                    }
+                }
+            }
+        }
+
+        assertTrue(StringstarBiomeRenderer.TREE_BIG_TILE_XS.isNotEmpty())
+        assertTrue(StringstarBiomeRenderer.TREE_SMALL_TILE_XS.isNotEmpty())
+        for (tx in StringstarBiomeRenderer.TREE_BIG_TILE_XS) {
+            assertPlanted("tree_big", tx, halfSpan = 3)
+        }
+        for (tx in StringstarBiomeRenderer.TREE_SMALL_TILE_XS) {
+            assertPlanted("tree_small", tx, halfSpan = 1)
+        }
+
+        // Semua pohon tetap di dalam Neraka/Stringstar (sebelum lava gerbang Bumi) dan tidak saling menimpa.
+        val allTrees = (
+            StringstarBiomeRenderer.TREE_BIG_TILE_XS.toList() + StringstarBiomeRenderer.TREE_SMALL_TILE_XS.toList()
+            ).sorted()
+        assertTrue(allTrees.first() - 1 >= 1)
+        assertTrue(allTrees.last() + 1 < world.lavaStartTileX)
+        for (i in 1 until allTrees.size) {
+            assertTrue(allTrees[i] - allTrees[i - 1] >= 3, "Pohon ${allTrees[i - 1]} dan ${allTrees[i]} terlalu rapat")
+        }
+    }
+
+    @Test
+    fun `flying obelisk is scaled down and rests above Sec 5 sky island without piercing it`() {
+        val world = RealmLayout.build(agentCount = 5)
+        val skyIsland = world.hellBattlePlatforms.single {
+            it.sectionIndex == 5 && it.isFloatingIsland
+        }
+        val obeliskX = RealmLayout.FLYING_OBELISK_TILE_X * RealmLayout.TILE_SIZE + 16f
+
+        assertTrue(StringstarBiomeRenderer.FLYING_OBELISK_SCALE <= 0.65f)
+        assertTrue(StringstarBiomeRenderer.FLYING_OBELISK_SCALE > 0f)
+        assertTrue(StringstarBiomeRenderer.FLYING_OBELISK_WORLD_Y <= 14f * RealmLayout.TILE_SIZE)
+        assertEquals(14f * RealmLayout.TILE_SIZE, skyIsland.surfaceY, 0.01f)
+        assertTrue(obeliskX in skyIsland.leftX..skyIsland.rightX, "Obelisk harus tepat di atas pulau langit Sec 5")
+        // Dasar obelisk (worldY) tidak lebih rendah dari permukaan pulau -> tidak menembus ke bawah.
+        assertTrue(StringstarBiomeRenderer.FLYING_OBELISK_WORLD_Y <= skyIsland.surfaceY)
+        // Puncak obelisk (sprite 340 px * scale) tetap di dalam dunia (row >= 0).
+        val topY = StringstarBiomeRenderer.FLYING_OBELISK_WORLD_Y - 340f * StringstarBiomeRenderer.FLYING_OBELISK_SCALE
+        assertTrue(topY >= 0f, "Puncak obelisk tidak boleh keluar dari atas dunia")
     }
 }

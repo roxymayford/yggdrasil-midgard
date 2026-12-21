@@ -121,6 +121,8 @@ class SettingsHubViewModel(
     private val _selectedTabOverride = MutableStateFlow<SettingsTab?>(null)
     private val _serverMonitorState = MutableStateFlow(ServerMonitorUiState())
     private var serverMonitorJob: Job? = null
+    private var livePollJob: Job? = null
+    private var timerToggleJob: Job? = null
 
     private val audioAndControlBundleFlow: Flow<AudioAndControlSettingsBundle> = combine(
         hapticsEnabledFlow,
@@ -263,7 +265,11 @@ class SettingsHubViewModel(
                             checkServerMonitorStatus()
                         }
                     } else {
-                        _serverMonitorState.update { it.copy(isRefreshing = false) }
+                        livePollJob?.cancel()
+                        timerToggleJob?.cancel()
+                        _serverMonitorState.update {
+                            it.copy(isRefreshing = false, isTogglingTimer = false)
+                        }
                     }
                 }
         }
@@ -312,6 +318,7 @@ class SettingsHubViewModel(
             return
         }
         serverMonitorJob?.cancel()
+        livePollJob?.cancel()
         serverMonitorJob = viewModelScope.launch(dispatchers.io) {
             _serverMonitorState.update {
                 it.copy(
@@ -393,6 +400,7 @@ class SettingsHubViewModel(
             return
         }
         serverMonitorJob?.cancel()
+        livePollJob?.cancel()
         serverMonitorJob = viewModelScope.launch(dispatchers.io) {
             _serverMonitorState.update {
                 it.copy(
@@ -465,6 +473,7 @@ class SettingsHubViewModel(
             return
         }
         serverMonitorJob?.cancel()
+        livePollJob?.cancel()
         serverMonitorJob = viewModelScope.launch(dispatchers.io) {
             _serverMonitorState.update {
                 it.copy(
@@ -513,6 +522,7 @@ class SettingsHubViewModel(
             return
         }
         serverMonitorJob?.cancel()
+        livePollJob?.cancel()
         serverMonitorJob = viewModelScope.launch(dispatchers.io) {
             _serverMonitorState.update {
                 it.copy(
@@ -529,6 +539,8 @@ class SettingsHubViewModel(
                             installState = ServerMonitorInstallState.NOT_INSTALLED,
                             installedVersion = "",
                             isRefreshing = false,
+                            livePollEnabled = false,
+                            isTogglingTimer = false,
                             snapshot = null,
                             feedbackMessage = "Skrip monitor dihapus dari server.",
                             errorMessage = null
@@ -551,6 +563,117 @@ class SettingsHubViewModel(
     /** Mengubah sensor/tampilan alamat IP server pada kartu ringkasan keamanan 24 jam. */
     fun toggleMaskServerIp() {
         _serverMonitorState.update { it.copy(maskServerIp = !it.maskServerIp) }
+    }
+
+    /** Mengaktifkan atau menonaktifkan polling cepat `Live 10 dtk` saat tab Server aktif. */
+    fun toggleLivePoll(enabled: Boolean) {
+        _serverMonitorState.update {
+            it.copy(
+                livePollEnabled = enabled,
+                errorMessage = if (enabled) null else it.errorMessage
+            )
+        }
+        if (!enabled) {
+            livePollJob?.cancel()
+        } else if (isSshConnected() &&
+            _serverMonitorState.value.installState == ServerMonitorInstallState.INSTALLED
+        ) {
+            pollQuickServerSample()
+        }
+    }
+
+    /** Mengambil sampel cepat metrik server (`sample`, tanpa scan log auth) untuk pembaruan grafik live. */
+    fun pollQuickServerSample() {
+        val manager = serverMonitorManager ?: return
+        if (!isSshConnected()) return
+        val current = _serverMonitorState.value
+        if (current.installState != ServerMonitorInstallState.INSTALLED) return
+        if (serverMonitorJob?.isActive == true ||
+            livePollJob?.isActive == true ||
+            timerToggleJob?.isActive == true
+        ) {
+            return
+        }
+        livePollJob = viewModelScope.launch(dispatchers.io) {
+            val previousSecurity = _serverMonitorState.value.snapshot?.security
+            when (val snapRes = manager.fetchQuickSample(previousSecurity = previousSecurity)) {
+                is SshResult.Success -> {
+                    _serverMonitorState.update { state ->
+                        if (state.installState == ServerMonitorInstallState.INSTALLED) {
+                            state.copy(
+                                snapshot = snapRes.data,
+                                errorMessage = null
+                            )
+                        } else {
+                            state
+                        }
+                    }
+                }
+                is SshResult.Failure -> {
+                    _serverMonitorState.update { it.copy(errorMessage = snapRes.message) }
+                }
+            }
+        }
+    }
+
+    /** Mengaktifkan atau menonaktifkan timer `systemd --user` 60 detik (`MemoryMax=28M`) di server. */
+    fun toggleServerHistoryTimer(enabled: Boolean) {
+        val manager = serverMonitorManager ?: return
+        if (!isSshConnected()) {
+            _serverMonitorState.update {
+                it.copy(errorMessage = "Hubungkan SSH terlebih dahulu untuk mengatur timer riwayat server.")
+            }
+            return
+        }
+        val current = _serverMonitorState.value
+        if (current.installState == ServerMonitorInstallState.INSTALLING ||
+            current.installState == ServerMonitorInstallState.UNINSTALLING ||
+            current.isTogglingTimer
+        ) {
+            return
+        }
+        timerToggleJob?.cancel()
+        timerToggleJob = viewModelScope.launch(dispatchers.io) {
+            _serverMonitorState.update {
+                it.copy(
+                    isTogglingTimer = true,
+                    feedbackMessage = null,
+                    errorMessage = null
+                )
+            }
+            when (val res = manager.setHistoryTimerEnabled(enabled)) {
+                is SshResult.Failure -> {
+                    _serverMonitorState.update {
+                        it.copy(
+                            isTogglingTimer = false,
+                            errorMessage = res.message
+                        )
+                    }
+                }
+                is SshResult.Success -> {
+                    val active = res.data
+                    val msg = when {
+                        enabled && active ->
+                            "Timer riwayat 1 mnt aktif (MemoryMax=28M, 0 MB idle)."
+                        enabled && !active ->
+                            "Systemd user tidak tersedia di server; gunakan Live 10 dtk saat tab dibuka."
+                        else ->
+                            "Timer riwayat 1 mnt dimatikan (0 MB di server)."
+                    }
+                    _serverMonitorState.update { state ->
+                        val updatedSnapshot = state.snapshot?.let { snap ->
+                            snap.copy(resources = snap.resources.copy(timerActive = active))
+                        }
+                        state.copy(
+                            isTogglingTimer = false,
+                            snapshot = updatedSnapshot,
+                            feedbackMessage = msg,
+                            errorMessage = null
+                        )
+                    }
+                }
+            }
+        }
     }
 
     /** Mengubah tingkat HD Shader secara langsung (`Off .. Max`). */

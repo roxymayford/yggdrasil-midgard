@@ -360,7 +360,7 @@ class SettingsHubViewModelTest {
                         !it.serverMonitor.isRefreshing
                 }
                 assertEquals(1, fakeSshRepo.sftpWriteCount)
-                assertEquals("1.0.0", installedState.serverMonitor.installedVersion)
+                assertEquals("2.0.0", installedState.serverMonitor.installedVersion)
                 assertTrue(installedState.serverMonitor.feedbackMessage?.contains("terpasang") == true)
                 val snapshot = installedState.serverMonitor.snapshot
                 assertNotNull(snapshot)
@@ -391,11 +391,11 @@ class SettingsHubViewModelTest {
                 assertNull(uninstalledState.serverMonitor.snapshot)
                 assertEquals("", uninstalledState.serverMonitor.installedVersion)
                 assertTrue(uninstalledState.serverMonitor.feedbackMessage?.contains("dihapus") == true)
-                assertTrue(
-                    fakeSshRepo.executedCommands.any {
-                        it == """rm -f -- "${'$'}HOME/.local/lib/roxterm/roxterm-monitor.py""""
-                    }
-                )
+                val uninstallCmd = fakeSshRepo.executedCommands.single { it.contains("rm -f --") }
+                assertTrue(uninstallCmd.contains("disable-timer"))
+                assertTrue(uninstallCmd.contains("""${'$'}HOME/.local/lib/roxterm/roxterm-monitor.py""""))
+                assertTrue(uninstallCmd.contains("""${'$'}HOME/.local/lib/roxterm/monitor_history.jsonl""""))
+                assertTrue(uninstallCmd.contains("""${'$'}HOME/.local/lib/roxterm/monitor_net_state.json""""))
 
                 collectJob.cancel()
             } finally {
@@ -403,6 +403,153 @@ class SettingsHubViewModelTest {
                 Dispatchers.resetMain()
             }
         }
+
+    @Test
+    fun `server monitor live poll quick sample and history timer toggles update state`() = runTest {
+        Dispatchers.setMain(Dispatchers.Unconfined)
+
+        val scriptBytes = "#!/usr/bin/env python3\nprint('ok')\n".toByteArray(Charsets.UTF_8)
+        val expectedSha = MessageDigest.getInstance("SHA-256")
+            .digest(scriptBytes)
+            .joinToString("") { "%02x".format(it) }
+        val fakeSshRepo = FakeHubServerSshRepository(expectedSha256 = expectedSha)
+        val monitorManager = ServerMonitorScriptManager(
+            sshRepository = fakeSshRepo,
+            dispatchers = testDispatchers,
+            scriptBytesProvider = { scriptBytes }
+        )
+        val boolTrueFlow = MutableStateFlow(true)
+        val boolFalseFlow = MutableStateFlow(false)
+        val vm = SettingsHubViewModel(
+            worldPreferencesDataStore = WorldPreferencesDataStore(
+                produceFile = { tempDir.resolve("live_world.preferences_pb").toFile() },
+                dispatchers = testDispatchers,
+                scope = backgroundScope
+            ),
+            uploadPreferencesDataStore = UploadPreferencesDataStore(
+                dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+                    tempDir.resolve("live_upload.preferences_pb").toFile()
+                },
+                dispatchers = testDispatchers
+            ),
+            exportPreferencesDataStore = ExportPreferencesDataStore(
+                dataStore = PreferenceDataStoreFactory.create(scope = backgroundScope) {
+                    tempDir.resolve("live_export.preferences_pb").toFile()
+                },
+                dispatchers = testDispatchers
+            ),
+            powerConstraintFlow = MutableStateFlow(PowerShaderConstraint.NONE),
+            hapticsEnabledFlow = boolTrueFlow,
+            sfxEnabledFlow = boolTrueFlow,
+            sfxVolumePercentFlow = MutableStateFlow(80),
+            reducedMotionEnabledFlow = boolFalseFlow,
+            wakeLockEnabledFlow = boolFalseFlow,
+            isIgnoringBatteryOptimizationsFlow = boolTrueFlow,
+            customPlayerNameFlow = MutableStateFlow(""),
+            connectionStateFlow = MutableStateFlow<ConnectionState>(
+                ConnectionState.Connected("ubuntu@100.64.12.34:22", 12L)
+            ),
+            configuredHostLabelProvider = { "ubuntu@100.64.12.34:22" },
+            onSetHaptics = {},
+            onSetSfx = {},
+            onSetSfxVolume = {},
+            onSetReducedMotion = {},
+            onSetWakeLock = {},
+            onSetCustomPlayerName = {},
+            onScheduleUploadWork = {},
+            onScheduleDownloadWork = {},
+            resolveHomeRealPath = { SshResult.Success("/home/ubuntu") },
+            nowEpochMsProvider = { 1_750_000_000_000L },
+            dispatchers = testDispatchers,
+            serverMonitorManager = monitorManager
+        )
+
+        try {
+            val collectJob = backgroundScope.launch(Dispatchers.Unconfined) {
+                vm.uiState.collect {}
+            }
+            vm.uiState.first { it.isInitialized }
+
+            vm.setSelectedTab(SettingsTab.SERVER)
+            vm.uiState.first {
+                it.serverMonitor.installState == ServerMonitorInstallState.NOT_INSTALLED &&
+                    !it.serverMonitor.isRefreshing
+            }
+
+            // Belum terpasang -> polling cepat diabaikan, tidak ada perintah sample ke server.
+            vm.pollQuickServerSample()
+            assertEquals(0, fakeSshRepo.sampleCount)
+
+            vm.installServerMonitor()
+            val installed = vm.uiState.first {
+                it.serverMonitor.installState == ServerMonitorInstallState.INSTALLED &&
+                    it.serverMonitor.snapshot != null &&
+                    !it.serverMonitor.isRefreshing
+            }
+            assertEquals(1, fakeSshRepo.snapshotCount)
+            assertEquals("2.0.0", installed.serverMonitor.expectedVersion)
+            assertFalse(installed.serverMonitor.livePollEnabled)
+            assertEquals(15.6f, installed.serverMonitor.snapshot?.resources?.agentPeakRamMb ?: 0f, 0.001f)
+
+            // Live 10 dtk: toggle aktif langsung mengambil sampel cepat tanpa scan keamanan baru.
+            vm.toggleLivePoll(true)
+            val liveState = vm.uiState.first {
+                it.serverMonitor.livePollEnabled && it.serverMonitor.snapshot?.history?.size == 2
+            }
+            val liveSnap = liveState.serverMonitor.snapshot
+            assertEquals(1, fakeSshRepo.sampleCount)
+            assertEquals(1, fakeSshRepo.snapshotCount)
+            assertEquals("vps-prod", liveSnap?.security?.hostname)
+            assertEquals(37, liveSnap?.security?.failedLoginAttempts24h)
+            assertEquals(14.8f, liveSnap?.resources?.agentPeakRamMb ?: 0f, 0.001f)
+            assertEquals(1.5f, liveSnap?.resources?.cpuPercent ?: 0f, 0.001f)
+            assertEquals("14:01", liveSnap?.history?.last()?.label)
+            assertEquals("tmux", liveSnap?.topRamProcesses?.firstOrNull()?.name)
+            assertTrue(fakeSshRepo.executedCommands.any { it.contains("MemoryMax=28M") && it.contains(" sample;") })
+
+            vm.pollQuickServerSample()
+            vm.uiState.first { it.serverMonitor.snapshot?.resources?.cpuPercent == 2.5f }
+            assertEquals(2, fakeSshRepo.sampleCount)
+
+            vm.toggleLivePoll(false)
+            vm.uiState.first { !it.serverMonitor.livePollEnabled }
+            assertEquals(2, fakeSshRepo.sampleCount)
+
+            // Riwayat 1 mnt: timer systemd --user diaktifkan lalu dimatikan lewat enable/disable-timer.
+            vm.toggleServerHistoryTimer(true)
+            val timerOn = vm.uiState.first {
+                it.serverMonitor.snapshot?.resources?.timerActive == true && !it.serverMonitor.isTogglingTimer
+            }
+            assertTrue(fakeSshRepo.timerActive)
+            assertTrue(timerOn.serverMonitor.feedbackMessage?.contains("aktif") == true)
+            assertNull(timerOn.serverMonitor.errorMessage)
+            assertTrue(fakeSshRepo.executedCommands.any { it.endsWith("roxterm-monitor.py\" enable-timer") })
+
+            vm.toggleServerHistoryTimer(false)
+            val timerOff = vm.uiState.first {
+                it.serverMonitor.snapshot?.resources?.timerActive == false && !it.serverMonitor.isTogglingTimer
+            }
+            assertFalse(fakeSshRepo.timerActive)
+            assertTrue(timerOff.serverMonitor.feedbackMessage?.contains("dimatikan") == true)
+            assertTrue(fakeSshRepo.executedCommands.any { it.endsWith("roxterm-monitor.py\" disable-timer") })
+
+            // Hapus agen mematikan live poll dan mengosongkan snapshot.
+            vm.toggleLivePoll(true)
+            vm.uiState.first { it.serverMonitor.livePollEnabled }
+            vm.uninstallServerMonitor()
+            val removed = vm.uiState.first {
+                it.serverMonitor.installState == ServerMonitorInstallState.NOT_INSTALLED &&
+                    it.serverMonitor.snapshot == null
+            }
+            assertFalse(removed.serverMonitor.livePollEnabled)
+            assertFalse(removed.serverMonitor.isTogglingTimer)
+
+            collectJob.cancel()
+        } finally {
+            vm.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
 
     private class FakeHubServerSshRepository(
         private val expectedSha256: String
@@ -412,6 +559,9 @@ class SettingsHubViewModelTest {
 
         val executedCommands = mutableListOf<String>()
         var sftpWriteCount: Int = 0
+        var sampleCount: Int = 0
+        var snapshotCount: Int = 0
+        var timerActive: Boolean = false
         private var installedOnServer: Boolean = false
 
         override suspend fun connect(profile: SshProfile): SshResult<Unit> = SshResult.Success(Unit)
@@ -421,26 +571,44 @@ class SettingsHubViewModelTest {
         override suspend fun execCommand(command: String, timeoutSeconds: Long): SshResult<String> {
             executedCommands += command
             return when {
-                command.startsWith("rm -f --") -> {
+                command.contains("rm -f --") -> {
                     installedOnServer = false
+                    timerActive = false
                     SshResult.Success("")
+                }
+                command.endsWith(" enable-timer") || command.endsWith(" disable-timer") -> {
+                    timerActive = command.endsWith(" enable-timer")
+                    SshResult.Success("""{"status":"OK","version":"2.0.0","timerActive":$timerActive}""")
+                }
+                command.contains(" sample;") -> {
+                    sampleCount += 1
+                    SshResult.Success(
+                        "{\"status\":\"OK\",\"version\":\"2.0.0\",\"cpuCores\":2,\"cpuAvg\":$sampleCount.5," +
+                            "\"memUsedMb\":860,\"memTotalMb\":1945,\"netRxBps\":2355.0,\"netTxBps\":466.0," +
+                            "\"agentPeakRamMb\":14.8,\"timerActive\":$timerActive," +
+                            "\"history\":[{\"ts\":1,\"label\":\"14:00\",\"cpuAvg\":10.0}," +
+                            "{\"ts\":2,\"label\":\"14:01\",\"cpuAvg\":$sampleCount.5}]," +
+                            "\"topRamProcesses\":[{\"pid\":7,\"name\":\"tmux\",\"rssMb\":40.0,\"memPct\":2.0}]}"
+                    )
                 }
                 command.contains(" version") -> {
                     if (!installedOnServer) {
                         SshResult.Success("__ROXTERM_MONITOR_NOT_INSTALLED__\n")
                     } else {
-                        SshResult.Success("""{"status":"OK","version":"1.0.0","sha256":"$expectedSha256"}""")
+                        SshResult.Success("""{"status":"OK","version":"2.0.0","sha256":"$expectedSha256"}""")
                     }
                 }
-                command.contains(" snapshot") -> {
+                command.contains(" snapshot;") -> {
+                    snapshotCount += 1
                     val snapshotJson = "{" +
-                        "\"status\":\"OK\",\"version\":\"1.0.0\",\"hostname\":\"vps-prod\"," +
+                        "\"status\":\"OK\",\"version\":\"2.0.0\",\"hostname\":\"vps-prod\"," +
                         "\"serverIp\":\"100.64.12.34\",\"reportDate\":\"20 Dec 2026\"," +
                         "\"reportTime\":\"23.07\",\"uptimeSec\":86400,\"cpuCores\":2," +
                         "\"cpuPercent\":14.0,\"load1\":0.30,\"load5\":0.25,\"load15\":0.20," +
                         "\"memUsedMb\":850,\"memTotalMb\":1945,\"swapUsedMb\":32," +
                         "\"swapTotalMb\":512,\"diskUsedGb\":12.4,\"diskTotalGb\":40.0," +
-                        "\"tmuxSessionCount\":2,\"sshClientCount\":1,\"fail2banStatus\":\"active\"," +
+                        "\"tmuxSessionCount\":2,\"sshClientCount\":1,\"agentPeakRamMb\":15.6," +
+                        "\"fail2banStatus\":\"active\"," +
                         "\"failedLoginAttempts24h\":37,\"bannedLast24h\":5,\"currentlyBanned\":2," +
                         "\"totalBanned\":19,\"topAggressiveIps\":[{\"ip\":\"45.148.10.92\"," +
                         "\"attempts\":18}],\"successfulExternalLogins\":[{\"ip\":\"100.64.12.34\"," +

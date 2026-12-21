@@ -129,6 +129,9 @@ sealed interface SettingsHubEvent {
     data object RefreshServerMonitor : SettingsHubEvent
     data object UninstallServerMonitor : SettingsHubEvent
     data object ToggleMaskServerIp : SettingsHubEvent
+    data class ToggleLivePoll(val enabled: Boolean) : SettingsHubEvent
+    data object PollQuickServerSample : SettingsHubEvent
+    data class ToggleServerHistoryTimer(val enabled: Boolean) : SettingsHubEvent
 }
 
 /**
@@ -191,6 +194,10 @@ fun SettingsHubRoute(
                 SettingsHubEvent.RefreshServerMonitor -> viewModel.refreshServerMonitor()
                 SettingsHubEvent.UninstallServerMonitor -> viewModel.uninstallServerMonitor()
                 SettingsHubEvent.ToggleMaskServerIp -> viewModel.toggleMaskServerIp()
+                is SettingsHubEvent.ToggleLivePoll -> viewModel.toggleLivePoll(event.enabled)
+                SettingsHubEvent.PollQuickServerSample -> viewModel.pollQuickServerSample()
+                is SettingsHubEvent.ToggleServerHistoryTimer ->
+                    viewModel.toggleServerHistoryTimer(event.enabled)
             }
         },
         modifier = modifier

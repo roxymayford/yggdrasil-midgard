@@ -4,10 +4,13 @@ import com.roxymayford.roxterm.ui.world.hell.HellBattlegroundController
 import com.roxymayford.roxterm.ui.world.hell.HellDifficulty
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyAiState
 import com.roxymayford.roxterm.ui.world.hell.HellEnemyKind
+import com.roxymayford.roxterm.ui.world.hell.HellEnemyEntity
 import com.roxymayford.roxterm.ui.world.hell.HellHeroForm
 import com.roxymayford.roxterm.ui.world.hell.HellSection
 import com.roxymayford.roxterm.ui.world.physics.PlayerBody
 import com.roxymayford.roxterm.ui.world.tile.RealmLayout
+import com.roxymayford.roxterm.ui.world.tile.RealmWorld
+import com.roxymayford.roxterm.ui.world.tile.TileType
 import java.io.File
 import kotlin.math.abs
 import kotlinx.serialization.json.Json
@@ -1227,5 +1230,186 @@ class HellBattlegroundTest {
         assertTrue(breakRes.wasChargedAttack)
         assertEquals(0f, wizard.buffFortifySec, 0.01f, "ARMOR BREAK must shatter monster FORTIFY")
         assertTrue(wizard.armorShredRemainingSec > 0f)
+    }
+
+    /** Hasil uji patroli ambient 60 tick: jumlah balik arah, total jarak tempuh, langkah maksimum, drift Y. */
+    private class PatrolTrial(
+        val flips: Int,
+        val pathLengthPx: Float,
+        val maxStepPx: Float,
+        val maxYDriftPx: Float,
+        val stillPatrolling: Boolean
+    )
+
+    private fun runAmbientPatrolTrial(
+        ctrl: HellBattlegroundController,
+        world: RealmWorld,
+        mob: HellEnemyEntity,
+        ticks: Int = 60
+    ): PatrolTrial {
+        val dt = 1f / 60f
+        mob.hp = mob.maxHp
+        mob.aiState = HellEnemyAiState.PATROL
+        mob.isDisguisedChest = false
+        mob.isProvoked = false
+        mob.stunRemainingSec = 0f
+        mob.knockbackTimeSec = 0f
+        mob.vx = 0f
+        mob.vy = 0f
+        mob.facingRight = true
+        mob.patrolDir = 1f
+        val startY = mob.y
+
+        var flips = 0
+        var pathLength = 0f
+        var maxStep = 0f
+        var maxYDrift = 0f
+        var lastFacing = mob.facingRight
+        repeat(ticks) {
+            val beforeX = mob.x
+            ctrl.step(dt, world, world.spawnX, world.spawnY, 0f, 0f, true, false)
+            val stepPx = abs(mob.x - beforeX)
+            pathLength += stepPx
+            if (stepPx > maxStep) maxStep = stepPx
+            val drift = abs(mob.y - startY)
+            if (drift > maxYDrift) maxYDrift = drift
+            if (mob.facingRight != lastFacing) {
+                flips += 1
+                lastFacing = mob.facingRight
+            }
+        }
+        return PatrolTrial(
+            flips = flips,
+            pathLengthPx = pathLength,
+            maxStepPx = maxStep,
+            maxYDriftPx = maxYDrift,
+            stillPatrolling = mob.aiState == HellEnemyAiState.PATROL && mob.isAlive
+        )
+    }
+
+    private fun assertSmoothPatrol(label: String, mob: HellEnemyEntity, trial: PatrolTrial) {
+        val maxLegalStepPx = mob.kind.moveSpeed * 0.42f / 60f + 0.05f
+        assertTrue(trial.flips <= 2, "$label: facingRight flips ${trial.flips}x dalam 60 tick (maks 2, bukan getar)")
+        assertTrue(
+            trial.maxStepPx <= maxLegalStepPx,
+            "$label: langkah ${trial.maxStepPx}px melebihi $maxLegalStepPx px/tick"
+        )
+        assertTrue(trial.pathLengthPx >= 8f, "$label: mob harus bergerak mulus (jarak ${trial.pathLengthPx}px)")
+        assertTrue(trial.maxYDriftPx <= 1.5f, "$label: posisi Y harus stabil (drift ${trial.maxYDriftPx}px)")
+        assertTrue(trial.stillPatrolling, "$label: harus tetap PATROL & hidup")
+    }
+
+    @Test
+    fun `zero mob patrol jitter for skeleton mimic and fire worm far from home on ground and narrow ledges`() {
+        val world = RealmLayout.build()
+        val map = world.tileMap
+        val tile = RealmLayout.TILE_SIZE
+        val kinds = listOf(HellEnemyKind.SKELETON, HellEnemyKind.MIMIC, HellEnemyKind.FIRE_WORM)
+
+        for (kind in kinds) {
+            val ctrl = HellBattlegroundController()
+            ctrl.ensureArenaInitialized(world, forceReset = true)
+            val mobs = ctrl.enemies.filter { it.kind == kind }
+            assertTrue(mobs.isNotEmpty(), "Roster harus memuat $kind")
+            var trials = 0
+
+            // A. Tanah datar: mob > 120 px dari homeX (home dipindah 130 px ke kanan) -> dulu bergetar tiap tick.
+            for (mob in mobs) {
+                var xi = mob.minZoneX + 64f
+                var picked = Float.NaN
+                while (xi <= mob.maxZoneX - 64f) {
+                    val tx = (xi / tile).toInt()
+                    val y0 = world.hellGroundSurfaceYAt(xi)
+                    val rowY = (y0 / tile).toInt()
+                    val flat = tx + 3 < world.lavaStartTileX && (-2..2).all { k ->
+                        val cx = tx + k
+                        world.hellGroundSurfaceYAt(cx * tile + 16f) == y0 &&
+                            map.tileAt(cx, rowY) == TileType.OBSIDIAN_TOP &&
+                            (14..19).none { r -> map.isOneWay(cx, r) }
+                    }
+                    if (flat) {
+                        picked = xi
+                        break
+                    }
+                    xi += 16f
+                }
+                if (picked.isNaN()) continue
+                mob.x = picked
+                mob.y = world.hellGroundSurfaceYAt(picked)
+                mob.homeX = picked + 130f
+                mob.homeY = mob.y
+                val trial = runAmbientPatrolTrial(ctrl, world, mob)
+                assertSmoothPatrol("$kind slot=${mob.slotId} tanah homeX+130", mob, trial)
+                trials += 1
+            }
+
+            // B. Ledge sempit (<= 170 px) di seksi mob yang sama, dengan homeX 140 px dari tengah ledge.
+            for (mob in mobs) {
+                val ledges = ctrl.platforms.filter {
+                    it.sectionIndex == mob.sectionIndex &&
+                        it.rightX - it.leftX <= 170f &&
+                        it.centerX in mob.minZoneX..mob.maxZoneX
+                }
+                for (ledge in ledges) {
+                    mob.x = ledge.centerX
+                    mob.y = ledge.surfaceY
+                    mob.homeX = ledge.centerX + 140f
+                    mob.homeY = ledge.surfaceY
+                    val trial = runAmbientPatrolTrial(ctrl, world, mob)
+                    assertSmoothPatrol(
+                        "$kind slot=${mob.slotId} ledge sec${ledge.sectionIndex} y=${ledge.surfaceY}",
+                        mob,
+                        trial
+                    )
+                    trials += 1
+                }
+            }
+            assertTrue(trials >= 1, "Uji patroli tanpa getar harus berjalan minimal sekali untuk $kind")
+        }
+    }
+
+    @Test
+    fun `boss difficulty multipliers and non skeleton mob damage buff stay tuned`() {
+        assertEquals(62f, HellEnemyKind.SKELETON.baseContactDmg, "Skeleton damage tidak boleh berubah")
+        assertTrue(HellEnemyKind.FIRE_WORM.baseContactDmg >= 100f)
+        assertTrue(HellEnemyKind.MIMIC.baseContactDmg >= 120f)
+        assertTrue(HellEnemyKind.EVIL_WIZARD.baseContactDmg >= 125f)
+        assertTrue(HellEnemyKind.REAPER_WRAITH.baseContactDmg >= 85f)
+        assertTrue(HellEnemyKind.DEMON_LORD.baseContactDmg >= 180f)
+        assertTrue(HellEnemyKind.DEMON_LORD.baseMaxHp >= 5600f)
+        assertTrue(HellEnemyKind.UNDEAD_EXECUTIONER.baseContactDmg >= 215f)
+        assertTrue(HellEnemyKind.UNDEAD_EXECUTIONER.baseMaxHp >= 7400f)
+        assertEquals(108f, HellEnemyKind.FIRE_WORM.baseContactDmg)
+        assertEquals(124f, HellEnemyKind.MIMIC.baseContactDmg)
+        assertEquals(132f, HellEnemyKind.EVIL_WIZARD.baseContactDmg)
+        assertEquals(88f, HellEnemyKind.REAPER_WRAITH.baseContactDmg)
+        assertEquals(185f, HellEnemyKind.DEMON_LORD.baseContactDmg)
+        assertEquals(220f, HellEnemyKind.UNDEAD_EXECUTIONER.baseContactDmg)
+
+        assertEquals(0.95f, HellDifficulty.EASY.bossHpMult)
+        assertEquals(1.35f, HellDifficulty.NORMAL.bossHpMult)
+        assertEquals(1.80f, HellDifficulty.HARD.bossHpMult)
+        assertEquals(0.95f, HellDifficulty.EASY.enemyDmgMult)
+        assertEquals(1.22f, HellDifficulty.NORMAL.enemyDmgMult)
+        assertEquals(1.55f, HellDifficulty.HARD.enemyDmgMult)
+        assertTrue(HellDifficulty.NORMAL.bossHpMult >= 1.30f)
+        assertTrue(HellDifficulty.EASY.bossHpMult < HellDifficulty.NORMAL.bossHpMult)
+        assertTrue(HellDifficulty.NORMAL.bossHpMult < HellDifficulty.HARD.bossHpMult)
+        assertTrue(HellDifficulty.EASY.enemyDmgMult < HellDifficulty.NORMAL.enemyDmgMult)
+        assertTrue(HellDifficulty.NORMAL.enemyDmgMult < HellDifficulty.HARD.enemyDmgMult)
+
+        // HP boss yang benar-benar di-spawn mengikuti baseMaxHp x bossHpMult tiap kesulitan.
+        val world = RealmLayout.build()
+        val ctrl = HellBattlegroundController()
+        for (diff in HellDifficulty.entries) {
+            ctrl.setDifficulty(diff, world)
+            ctrl.ensureArenaInitialized(world, forceReset = true)
+            val boss = ctrl.enemies.first { it.kind == HellEnemyKind.DEMON_LORD }
+            val exec = ctrl.enemies.first { it.kind == HellEnemyKind.UNDEAD_EXECUTIONER }
+            assertEquals(HellEnemyKind.DEMON_LORD.baseMaxHp * diff.bossHpMult, boss.maxHp, 0.5f)
+            assertEquals(HellEnemyKind.UNDEAD_EXECUTIONER.baseMaxHp * diff.bossHpMult, exec.maxHp, 0.5f)
+            assertTrue(boss.maxHp >= 5600f * 0.95f)
+            assertTrue(exec.maxHp >= 7400f * 0.95f)
+        }
     }
 }

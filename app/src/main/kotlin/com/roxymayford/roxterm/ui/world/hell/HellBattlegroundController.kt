@@ -1820,6 +1820,12 @@ class HellBattlegroundController {
             val enemy = enemies[i]
             enemy.animElapsedMs += (dt * 1_000f).toLong().coerceAtLeast(1L)
             enemy.hurtFlashSec = (enemy.hurtFlashSec - dt).coerceAtLeast(0f)
+            enemy.buffEnrageSec = (enemy.buffEnrageSec - dt).coerceAtLeast(0f)
+            enemy.buffFortifySec = (enemy.buffFortifySec - dt).coerceAtLeast(0f)
+            enemy.burnRemainingSec = (enemy.burnRemainingSec - dt).coerceAtLeast(0f)
+            enemy.poisonRemainingSec = (enemy.poisonRemainingSec - dt).coerceAtLeast(0f)
+            enemy.armorShredRemainingSec = (enemy.armorShredRemainingSec - dt).coerceAtLeast(0f)
+            enemy.slowRemainingSec = (enemy.slowRemainingSec - dt).coerceAtLeast(0f)
             if (enemy.aiState == HellEnemyAiState.DEAD) {
                 if (enemy.isSummonedMinion) continue
                 enemy.respawnRemainingSec -= dt
@@ -1863,13 +1869,37 @@ class HellBattlegroundController {
         val patrolMinX = safePlatMinX(enemy, currentPlat)
         val patrolMaxX = safePlatMaxX(enemy, currentPlat)
         val stepX = enemy.patrolDir * (enemy.kind.moveSpeed * 0.42f) * dt
-        val candidateX = safeCoerceIn(enemy.x + stepX, patrolMinX, patrolMaxX)
-        if (currentPlat == null && isReedPitAt(candidateX)) {
-            enemy.patrolDir *= -1f
-        } else {
+        if (currentPlat != null) {
+            val left = patrolMinX + 4f
+            val right = patrolMaxX - 4f
+            if (right - left < 10f) {
+                enemy.facingRight = enemy.patrolDir > 0f
+                return
+            }
+            val candidateX = safeCoerceIn(enemy.x + stepX, patrolMinX, patrolMaxX)
             enemy.x = candidateX
-            if (abs(enemy.x - enemy.homeX) > 90f || enemy.x <= patrolMinX + 2f || enemy.x >= patrolMaxX - 2f) {
-                enemy.patrolDir *= -1f
+            if (candidateX <= left) {
+                enemy.patrolDir = 1f
+            } else if (candidateX >= right) {
+                enemy.patrolDir = -1f
+            }
+        } else {
+            val leftBound = maxOf(patrolMinX + 4f, enemy.homeX - 90f)
+            val rightBound = minOf(patrolMaxX - 4f, enemy.homeX + 90f)
+            if (rightBound - leftBound < 10f) {
+                enemy.facingRight = enemy.patrolDir > 0f
+                return
+            }
+            val candidateX = safeCoerceIn(enemy.x + stepX, patrolMinX, patrolMaxX)
+            if (isReedPitAt(candidateX)) {
+                enemy.patrolDir = if (enemy.patrolDir > 0f) -1f else 1f
+            } else {
+                enemy.x = candidateX
+                if (enemy.x >= rightBound) {
+                    enemy.patrolDir = -1f
+                } else if (enemy.x <= leftBound) {
+                    enemy.patrolDir = 1f
+                }
             }
         }
         enemy.facingRight = enemy.patrolDir > 0f
@@ -2038,7 +2068,8 @@ class HellBattlegroundController {
             enemy.phaseTwoTriggered = true
             enemy.enrageTriggered = true
             enemy.buffEnrageSec = 18.0f
-            enemy.comboFollowUpCharges = 1
+            enemy.comboFollowUpCharges = 2
+            enemy.attackCooldownSec = minOf(enemy.attackCooldownSec, 0.35f)
             tickBossRoar = true
             tickBuffApplied = true
             spawnVfx("status_monster_enrage", enemy.x, enemy.y - enemy.kind.heightPx * 0.5f, 1.85f, enemy.facingRight, 0.90f, friendly = false)
@@ -2057,7 +2088,7 @@ class HellBattlegroundController {
                     durationSec = 3.8f,
                     friendly = false,
                     vx = tDir * 108f,
-                    damage = 54f * difficulty.enemyDmgMult,
+                    damage = enemy.kind.baseContactDmg * 0.40f * difficulty.enemyDmgMult,
                     hitRadius = 42f,
                     inflictHeroDebuffMask = HERO_DEBUFF_BURN
                 )
@@ -2065,12 +2096,13 @@ class HellBattlegroundController {
             trauma = 0.45f
         }
 
-        // Phase II Enrage Undead Executioner (< 50% HP)
-        if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER && enemy.bossAwakened && !enemy.phaseTwoTriggered && enemy.hp <= enemy.maxHp * 0.50f) {
+        // Phase II Enrage Undead Executioner (< 55% HP)
+        if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER && enemy.bossAwakened && !enemy.phaseTwoTriggered && enemy.hp <= enemy.maxHp * 0.55f) {
             enemy.phaseTwoTriggered = true
             enemy.enrageTriggered = true
             enemy.buffEnrageSec = 18.0f
-            enemy.comboFollowUpCharges = 1
+            enemy.comboFollowUpCharges = 2
+            enemy.attackCooldownSec = minOf(enemy.attackCooldownSec, 0.35f)
             tickBossRoar = true
             tickBuffApplied = true
             spawnVfx("status_monster_enrage", enemy.x, enemy.y - enemy.kind.heightPx * 0.5f, 1.85f, enemy.facingRight, 0.90f, friendly = false)
@@ -2188,7 +2220,7 @@ class HellBattlegroundController {
                             facingRight = enemy.facingRight,
                             durationSec = 0.68f,
                             friendly = false,
-                            damage = 74f * difficulty.enemyDmgMult,
+                            damage = enemy.kind.baseContactDmg * 0.55f * difficulty.enemyDmgMult,
                             hitRadius = 102f,
                             knockbackForceX = 390f,
                             knockbackForceY = -240f,
@@ -2212,7 +2244,10 @@ class HellBattlegroundController {
                     enemy.aiState = HellEnemyAiState.CHASE
                     enemy.facingRight = playerX >= enemy.x
                     enemy.animElapsedMs = 0L
-                    enemy.attackCooldownSec = if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER) 0.16f else minOf(enemy.attackCooldownSec, 0.55f)
+                    enemy.attackCooldownSec = if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER) 0.12f else minOf(enemy.attackCooldownSec, 0.55f)
+                    if (enemy.kind == HellEnemyKind.UNDEAD_EXECUTIONER && enemy.phaseTwoTriggered) {
+                        enemy.comboFollowUpCharges = maxOf(enemy.comboFollowUpCharges, 1)
+                    }
                 }
             }
 
@@ -2522,7 +2557,7 @@ class HellBattlegroundController {
             }
 
             HellEnemyKind.DEMON_LORD -> {
-                val speedMult = (if (enemy.phaseTwoTriggered) 1.30f else 1.10f) * slowMult
+                val speedMult = (if (enemy.phaseTwoTriggered) 1.36f else 1.10f) * slowMult
                 val predictedPlayerX = safeCoerceIn(playerX + playerVx * 0.42f, enemy.minZoneX, enemy.maxZoneX)
 
                 val heightDiff = abs(playerY - enemy.y)
@@ -2539,7 +2574,7 @@ class HellBattlegroundController {
                         predictedPlayerX
                     }
                     enemy.leapTargetY = targetPlat?.surfaceY ?: floorSurfaceYAt(enemy.leapTargetX)
-                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.4f else 4.6f
+                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 2.8f else 3.8f
                     enemy.activeSkillIndex = 99
                     enemy.lastUsedSkillIndex = 99
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
@@ -2548,11 +2583,12 @@ class HellBattlegroundController {
                     return
                 }
 
-                if (enemy.closePressureSec >= 1.15f && enemy.attackCooldownSec <= 0.35f) {
+                val pressureThreshold = if (enemy.phaseTwoTriggered) 0.95f else 1.15f
+                if (enemy.closePressureSec >= pressureThreshold && enemy.attackCooldownSec <= 0.35f) {
                     enemy.closePressureSec = 0f
                     enemy.activeSkillIndex = 3
                     enemy.lastUsedSkillIndex = 3
-                    enemy.attackCooldownSec = 1.95f + difficulty.telegraphBonusSec
+                    enemy.attackCooldownSec = 1.60f + difficulty.telegraphBonusSec
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
                     enemy.stateTimerSec = 0.38f + difficulty.telegraphBonusSec
                     spawnVfx("hell_ground_crack_warn", enemy.x, enemy.y - 6f, 1.75f, enemy.facingRight, 0.40f, friendly = false)
@@ -2562,7 +2598,7 @@ class HellBattlegroundController {
                 if (dist > 270f && enemy.leapCooldownSec <= 0f) {
                     enemy.leapTargetX = predictedPlayerX
                     enemy.leapTargetY = floorSurfaceYAt(enemy.leapTargetX)
-                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.8f else 5.0f
+                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.1f else 4.1f
                     enemy.activeSkillIndex = 99
                     enemy.lastUsedSkillIndex = 99
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
@@ -2585,7 +2621,7 @@ class HellBattlegroundController {
                     }
                     enemy.activeSkillIndex = chosen
                     enemy.lastUsedSkillIndex = chosen
-                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 4.0f else 5.2f
+                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 3.3f else 4.3f
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
                     enemy.stateTimerSec = 0.46f + difficulty.telegraphBonusSec
                     tickBossRoar = true
@@ -2594,23 +2630,32 @@ class HellBattlegroundController {
                     enemy.activeSkillIndex = 0
                     enemy.lastUsedSkillIndex = 0
                     val isComboChain = enemy.comboFollowUpCharges > 0
-                    if (isComboChain) enemy.comboFollowUpCharges--
-                    enemy.attackCooldownSec = (if (isComboChain) 2.2f else if (enemy.phaseTwoTriggered) 1.55f else 2.05f) + difficulty.telegraphBonusSec
+                    if (isComboChain) {
+                        enemy.comboFollowUpCharges--
+                    } else if (enemy.phaseTwoTriggered) {
+                        enemy.comboFollowUpCharges = 1
+                    }
+                    enemy.attackCooldownSec = when {
+                        isComboChain && enemy.comboFollowUpCharges > 0 -> 1.28f + difficulty.telegraphBonusSec
+                        isComboChain -> 1.80f + difficulty.telegraphBonusSec
+                        enemy.phaseTwoTriggered -> 1.28f + difficulty.telegraphBonusSec
+                        else -> 1.68f + difficulty.telegraphBonusSec
+                    }
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
-                    enemy.stateTimerSec = (if (isComboChain) 0.34f else 0.42f) + difficulty.telegraphBonusSec
+                    enemy.stateTimerSec = (if (isComboChain) 0.28f else 0.42f) + difficulty.telegraphBonusSec
                     spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 36f else -36f), enemy.y - 74f, 1.55f, enemy.facingRight, 0.42f, friendly = false)
                 }
             }
 
             HellEnemyKind.UNDEAD_EXECUTIONER -> {
-                val speedMult = (if (enemy.phaseTwoTriggered) 1.32f else 1.08f) * slowMult
+                val speedMult = (if (enemy.phaseTwoTriggered) 1.36f else 1.08f) * slowMult
                 val liveWraiths = countAliveReaperWraiths()
 
                 // 1. Spirit Summon jika Reaper Wraith < 2
                 if (liveWraiths < MAX_REAPER_WRAITHS && enemy.specialCooldownSec <= 0f && enemy.lastUsedSkillIndex != 98) {
                     enemy.activeSkillIndex = 98
                     enemy.lastUsedSkillIndex = 98
-                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 6.5f else 9.5f
+                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 5.3f else 7.8f
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
                     enemy.stateTimerSec = 0.42f + difficulty.telegraphBonusSec
                     tickBossRoar = true
@@ -2618,8 +2663,9 @@ class HellBattlegroundController {
                     return
                 }
 
-                // 2. Blink Backstab ketika pemain kabur jauh (> 200 px) atau terlalu lama nempel (> 1.15s)
-                if ((dist > 200f || enemy.closePressureSec >= 1.15f) && enemy.leapCooldownSec <= 0f) {
+                // 2. Blink Backstab ketika pemain kabur jauh (> 200 px) atau terlalu lama nempel (> 0.95s/1.15s)
+                val pressureThreshold = if (enemy.phaseTwoTriggered) 0.95f else 1.15f
+                if ((dist > 200f || enemy.closePressureSec >= pressureThreshold) && enemy.leapCooldownSec <= 0f) {
                     enemy.closePressureSec = 0f
                     val behindPlayerX = safeCoerceIn(
                         if (playerX >= enemy.x) playerX + 56f else playerX - 56f,
@@ -2628,7 +2674,7 @@ class HellBattlegroundController {
                     )
                     enemy.leapTargetX = behindPlayerX
                     enemy.leapTargetY = floorSurfaceYAt(behindPlayerX)
-                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.8f else 5.2f
+                    enemy.leapCooldownSec = if (enemy.phaseTwoTriggered) 3.1f else 4.3f
                     spawnVfx("hell_blink_out", enemy.x, enemy.y - 54f, 1.75f, enemy.facingRight, 0.36f, friendly = false)
                     enemy.aiState = HellEnemyAiState.BLINK
                     enemy.stateTimerSec = 0.28f
@@ -2645,16 +2691,27 @@ class HellBattlegroundController {
                 if (enemy.specialCooldownSec <= 0f && dist in 115f..480f) {
                     enemy.activeSkillIndex = 1
                     enemy.lastUsedSkillIndex = 1
-                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 4.2f else 5.6f
+                    enemy.specialCooldownSec = if (enemy.phaseTwoTriggered) 3.4f else 4.6f
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
                     enemy.stateTimerSec = 0.44f + difficulty.telegraphBonusSec
                     spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 32f else -32f), enemy.y - 68f, 1.55f, enemy.facingRight, 0.44f, friendly = false)
                 } else if (enemy.attackCooldownSec <= 0f && dist < 170f) {
                     enemy.activeSkillIndex = 0
                     enemy.lastUsedSkillIndex = 0
-                    enemy.attackCooldownSec = (if (enemy.phaseTwoTriggered) 1.45f else 1.95f) + difficulty.telegraphBonusSec
+                    val isComboChain = enemy.comboFollowUpCharges > 0
+                    if (isComboChain) {
+                        enemy.comboFollowUpCharges--
+                    } else if (enemy.phaseTwoTriggered) {
+                        enemy.comboFollowUpCharges = 1
+                    }
+                    enemy.attackCooldownSec = when {
+                        isComboChain && enemy.comboFollowUpCharges > 0 -> 1.20f + difficulty.telegraphBonusSec
+                        isComboChain -> 1.65f + difficulty.telegraphBonusSec
+                        enemy.phaseTwoTriggered -> 1.20f + difficulty.telegraphBonusSec
+                        else -> 1.60f + difficulty.telegraphBonusSec
+                    }
                     enemy.aiState = HellEnemyAiState.TELEGRAPH
-                    enemy.stateTimerSec = 0.38f + difficulty.telegraphBonusSec
+                    enemy.stateTimerSec = (if (isComboChain) 0.28f else 0.38f) + difficulty.telegraphBonusSec
                     spawnVfx("hell_attack_glint", enemy.x + (if (enemy.facingRight) 34f else -34f), enemy.y - 62f, 1.50f, enemy.facingRight, 0.38f, friendly = false)
                 }
             }
@@ -2837,7 +2894,7 @@ class HellBattlegroundController {
                             cx = enemy.x + dir * 84f,
                             cy = enemy.y - 44f,
                             radius = 108f,
-                            rawDmg = 130f * dmgMult,
+                            rawDmg = enemy.kind.baseContactDmg * dmgMult,
                             playerX = playerX,
                             playerY = playerY,
                             sourceX = enemy.x,
@@ -2855,7 +2912,7 @@ class HellBattlegroundController {
                             durationSec = 0.72f,
                             friendly = false,
                             vx = dir * 115f,
-                            damage = 92f * dmgMult,
+                            damage = enemy.kind.baseContactDmg * 0.68f * dmgMult,
                             hitRadius = 54f,
                             knockbackForceX = 320f,
                             knockbackForceY = -215f,
@@ -2871,7 +2928,7 @@ class HellBattlegroundController {
                                 durationSec = 0.68f,
                                 friendly = false,
                                 vx = -dir * 100f,
-                                damage = 84f * dmgMult,
+                                damage = enemy.kind.baseContactDmg * 0.62f * dmgMult,
                                 hitRadius = 48f,
                                 knockbackForceX = 310f,
                                 knockbackForceY = -210f,
@@ -2894,7 +2951,7 @@ class HellBattlegroundController {
                                 durationSec = 0.54f + difficulty.telegraphBonusSec,
                                 friendly = false,
                                 spawnsOnExpireStripId = "hell_meteor_strike",
-                                spawnsOnExpireDamage = 115f * dmgMult,
+                                spawnsOnExpireDamage = enemy.kind.baseContactDmg * 0.85f * dmgMult,
                                 spawnsOnExpireRadius = 62f,
                                 knockbackForceX = 370f,
                                 knockbackForceY = -235f,
@@ -2912,7 +2969,7 @@ class HellBattlegroundController {
                             facingRight = enemy.facingRight,
                             durationSec = 0.65f,
                             friendly = false,
-                            damage = 108f * dmgMult,
+                            damage = enemy.kind.baseContactDmg * 0.80f * dmgMult,
                             hitRadius = 114f,
                             knockbackForceX = 430f,
                             knockbackForceY = -265f,
@@ -2931,7 +2988,7 @@ class HellBattlegroundController {
                             durationSec = 3.5f,
                             friendly = false,
                             vx = dir * 126f,
-                            damage = 88f * dmgMult,
+                            damage = enemy.kind.baseContactDmg * 0.65f * dmgMult,
                             hitRadius = 46f,
                             knockbackForceX = 300f,
                             knockbackForceY = -210f,
@@ -2960,7 +3017,7 @@ class HellBattlegroundController {
                             friendly = false,
                             vx = aimDir * 240f,
                             vy = vySpread,
-                            damage = 98f * dmgMult,
+                            damage = enemy.kind.baseContactDmg * 0.64f * dmgMult,
                             hitRadius = 32f,
                             spawnsOnExpireStripId = "dark_vfx_01_impact",
                             spawnsOnExpireDamage = 0f,

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -27,13 +28,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.checked
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -42,6 +46,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.roxymayford.roxterm.audio.LocalRoxSfx
 import com.roxymayford.roxterm.audio.SfxId
 import com.roxymayford.roxterm.domain.model.AggressiveIpEntry
@@ -90,9 +97,11 @@ private val PermissionCalloutBg = Color(0xFF2B2414)
 private val PermissionCalloutBorder = Color(0xFFD97706)
 private val PermissionCalloutText = Color(0xFFFDE68A)
 
+private const val LIVE_POLL_INTERVAL_MS = 10_000L
+
 /**
- * Tab **SERVER**: Manajemen agen pemantau Python stdlib super ringan (~10 KB on-demand),
- * Ringkasan Keamanan SSH/fail2ban 24 jam, dan Metrik Sumber Daya Server.
+ * Tab **SERVER**: Manajemen agen pemantau Python stdlib super ringan (`MemoryMax=28M`, `0 MB` idle),
+ * 5 grafik interaktif bergaya SemutSSH, Task Manager pemakaian RAM, dan Ringkasan Keamanan 24 jam.
  */
 @Composable
 internal fun ServerSettingsTab(
@@ -100,6 +109,30 @@ internal fun ServerSettingsTab(
     onEvent: (SettingsHubEvent) -> Unit
 ) {
     val monitor = uiState.serverMonitor
+    val isServerTabActive = uiState.selectedTab == SettingsTab.SERVER
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnEvent by rememberUpdatedState(onEvent)
+
+    LaunchedEffect(
+        lifecycleOwner,
+        monitor.livePollEnabled,
+        monitor.installState,
+        monitor.isConnected,
+        isServerTabActive
+    ) {
+        if (monitor.livePollEnabled &&
+            monitor.installState == ServerMonitorInstallState.INSTALLED &&
+            monitor.isConnected &&
+            isServerTabActive
+        ) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                while (true) {
+                    delay(LIVE_POLL_INTERVAL_MS)
+                    latestOnEvent(SettingsHubEvent.PollQuickServerSample)
+                }
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -113,13 +146,14 @@ internal fun ServerSettingsTab(
             onEvent = onEvent
         )
 
+        if (monitor.installState == ServerMonitorInstallState.INSTALLED) {
+            ServerMonitorChartsSection(snapshot = monitor.snapshot)
+            ServerRamTaskManagerCard(snapshot = monitor.snapshot)
+        }
+
         ServerSecuritySummaryCard(
             monitor = monitor,
             onEvent = onEvent
-        )
-
-        ServerResourcesCard(
-            monitor = monitor
         )
     }
 }
@@ -179,9 +213,9 @@ private fun ServerAgentControlCard(
         }
 
         Text(
-            text = "Agen Python 3 stdlib on-demand (~10 KB, zero background daemon). " +
-                "Skrip hanya dijalankan sesaat di ~/.local/lib/roxterm/ saat tab dibuka atau " +
-                "tombol ditekan, tanpa proses residen di RAM.",
+            text = "Agen Python 3 stdlib on-demand (batas cgroup < 28 MB, 0 MB saat idle). " +
+                "Skrip hanya berjalan sesaat di ~/.local/lib/roxterm/ saat diminta atau lewat " +
+                "timer 1 menit opsional.",
             color = RoxTextPrimary,
             fontFamily = FontFamily.Monospace,
             fontSize = 10.sp,
@@ -191,6 +225,26 @@ private fun ServerAgentControlCard(
                 .border(1.dp, GrowtopiaPanelHighlight)
                 .padding(horizontal = 10.dp, vertical = 8.dp)
         )
+
+        val loadedSnapshot = monitor.snapshot
+        if (loadedSnapshot != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AgentRamCapBadge(
+                    agentPeakRamMb = loadedSnapshot.resources.agentPeakRamMb,
+                    showCapText = false
+                )
+                Text(
+                    text = "${loadedSnapshot.history.size} titik riwayat",
+                    color = RoxTextSecondary,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp
+                )
+            }
+        }
 
         if (!monitor.isConnected) {
             Text(
@@ -241,6 +295,116 @@ private fun ServerAgentControlCard(
             onPlayClickSfx = { playSfx(SfxId.INTERACT) },
             onEvent = onEvent
         )
+
+        if (monitor.installState == ServerMonitorInstallState.INSTALLED) {
+            ServerMonitorOptionPills(
+                monitor = monitor,
+                onPlayTickSfx = { playSfx(SfxId.KEY_TICK) },
+                onEvent = onEvent
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServerMonitorOptionPills(
+    monitor: ServerMonitorUiState,
+    onPlayTickSfx: () -> Unit,
+    onEvent: (SettingsHubEvent) -> Unit
+) {
+    val timerActive = monitor.snapshot?.resources?.timerActive == true
+    val canControl = monitor.isConnected
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        MonitorOptionTogglePill(
+            label = "Live 10 dtk",
+            checked = monitor.livePollEnabled,
+            enabled = canControl,
+            statusCaption = if (monitor.livePollEnabled) "AKTIF" else "MATI",
+            accessibilityLabel = "Aktifkan atau matikan pembaruan grafik otomatis setiap 10 detik",
+            onToggle = {
+                onPlayTickSfx()
+                onEvent(SettingsHubEvent.ToggleLivePoll(!monitor.livePollEnabled))
+            },
+            modifier = Modifier.weight(1f)
+        )
+        MonitorOptionTogglePill(
+            label = "Riwayat 1 mnt (0 MB idle)",
+            checked = timerActive,
+            enabled = canControl && !monitor.isTogglingTimer,
+            statusCaption = when {
+                monitor.isTogglingTimer -> "MENGATUR..."
+                timerActive -> "AKTIF"
+                else -> "MATI"
+            },
+            accessibilityLabel = "Aktifkan atau matikan timer systemd 1 menit di server",
+            onToggle = {
+                onPlayTickSfx()
+                onEvent(SettingsHubEvent.ToggleServerHistoryTimer(!timerActive))
+            },
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun MonitorOptionTogglePill(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    statusCaption: String,
+    accessibilityLabel: String,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = if (checked) GrowtopiaEmeraldDeep else GrowtopiaSlotBg
+    val borderColor = if (checked) GrowtopiaEmeraldOnline else GrowtopiaPanelHighlight
+    val dotColor = if (checked) GrowtopiaEmeraldOnline else RoxStatusIdle
+    val titleColor = if (checked) GrowtopiaBubbleWhite else RoxTextPrimary
+
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(5.dp))
+            .alpha(if (enabled) 1f else 0.55f)
+            .semantics {
+                this.checked = checked
+                contentDescription = accessibilityLabel
+            }
+            .clickable(enabled = enabled, role = Role.Switch, onClick = onToggle)
+            .padding(horizontal = 9.dp, vertical = 7.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = label,
+                color = titleColor,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = statusCaption,
+                color = if (checked) GrowtopiaEmeraldOnline else RoxTextSecondary,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 9.sp,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -758,200 +922,6 @@ private fun ExternalLoginsSection(logins: List<ExternalLoginEntry>) {
     }
 }
 
-@Composable
-private fun ServerResourcesCard(monitor: ServerMonitorUiState) {
-    val snapshot = monitor.snapshot
-
-    SettingsSectionCard(title = "SUMBER DAYA SERVER") {
-        if (snapshot == null) {
-            Text(
-                text = "Metrik CPU, RAM, Swap, Disk `/`, uptime, dan sesi tmux akan tampil " +
-                    "setelah snapshot diambil.",
-                color = RoxTextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(GrowtopiaSlotBg)
-                    .border(1.dp, GrowtopiaPanelHighlight)
-                    .padding(10.dp)
-            )
-            return@SettingsSectionCard
-        }
-
-        val res = snapshot.resources
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(GrowtopiaSlotBg)
-                .border(1.dp, GrowtopiaPanelHighlight)
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            val cpuFraction = (res.cpuPercent / 100f).coerceIn(0f, 1f)
-            ResourceBarRow(
-                label = "CPU (${res.cpuCores} core)",
-                valueText = "${formatOneDecimal(res.cpuPercent)}%",
-                fraction = cpuFraction,
-                subtitle = "Load 1m/5m/15m: ${formatTwoDecimals(res.load1)} / " +
-                    "${formatTwoDecimals(res.load5)} / ${formatTwoDecimals(res.load15)}"
-            )
-
-            val ramFraction = if (res.memTotalMb > 0L) {
-                (res.memUsedMb.toFloat() / res.memTotalMb.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            val ramPct = (ramFraction * 100f).toInt()
-            ResourceBarRow(
-                label = "RAM",
-                valueText = "${res.memUsedMb} / ${res.memTotalMb} MiB ($ramPct%)",
-                fraction = ramFraction
-            )
-
-            val swapFraction = if (res.swapTotalMb > 0L) {
-                (res.swapUsedMb.toFloat() / res.swapTotalMb.toFloat()).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            val swapValue = if (res.swapTotalMb > 0L) {
-                "${res.swapUsedMb} / ${res.swapTotalMb} MiB"
-            } else {
-                "Tidak aktif (0 MiB)"
-            }
-            ResourceBarRow(
-                label = "Swap",
-                valueText = swapValue,
-                fraction = swapFraction
-            )
-
-            val diskFraction = if (res.diskTotalGb > 0f) {
-                (res.diskUsedGb / res.diskTotalGb).coerceIn(0f, 1f)
-            } else {
-                0f
-            }
-            val diskPct = (diskFraction * 100f).toInt()
-            ResourceBarRow(
-                label = "Disk /",
-                valueText = "${formatOneDecimal(res.diskUsedGb)} / " +
-                    "${formatOneDecimal(res.diskTotalGb)} GB ($diskPct%)",
-                fraction = diskFraction
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ResourceStatChip(
-                    label = "Uptime",
-                    value = formatUptimeDuration(res.uptimeSec),
-                    modifier = Modifier.weight(1f)
-                )
-                ResourceStatChip(
-                    label = "tmux",
-                    value = "${res.tmuxSessionCount} sesi",
-                    modifier = Modifier.weight(1f)
-                )
-                ResourceStatChip(
-                    label = "SSH",
-                    value = "${res.sshClientCount} klien",
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ResourceBarRow(
-    label: String,
-    valueText: String,
-    fraction: Float,
-    subtitle: String? = null
-) {
-    val barColor = when {
-        fraction >= 0.90f -> RoxStatusError
-        fraction >= 0.70f -> RoxStatusApproval
-        else -> RoxStatusWorking
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                color = GrowtopiaBubbleWhite,
-                fontFamily = RoxPixelDisplayFamily,
-                fontWeight = FontWeight.Bold,
-                fontSize = 12.sp
-            )
-            Text(
-                text = valueText,
-                color = RoxTextPrimary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 11.sp
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .background(GrowtopiaOutline)
-                .border(1.dp, GrowtopiaPanelHighlight)
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                    .fillMaxHeight()
-                    .background(barColor)
-            )
-        }
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                color = RoxTextSecondary,
-                fontFamily = FontFamily.Monospace,
-                fontSize = 10.sp
-            )
-        }
-    }
-}
-
-@Composable
-private fun ResourceStatChip(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .background(GrowtopiaPanelBevel)
-            .border(1.dp, GrowtopiaPanelHighlight)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        Text(
-            text = label,
-            color = RoxTextSecondary,
-            fontFamily = FontFamily.Monospace,
-            fontSize = 10.sp,
-            maxLines = 1
-        )
-        Text(
-            text = value,
-            color = GrowtopiaGoldTrim,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
 private data class AgentStatusPillStyle(
     val label: String,
     val containerColor: Color,
@@ -1011,23 +981,5 @@ private fun resolveAgentStatusPill(monitor: ServerMonitorUiState): AgentStatusPi
             borderColor = GrowtopiaPanelHighlight,
             textColor = RoxTextSecondary
         )
-    }
-}
-
-private fun formatOneDecimal(value: Float): String =
-    String.format(Locale.US, "%.1f", value.coerceAtLeast(0f))
-
-private fun formatTwoDecimals(value: Float): String =
-    String.format(Locale.US, "%.2f", value.coerceAtLeast(0f))
-
-private fun formatUptimeDuration(uptimeSec: Long): String {
-    val safeSec = uptimeSec.coerceAtLeast(0L)
-    val days = safeSec / 86_400L
-    val hours = (safeSec % 86_400L) / 3_600L
-    val minutes = (safeSec % 3_600L) / 60L
-    return when {
-        days > 0L -> "${days}h ${hours}j ${minutes}m"
-        hours > 0L -> "${hours}j ${minutes}m"
-        else -> "${minutes}m"
     }
 }

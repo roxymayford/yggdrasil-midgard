@@ -23,10 +23,10 @@ import kotlin.math.sin
  */
 object StringstarBiomeRenderer {
 
-    private val TREE_BIG_TILE_XS = intArrayOf(3, 34, 41, 70, 94, 104, 117, 133, 146)
-    private val TREE_SMALL_TILE_XS = intArrayOf(11, 27, 48, 63, 74, 87, 112, 124, 141)
-    private val MOSS_ROCK_TILE_XS = intArrayOf(4, 14, 24, 35, 40, 55, 71, 73, 88, 98, 106, 115, 126, 136, 144, 149)
-    private val MOSS_BUSH_TILE_XS = intArrayOf(2, 9, 29, 33, 43, 50, 60, 68, 91, 102, 108, 120, 123, 130, 138, 148)
+    internal val TREE_BIG_TILE_XS = intArrayOf(16, 22, 55, 104, 116, 133)
+    internal val TREE_SMALL_TILE_XS = intArrayOf(3, 35, 41, 70, 92, 99, 111, 124, 138, 149)
+    internal val MOSS_ROCK_TILE_XS = intArrayOf(4, 14, 25, 36, 40, 47, 65, 71, 89, 97, 106, 113, 126, 136, 144)
+    internal val MOSS_BUSH_TILE_XS = intArrayOf(2, 9, 29, 34, 42, 50, 60, 69, 95, 102, 107, 119, 122, 129, 146)
 
     // Koordinat relatif (dari titik jangkar prop) ujung bintang gantung pada sprite `hanging_stars`, `tree_big`, `tree_small`.
     private val HANGING_STAR_TIP_DX = floatArrayOf(-41f, -25f, 7f, 32f)
@@ -69,14 +69,15 @@ object StringstarBiomeRenderer {
     private const val REED_VALLEY_START_TX = RealmLayout.TWILIGHT_REED_START_TX
     private const val REED_VALLEY_END_TX = RealmLayout.TWILIGHT_REED_END_TX + 1
     private const val FLYING_OBELISK_TILE_X = RealmLayout.FLYING_OBELISK_TILE_X
-    private const val FLYING_OBELISK_SCALE = 1.22f
-    private const val FLYING_OBELISK_WORLD_Y = 18f * RealmLayout.TILE_SIZE
+    internal const val FLYING_OBELISK_SCALE = 0.55f
+    internal const val FLYING_OBELISK_WORLD_Y = 14f * RealmLayout.TILE_SIZE - 8f
     private const val FLYING_OBELISK_FPS = 8L
     private const val TWO_PI = (PI * 2.0).toFloat()
 
     /**
      * Menggambar seluruh prop biome Stringstar beserta efek atmosfer senja yang terlihat di viewport:
-     * - Monumen melayang (`flying_obelisk`) di tengah arena *Reaper's Citadel* (`tx 19`, skala `1.22f`)
+     * - Monumen melayang (`flying_obelisk`) di atas Pulau Langit Section 5 *Reaper's Citadel* (`tx 19`,
+     *   `topRow = 14`, melayang 8 px di atas permukaan dengan skala `0.55f`)
      *   beserta alas lingkaran rune cyan-teal dan partikel energi obelisk yang naik.
      * - Berkas cahaya senja miring (*starlight shafts*) di atas Astral Sanctum (`tx 50..61`),
      *   Twilight Bridge (`tx 75..86`), dan High Starlight Spire (`tx 100..106`).
@@ -133,14 +134,14 @@ object StringstarBiomeRenderer {
         val platforms = world.hellBattlePlatforms
 
         if (propsBundle != null) {
-            // 1b. Monumen obelisk melayang di tengah arena Reaper's Citadel
-            // (`tx 19`, skala megah `1.22f`, 13 frame horizontal 200x400 @ 8 fps) + alas rune & motes energi.
+            // 1b. Monumen obelisk melayang di atas Pulau Langit Section 5 Reaper's Citadel
+            // (`tx 19`, skala `0.55f`, 13 frame horizontal 200x400 @ 8 fps) + alas rune & motes energi.
             val obeliskWorldX = FLYING_OBELISK_TILE_X * tileSize + 16f
-            val obeliskGroundY = world.hellGroundSurfaceYAt(obeliskWorldX)
+            val obeliskBaseY = 14f * tileSize
             drawObeliskRunePedestal(
                 drawScope = drawScope,
                 centerX = obeliskWorldX,
-                groundY = obeliskGroundY,
+                groundY = obeliskBaseY,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
                 camRight = camRight,
@@ -174,7 +175,7 @@ object StringstarBiomeRenderer {
             drawObeliskRisingMotes(
                 drawScope = drawScope,
                 centerX = obeliskWorldX,
-                groundY = obeliskGroundY,
+                groundY = obeliskBaseY,
                 cameraOriginX = cameraOriginX,
                 cameraOriginY = cameraOriginY,
                 camRight = camRight,
@@ -223,12 +224,12 @@ object StringstarBiomeRenderer {
                 }
             }
 
-            // 3. Pohon cahaya bintang koral (`tree_big` & `tree_small`) menempel rata pada bukit berundak & padang rumput.
+            // 3. Pohon cahaya bintang koral (`tree_big` & `tree_small`) tertanam +2 px ke rumput berlumut agar akar menapak solid.
             val treeBig = propsBundle["tree_big"]
             if (treeBig != null) {
                 for (i in TREE_BIG_TILE_XS.indices) {
                     val wx = TREE_BIG_TILE_XS[i] * tileSize + 16f
-                    val wy = world.hellGroundSurfaceYAt(wx)
+                    val wy = world.hellGroundSurfaceYAt(wx) + 2f
                     drawPropAt(
                         drawScope = drawScope,
                         prop = treeBig,
@@ -262,7 +263,7 @@ object StringstarBiomeRenderer {
             if (treeSmall != null) {
                 for (i in TREE_SMALL_TILE_XS.indices) {
                     val wx = TREE_SMALL_TILE_XS[i] * tileSize + 16f
-                    val wy = world.hellGroundSurfaceYAt(wx)
+                    val wy = world.hellGroundSurfaceYAt(wx) + 2f
                     drawPropAt(
                         drawScope = drawScope,
                         prop = treeSmall,
@@ -298,8 +299,20 @@ object StringstarBiomeRenderer {
                 if (!plat.isFloatingIsland) continue
                 val platW = plat.rightX - plat.leftX
                 val flip = (i and 1) != 0
-                val bushX = if (flip) plat.leftX + platW * 0.68f else plat.leftX + platW * 0.32f
-                val rockX = if (flip) plat.leftX + platW * 0.40f else plat.leftX + platW * 0.58f
+                val bushX = if (plat.sectionIndex == 5) {
+                    plat.leftX + platW * 0.14f
+                } else if (flip) {
+                    plat.leftX + platW * 0.68f
+                } else {
+                    plat.leftX + platW * 0.32f
+                }
+                val rockX = if (plat.sectionIndex == 5) {
+                    plat.leftX + platW * 0.86f
+                } else if (flip) {
+                    plat.leftX + platW * 0.40f
+                } else {
+                    plat.leftX + platW * 0.58f
+                }
                 if (mossBush != null) {
                     drawPropAt(
                         drawScope = drawScope,
